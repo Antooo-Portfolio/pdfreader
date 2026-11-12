@@ -8,8 +8,8 @@
   site/  licence.html, THIRD-PARTY-NOTICES.txt à jour
 
 À lancer après `npx tauri build` avec TAURI_SIGNING_PRIVATE_KEY_PATH (clé privée gardée hors du
-dépôt, %USERPROFILE%\\.tauri\\pdfreader-updater.key). La publication (Release GitHub du dépôt public
-pdfreader, GitHub Pages pour site/) se fait ensuite avec gh.
+dépôt, %USERPROFILE%\\.tauri\\pdfreader-updater.key). La publication (Release GitHub du dépôt
+pdfreader) se fait ensuite avec gh ; le site est déployé par la CI (pages.yml).
 
     python tools/release/prepare.py [--notes "texte"] [--base-url URL]
 """
