@@ -123,6 +123,9 @@ pub enum Request {
     Stamps { doc: u32, op: StampOp },
     /// Reconnaître le texte (OCR) : page par page, puis « finish » (annulable avec les pages).
     Ocr { doc: u32, op: OcrOp },
+    /// Caviarder : supprime réellement ce qui est sous les zones, recouvertes de `fill`
+    /// (annulable avec les pages ; le document est ensuite enregistré en entier).
+    Redact { doc: u32, areas: Vec<RedactArea>, fill: [u8; 3] },
     /// Écrit des pages dans un nouveau fichier.
     ExtractPages { doc: u32, pages: Vec<i32>, target: PathBuf },
     /// Découpe le document en fichiers de `per_file` pages dans `folder` ; renvoie les chemins écrits.
@@ -171,6 +174,7 @@ impl Request {
             | Pages { doc, .. }
             | Stamps { doc, .. }
             | Ocr { doc, .. }
+            | Redact { doc, .. }
             | PageText { doc, .. }
             | TextEdit { doc, .. }
             | ExtractPages { doc, .. }
@@ -199,6 +203,7 @@ impl Request {
             | Pages { .. }
             | Stamps { .. }
             | Ocr { .. }
+            | Redact { .. }
             | ExtractPages { .. }
             | SplitPages { .. }
             | ExportImage { .. }
@@ -248,6 +253,14 @@ pub enum OcrOp {
     Page { page: i32, lang: Option<String>, first: bool, skip_text: bool },
     Finish,
     Remove,
+}
+
+/// Zones à caviarder d'une page : points PDF depuis le bas à gauche de la page affichée
+/// (gauche, bas, droite, haut).
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RedactArea {
+    pub page: i32,
+    pub rects: Vec<[f32; 4]>,
 }
 
 /// Opération sur les pages (index dans l'ordre actuel du document).

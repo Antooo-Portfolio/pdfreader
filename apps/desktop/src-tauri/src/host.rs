@@ -259,6 +259,9 @@ pub fn main(lib_dir: PathBuf) {
             Request::Ocr { doc, op } => {
                 out.reply(id, ocr(&mut docs, doc, op));
             }
+            Request::Redact { doc, areas, fill } => {
+                out.reply(id, redact(pdfium, &mut docs, doc, areas, fill));
+            }
             Request::ExtractPages { doc, pages, target } => {
                 let r = get(&docs, doc).and_then(|e| {
                     may_copy_out(&e.doc)?;
@@ -651,6 +654,54 @@ struct OcrResult {
     info: Option<DocInfo>,
     can_undo: bool,
     can_redo: bool,
+}
+
+/// Caviardage appliqué : ce qui a été retiré, document à jour.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RedactResult {
+    report: eng::redact::RedactReport,
+    info: DocInfo,
+    can_undo: bool,
+    can_redo: bool,
+}
+
+/// Caviarde les zones, puis relit le document purgé de ce que plus rien n'emploie : l'ancien
+/// contenu ne peut plus revenir dans le fichier (enregistrement complet, jamais incrémental).
+fn redact(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, areas: Vec<crate::protocol::RedactArea>, fill: [u8; 3]) -> Result<RedactResult, String> {
+    let e = docs.get_mut(&id).ok_or("document fermé")?;
+    if !eng::permissions(&e.doc).modify {
+        return Err("modify_forbidden".into());
+    }
+    // La purge passe par une copie en clair : un document protégé perdrait sa protection.
+    if eng::is_encrypted(&e.doc) {
+        return Err("encrypted".into());
+    }
+    let before = page_state(e);
+    let mut report = eng::redact::RedactReport::default();
+    let run = |e: &mut Entry, report: &mut eng::redact::RedactReport| -> Result<Vec<u8>, String> {
+        for a in &areas {
+            let p = e.doc.pages().get(a.page).map_err(|err| format!("{err:?}"))?;
+            report.add(&eng::redact::apply(&e.doc, &p, &mut e.fonts, &a.rects, fill).map_err(|err| err.to_string())?);
+        }
+        let bytes = e.doc.save_to_bytes().map_err(|err| format!("{err:?}"))?;
+        eng::redact::purge(&bytes).map_err(|err| err.to_string())
+    };
+    let purged = match run(e, &mut report) {
+        Ok(b) => b,
+        Err(err) => {
+            if let Some(s) = before {
+                restore(pdfium, e, s)?;
+            }
+            return Err(err);
+        }
+    };
+    e.doc = pdfium.load_pdf_from_byte_vec(purged, None).map_err(|err| format!("{err:?}"))?;
+    e.fonts.clear();
+    e.full_save = true;
+    push_undo(e, before);
+    e.generation += 1;
+    Ok(RedactResult { report, info: info_of(id, e), can_undo: !e.undo.is_empty(), can_redo: !e.redo.is_empty() })
 }
 
 fn push_undo(e: &mut Entry, before: Option<PageState>) {

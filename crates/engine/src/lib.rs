@@ -232,6 +232,7 @@ pub mod textedit;
 pub mod stamps;
 pub mod frame;
 pub mod ocr;
+pub mod redact;
 pub use frame::Frame;
 
 #[cfg(windows)]

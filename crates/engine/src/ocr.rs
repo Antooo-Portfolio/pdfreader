@@ -15,7 +15,7 @@ use serde::Serialize;
 use crate::Frame;
 use crate::pagetext::{Family, FontCache, TextStyle};
 
-const MARK: &str = "PDFReaderOCR";
+pub(crate) const MARK: &str = "PDFReaderOCR";
 const TEXT_OBJECT: i32 = 1;
 const INVISIBLE: i32 = 3;
 
@@ -176,7 +176,7 @@ fn utf16(buf: &[u16]) -> String {
     String::from_utf16_lossy(&buf[..end])
 }
 
-unsafe fn is_ours(b: &dyn PdfiumLibraryBindings, obj: FPDF_PAGEOBJECT) -> bool {
+pub(crate) unsafe fn is_ours(b: &dyn PdfiumLibraryBindings, obj: FPDF_PAGEOBJECT) -> bool {
     let n = unsafe { b.FPDFPageObj_CountMarks(obj) };
     (0..n).any(|i| {
         let m = unsafe { b.FPDFPageObj_GetMark(obj, i as c_ulong) };

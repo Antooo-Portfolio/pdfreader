@@ -441,6 +441,8 @@ export interface EngineClient {
   stamps(doc: number, op: StampOp): Promise<StampsResult>;
   /** Reconnaître le texte (OCR, moteur de Windows) : langues, une page, fin de série, retrait. */
   ocr(doc: number, op: OcrOp): Promise<OcrResult>;
+  /** Caviarder : supprime réellement ce qui est sous les zones, recouvertes de `fill`. */
+  redact(doc: number, areas: RedactArea[], fill: [number, number, number]): Promise<RedactResult>;
   /** Écrit des pages dans un nouveau fichier ; renvoie sa taille. */
   extractPages(doc: number, pages: number[], path: string): Promise<number>;
   /** Découpe en fichiers de `perFile` pages dans `folder` ; renvoie les fichiers écrits. */
@@ -638,6 +640,24 @@ export interface OcrResult {
   /** Page laissée telle quelle : elle avait déjà du texte. */
   skipped: boolean;
   info: DocInfo | null;
+  canUndo: boolean;
+  canRedo: boolean;
+}
+
+/** Caviarder : zones d'une page, en points PDF depuis le bas à gauche (gauche, bas, droite, haut). */
+export interface RedactArea {
+  page: number;
+  rects: PdfRect[];
+}
+export interface RedactReport {
+  chars: number;
+  images: number;
+  paths: number;
+  annotations: number;
+}
+export interface RedactResult {
+  report: RedactReport;
+  info: DocInfo;
   canUndo: boolean;
   canRedo: boolean;
 }
