@@ -1,8 +1,9 @@
 import { t, Button, ColorSwatches, IconButton, Toolbar, ToolbarSeparator, Slider } from "@pdfreader/ui";
+import { clsx } from "clsx";
 import { Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { formatDate, fromHex, hitTest, isMultiPoint, KIND_LABELS, parsePdfDate, tint, type Tool, type ToolStyle, toHex } from "./annot";
-import type { Annot, Box, PdfRect, Rotation, ShapeKind } from "./engine";
+import type { Annot, Box, PageLink, PdfRect, Rotation, ShapeKind } from "./engine";
 import { type PageBox, rotateBox, unrotatePoint } from "./layout";
 
 /* ---------------------------------------------------------------- calque d'une page */
@@ -32,6 +33,10 @@ interface LayerProps {
   redactArea?: boolean;
   onCreateRedact?: (rect: PdfRect) => void;
   onRemoveRedact?: (index: number) => void;
+  /** Outil Liens : liens de la page (contour), rectangle tracé (création), clic sur un lien. */
+  links?: PageLink[] | null;
+  onCreateLink?: (rect: Box) => void;
+  onPickLink?: (link: PageLink) => void;
 }
 
 /** Calque des outils Note, Dessin et Gomme (au-dessus de la page, qui n'est pas tournée) et
@@ -52,6 +57,9 @@ export function AnnotLayer(p: LayerProps) {
   const [hover, setHover] = useState<[number, number] | null>(null);
   const shaping = p.tool === "shape";
   const redacting = p.tool === "redact" && !!p.redactArea;
+  const linking = p.tool === "link";
+  /** Outils qui tracent un rectangle. */
+  const boxing = redacting || linking;
   // Départ du rectangle à caviarder (référence : le relâchement peut suivre avant un rendu).
   const redactStart = useRef<[number, number] | null>(null);
   const multi = shaping && isMultiPoint(p.shapeKind);
@@ -107,7 +115,7 @@ export function AnnotLayer(p: LayerProps) {
   };
 
   const placing = p.tool === "note" || p.tool === "text" || p.tool === "textbox" || p.tool === "callout" || p.tool === "check" || p.tool === "sign" || p.tool === "stamp" || p.tool === "pagetext" || p.tool === "edittext";
-  const active = placing || p.tool === "ink" || p.tool === "eraser" || shaping || redacting;
+  const active = placing || p.tool === "ink" || p.tool === "eraser" || shaping || boxing;
   const cssW = pw * p.k;
   const cssH = ph * p.k;
   const transform = p.rotation ? rotationCss(p.rotation, cssW, cssH) : undefined;
@@ -126,9 +134,13 @@ export function AnnotLayer(p: LayerProps) {
             style={{ left: l * p.k, top: (ph - t) * p.k, width: (r - l) * p.k, height: (t - b) * p.k }}
           />
         ))}
-        {redacting && drag && (
+        {linking &&
+          p.links?.map((l, i) => (
+            <div key={i} data-link-box className="absolute rounded-[2px] border-2 border-dashed border-accent bg-accent/10 forced-colors:border-[Highlight]" style={{ left: l.x * p.k, top: l.y * p.k, width: l.w * p.k, height: l.h * p.k }} />
+          ))}
+        {boxing && drag && (
           <div
-            className="absolute border-2 border-dashed border-danger bg-danger/10"
+            className={clsx("absolute border-2 border-dashed", linking ? "border-accent bg-accent/10" : "border-danger bg-danger/10")}
             style={{ left: Math.min(drag.a[0], drag.b[0]) * p.k, top: Math.min(drag.a[1], drag.b[1]) * p.k, width: Math.abs(drag.b[0] - drag.a[0]) * p.k, height: Math.abs(drag.b[1] - drag.a[1]) * p.k }}
           />
         )}
@@ -153,7 +165,7 @@ export function AnnotLayer(p: LayerProps) {
         <div
           className="absolute inset-0 touch-none"
           data-draw-layer
-          style={{ cursor: p.tool === "text" || p.tool === "textbox" || p.tool === "pagetext" ? "text" : p.tool === "callout" || shaping || redacting ? "crosshair" : placing ? "copy" : p.tool === "ink" ? "crosshair" : "cell" }}
+          style={{ cursor: p.tool === "text" || p.tool === "textbox" || p.tool === "pagetext" ? "text" : p.tool === "callout" || shaping || boxing ? "crosshair" : placing ? "copy" : p.tool === "ink" ? "crosshair" : "cell" }}
           onDoubleClick={(e) => {
             if (!multi) return;
             e.preventDefault();
@@ -179,14 +191,14 @@ export function AnnotLayer(p: LayerProps) {
               erased.current = new Set();
               erase(x, y);
             }
-            if ((shaping && !multi) || redacting) setDrag({ a: [x, y], b: [x, y] });
-            if (redacting) redactStart.current = [x, y];
+            if ((shaping && !multi) || boxing) setDrag({ a: [x, y], b: [x, y] });
+            if (boxing) redactStart.current = [x, y];
           }}
           onPointerMove={(e) => {
             if (multi && verts.length > 0) setHover(toPt(e));
             if (!down.current) return;
             const [x, y] = toPt(e);
-            if ((shaping && !multi) || redacting) setDrag((d) => (d ? { a: d.a, b: [x, y] } : d));
+            if ((shaping && !multi) || boxing) setDrag((d) => (d ? { a: d.a, b: [x, y] } : d));
             const cur = strokeRef.current;
             if (p.tool === "ink" && cur) {
               const last = cur[cur.length - 1];
@@ -203,6 +215,18 @@ export function AnnotLayer(p: LayerProps) {
             if (!start) return;
             const [x, y] = toPt(e);
             if (placing && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 6) p.onPlace(p.tool, x, y);
+            if (linking) {
+              const a0 = redactStart.current;
+              redactStart.current = null;
+              setDrag(null);
+              if (a0 && Math.hypot(x - a0[0], y - a0[1]) * p.k >= 6) {
+                p.onCreateLink?.([Math.min(a0[0], x), Math.min(a0[1], y), Math.abs(x - a0[0]), Math.abs(y - a0[1])]);
+              } else {
+                // Clic sur un lien existant : il s'ouvre pour être modifié.
+                const hit = (p.links ?? []).find((l) => x >= l.x && x <= l.x + l.w && y >= l.y && y <= l.y + l.h);
+                if (hit) p.onPickLink?.(hit);
+              }
+            }
             if (redacting) {
               const a0 = redactStart.current;
               redactStart.current = null;

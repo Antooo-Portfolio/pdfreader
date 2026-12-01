@@ -85,6 +85,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2ocr = await runPhase2Ocr(engine, actions, path);
     steps.phase2redact = await runPhase2Redact(engine, actions, path);
     steps.phase2clean = await runPhase2Clean(engine, actions, path);
+    steps.phase2links = await runPhase2Links(engine, actions, path);
     steps.ok =
       m1 &&
       (steps.m2 as { ok: boolean }).ok &&
@@ -107,7 +108,8 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2stamps as { ok: boolean }).ok &&
       (steps.phase2ocr as { ok: boolean }).ok &&
       (steps.phase2redact as { ok: boolean }).ok &&
-      (steps.phase2clean as { ok: boolean }).ok;
+      (steps.phase2clean as { ok: boolean }).ok &&
+      (steps.phase2links as { ok: boolean }).ok;
   } catch (e) {
     steps.error = String(e);
     steps.ok = false;
@@ -2362,5 +2364,129 @@ async function runPhase2Clean(engine: EngineClient, actions: AppActions, path: s
   }
   r.checks = checks;
   r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 3;
+  return r;
+}
+
+/** Phase 2, « Liens » : l'outil s'ouvre depuis la barre ; un rectangle tracé crée un lien vers une
+ *  adresse web ; un clic sur le lien le change en lien vers une page ; une adresse dangereuse est
+ *  refusée dans la boîte ; le lien est supprimé, la suppression annulée depuis la notification ;
+ *  enregistré et relu. */
+async function runPhase2Links(engine: EngineClient, actions: AppActions, path: string) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  const visible = <T extends Element>(sel: string) => Array.from(document.querySelectorAll<T>(sel)).find((el) => !el.closest("[hidden]") && !el.closest(".hidden"));
+  const dialogButton = (text: string) => Array.from(document.querySelectorAll<HTMLButtonElement>("[role='dialog'] button")).find((b) => b.textContent?.trim() === text);
+  const click = async (text: string) =>
+    (await waitFor(() => {
+      const b = dialogButton(text);
+      return b && !b.disabled && b.getAttribute("aria-disabled") !== "true" ? b : null;
+    }, 4000)).click();
+  let step = "début";
+  try {
+    const work = dir + "liens.pdf";
+    await engine.combine([dir + "01-texte-10p.pdf"], work, { size: { kind: "a4" }, margin: 0 });
+    const doc = await actions.openPath(work);
+    if (!doc) throw new Error("copie introuvable");
+    await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
+    const gen = () => actions.openDocs().find((d) => d.id === doc.id)?.generation ?? 0;
+    const links = () => engine.links(doc.id, 0);
+    const page0 = await waitFor(() => Array.from(document.querySelectorAll<HTMLElement>('[data-page-index="0"]')).find((el) => !el.closest("[hidden]") && el.querySelector("img")), 8000);
+    const waitGen = async (g: number) => waitFor(() => (gen() > g && !visible("[data-link-dialog]") ? true : null), 10000);
+
+    step = "outil";
+    (await waitFor(() => Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-label="Liens"]')).find((b) => !b.closest("[hidden]") && !b.disabled), 4000)).click();
+    await waitFor(() => visible("[data-link-bar]"), 4000);
+    checks.tool = true;
+
+    step = "créer";
+    // Le calque de dessin est recréé à chaque relecture du document : cherché à chaque geste.
+    const getLayer = () => waitFor(() => page0.querySelector<HTMLElement>("[data-draw-layer]"), 4000);
+    const fire = async (type: string, pts: [number, number][]) => {
+      const layer = await getLayer();
+      const lr = layer.getBoundingClientRect();
+      for (const [fx, fy] of pts) layer.dispatchEvent(new PointerEvent(type, { clientX: lr.left + lr.width * fx, clientY: lr.top + lr.height * fy, pointerId: 12, button: 0, bubbles: true, cancelable: true }));
+    };
+    const drag = async (x0: number, y0: number, x1: number, y1: number) => {
+      await fire("pointerdown", [[x0, y0]]);
+      await fire("pointermove", [1, 2, 3, 4, 5].map((i) => [x0 + ((x1 - x0) * i) / 5, y0 + ((y1 - y0) * i) / 5] as [number, number]));
+      await fire("pointerup", [[x1, y1]]);
+    };
+    const tap = async (fx: number, fy: number) => {
+      await fire("pointerdown", [[fx, fy]]);
+      await fire("pointerup", [[fx, fy]]);
+    };
+    await drag(0.2, 0.3, 0.45, 0.34);
+    const input = await waitFor(() => visible<HTMLInputElement>("[data-link-dialog] input[type='text'], [data-link-dialog] input:not([type])"), 4000);
+    setNativeValue(input, "exemple.fr/contact");
+    let g = gen();
+    await click("Créer le lien");
+    await waitGen(g);
+    let l = await links();
+    const boxes = await waitFor(() => (page0.querySelectorAll("[data-link-box]").length === 1 ? true : null), 4000).catch(() => false);
+    r.created = { links: l.length, action: l[0]?.action, boxes };
+    checks.created = l.length === 1 && l[0]?.action.kind === "uri" && (l[0].action as { uri: string }).uri === "https://exemple.fr/contact" && boxes === true;
+
+    step = "modifier : ouvrir le lien";
+    await tap(0.32, 0.32);
+    await waitFor(() => (visible("[data-link-dialog]") && dialogButton("Supprimer le lien") ? true : null), 4000);
+    step = "modifier : choisir une page";
+    const radio = await waitFor(() => Array.from(document.querySelectorAll<HTMLLabelElement>("[data-link-dialog] label")).find((x) => x.textContent?.includes("Une page de ce document")), 3000);
+    radio.click();
+    const pageInput = await waitFor(() => {
+      const i = visible<HTMLInputElement>("[data-link-dialog] input[inputmode='numeric']");
+      return i ?? null;
+    }, 3000);
+    setNativeValue(pageInput, "3");
+    step = "modifier : enregistrer";
+    g = gen();
+    await click("Enregistrer");
+    await waitGen(g);
+    l = await links();
+    r.updated = { links: l.length, action: l[0]?.action };
+    checks.updated = l.length === 1 && l[0]?.action.kind === "goto" && (l[0].action as { page: number }).page === 2;
+
+    step = "adresse refusée";
+    await drag(0.2, 0.5, 0.45, 0.54);
+    const input2 = await waitFor(() => visible<HTMLInputElement>("[data-link-dialog] input[type='text'], [data-link-dialog] input:not([type])"), 4000);
+    setNativeValue(input2, "javascript:alert(1)");
+    await click("Créer le lien");
+    const refused = await waitFor(() => (/Adresse non valide/.test(visible("[data-link-dialog]")?.textContent ?? "") ? true : null), 5000).catch(() => false);
+    await click("Annuler");
+    await waitFor(() => (!visible("[data-link-dialog]") ? true : null), 3000);
+    r.refused = { refused, links: (await links()).length };
+    checks.refused = refused === true && (await links()).length === 1;
+
+    step = "supprimer et annuler";
+    await tap(0.32, 0.32);
+    g = gen();
+    await click("Supprimer le lien");
+    await waitGen(g);
+    const afterDelete = (await links()).length;
+    const g1 = gen();
+    const undo = await waitFor(() => Array.from(document.querySelectorAll<HTMLButtonElement>('[aria-label="Notifications"] button')).find((b) => b.textContent?.trim() === "Annuler" && /Lien supprimé/.test(b.parentElement?.textContent ?? "")), 4000);
+    undo.click();
+    await waitFor(() => (gen() > g1 ? true : null), 8000);
+    const afterUndo = (await links()).length;
+    r.deleted = { afterDelete, afterUndo };
+    checks.deleted = afterDelete === 0 && afterUndo === 1;
+
+    step = "enregistrer, relire";
+    const saved = await actions.save(doc.id);
+    actions.doc()?.setTool("select");
+    await actions.closeDoc(doc.id);
+    await sleep(200);
+    const back = await actions.openPath(work);
+    if (!back) throw new Error("relecture impossible");
+    await waitFor(() => (actions.activeId() === back.id ? actions.doc() : null));
+    const rl = await engine.links(back.id, 0);
+    r.reload = { saved, links: rl.length, action: rl[0]?.action };
+    checks.reload = saved && rl.length === 1 && rl[0]?.action.kind === "goto";
+    await actions.closeDoc(back.id);
+  } catch (err) {
+    r.error = `${step} : ${String(err)}`;
+  }
+  r.checks = checks;
+  r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 6;
   return r;
 }

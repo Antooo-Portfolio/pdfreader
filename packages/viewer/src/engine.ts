@@ -446,6 +446,8 @@ export interface EngineClient {
   stamps(doc: number, op: StampOp): Promise<StampsResult>;
   /** Reconnaître le texte (OCR, moteur de Windows) : langues, une page, fin de série, retrait. */
   ocr(doc: number, op: OcrOp): Promise<OcrResult>;
+  /** Ajouter, modifier ou supprimer un lien (annulable avec les pages). */
+  editLink(doc: number, op: LinkOp): Promise<{ info: DocInfo; canUndo: boolean; canRedo: boolean }>;
   /** Caviarder : supprime réellement ce qui est sous les zones, recouvertes de `fill`. */
   redact(doc: number, areas: RedactArea[], fill: [number, number, number]): Promise<RedactResult>;
   /** Écrit des pages dans un nouveau fichier ; renvoie sa taille. */
@@ -686,6 +688,13 @@ export interface CleanReport {
   before: number;
   after: number;
 }
+
+/** Liens : cible, et opération sur une page (rectangle en points depuis le haut à gauche). */
+export type LinkTarget = { kind: "uri"; uri: string } | { kind: "page"; page: number };
+export type LinkOp =
+  | { kind: "add"; page: number; rect: Box; target: LinkTarget }
+  | { kind: "update"; page: number; rect: Box; target: LinkTarget }
+  | { kind: "delete"; page: number; rect: Box };
 
 export type PageTextOp =
   | { kind: "list" }
