@@ -1051,3 +1051,37 @@ jointe ni métadonnée, 10 pages ; fichier texte UTF-8 en CR LF.
 | --- | --- | --- | --- | --- |
 | Nettoyer le document | 2026-12-01 | fait en partie | contenu des calques masqués (retirer un calque demande de réécrire le contenu marqué) | — |
 | Exporter en texte brut | 2026-12-01 | fait | — | — |
+
+## Phase 2 — lot « liens » (2026-12-01)
+
+Branche `phase2-links`. `crates/engine/src/links.rs` : PDFium ne sait pas écrire une destination
+interne (/Dest) ; les liens sont donc écrits avec lopdf dans une copie en clair, que l'hôte relit
+(comme le caviardage ; l'état d'avant reste annulable, enregistrement complet). Ajouter : annotation
+/Link sans bordure, imprimable, /A /URI ou /Dest [page /XYZ gauche haut null] (haut de la page
+cible, page pivotée comprise) ; modifier et supprimer : lien retrouvé par son rectangle (à un point
+près). Adresses : http(s) et mailto acceptés, « www.… » complété en https, une adresse e-mail en
+mailto, caractères hors ASCII encodés, javascript:, file: et le reste refusés.
+
+Correctif : `vendor/pdfium-render` parcourait les liens en passant un rang de lien comme position
+d'annotation à FPDFLink_Enumerate ; sur une page qui porte aussi des commentaires, le même lien
+était lu plusieurs fois (liens en double, depuis le début). L'itérateur avance maintenant la
+position rendue par PDFium.
+
+Interface : bouton « Liens » (outil) ; barre d'aide ; liens de la page encadrés en pointillés ;
+rectangle tracé → boîte « Nouveau lien » (adresse web ou e-mail, ou page de ce document) ; clic sur
+un lien → « Modifier le lien » avec « Supprimer le lien » ; adresse refusée signalée sous le champ ;
+message avec « Annuler ».
+
+Tests : `links_are_added_changed_and_removed` (moteur) : adresses normalisées et refusées ; lien
+vers une adresse et vers la page 5 (rectangle exact, haut de la page), modifié en lien vers une
+page, supprimé ; lien introuvable, page ou adresse invalide refusés ; autres pages inchangées ;
+page pivotée (rectangle tracé = rectangle du lien) ; chaque lien lu une seule fois sur une page qui
+porte un surlignage et une note. Partie `phase2links` du scénario (3 passages verts sur 22 parties) :
+outil, lien créé par un rectangle tracé (un seul contour), modifié en lien vers la page 3 par un
+clic, javascript: refusé dans la boîte, suppression puis « Annuler », enregistré et relu. Essai réel
+(souris) : lien www.exemple.fr et lien vers la page 5 tracés, clic sur ce dernier (outil fermé) :
+la page 5 s'affiche ; pypdf relit les deux liens.
+
+| ID | date | état | manque | plus dur que prévu |
+| --- | --- | --- | --- | --- |
+| Ajouter et modifier des liens | 2026-12-01 | fait | lien vers un autre fichier ; document protégé par mot de passe refusé | liens lus en double par pdfium-render quand la page porte des commentaires |

@@ -126,6 +126,8 @@ pub enum Request {
     /// Caviarder : supprime réellement ce qui est sous les zones, recouvertes de `fill`
     /// (annulable avec les pages ; le document est ensuite enregistré en entier).
     Redact { doc: u32, areas: Vec<RedactArea>, fill: [u8; 3] },
+    /// Ajouter, modifier ou supprimer un lien (annulable avec les pages).
+    EditLink { doc: u32, op: eng::links::LinkOp },
     /// Écrit des pages dans un nouveau fichier.
     ExtractPages { doc: u32, pages: Vec<i32>, target: PathBuf },
     /// Découpe le document en fichiers de `per_file` pages dans `folder` ; renvoie les chemins écrits.
@@ -179,6 +181,7 @@ impl Request {
             | Stamps { doc, .. }
             | Ocr { doc, .. }
             | Redact { doc, .. }
+            | EditLink { doc, .. }
             | PageText { doc, .. }
             | TextEdit { doc, .. }
             | ExtractPages { doc, .. }
@@ -210,6 +213,7 @@ impl Request {
             | Stamps { .. }
             | Ocr { .. }
             | Redact { .. }
+            | EditLink { .. }
             | ExtractPages { .. }
             | SplitPages { .. }
             | ExportImage { .. }

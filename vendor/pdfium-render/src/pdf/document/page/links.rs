@@ -177,16 +177,17 @@ unsafe impl<'a> Sync for PdfPageLinks<'a> {}
 /// An iterator over all the [PdfLink] objects in a [PdfPageLinksIterator] collection.
 pub struct PdfPageLinksIterator<'a> {
     links: &'a PdfPageLinks<'a>,
-    next_index: PdfPageLinkIndex,
+    // PDFReader : position parmi les annotations de la page, avancée par FPDFLink_Enumerate (qui
+    // saute les annotations qui ne sont pas des liens). L'ancien parcours passait un rang de lien
+    // comme position d'annotation : avec des commentaires sur la page, le même lien revenait
+    // plusieurs fois.
+    start_pos: c_int,
 }
 
 impl<'a> PdfPageLinksIterator<'a> {
     #[inline]
     pub(crate) fn new(links: &'a PdfPageLinks<'a>) -> Self {
-        PdfPageLinksIterator {
-            links,
-            next_index: 0,
-        }
+        PdfPageLinksIterator { links, start_pos: 0 }
     }
 }
 
@@ -194,10 +195,16 @@ impl<'a> Iterator for PdfPageLinksIterator<'a> {
     type Item = PdfLink<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let next = self.links.get(self.next_index);
-
-        self.next_index += 1;
-
-        next.ok()
+        let mut handle = null_mut();
+        let found = self.links.bindings().is_true(unsafe {
+            self.links
+                .bindings()
+                .FPDFLink_Enumerate(self.links.page_handle, &mut self.start_pos, &mut handle)
+        });
+        if found && !handle.is_null() {
+            Some(PdfLink::from_pdfium(handle, self.links.document_handle))
+        } else {
+            None
+        }
     }
 }

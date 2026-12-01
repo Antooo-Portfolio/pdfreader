@@ -25,6 +25,7 @@ import {
   Shrink,
   Droplets,
   ScanText,
+  Link2,
   FileText,
   BrushCleaning,
   EyeOff,
@@ -65,7 +66,7 @@ import { DEFAULT_STYLES, hitTest, isMarkupTool, isMultiPoint, KIND_LABELS, SHAPE
 import { PropertyBar } from "./AnnotTools";
 import { CommentsPanel } from "./CommentsPanel";
 import { SignatureDialog } from "./FillTools";
-import type { DocInfo, PdfRect, FontFamily, SaveResult, TextBlock, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, Attachment, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, ZoomMode } from "./engine";
+import type { DocInfo, LinkTarget, PdfRect, FontFamily, SaveResult, TextBlock, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, Attachment, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, ZoomMode } from "./engine";
 import { PT_TO_CSS } from "./engine";
 import { clampZoom, computeLayout, type DocLayout, fitZoom, groupRows, isContinuous, isSpread, PAGE_GAP, rotateBox, rowAt, unrotatePoint } from "./layout";
 import { CompressDialog } from "./CompressDialog";
@@ -73,6 +74,7 @@ import { CleanDialog } from "./CleanDialog";
 import { StampsDialog } from "./StampsDialog";
 import { OcrDialog } from "./OcrDialog";
 import { RedactConfirmDialog, RedactSearchDialog } from "./RedactTools";
+import { LinkDialog } from "./LinkDialog";
 import { ExportImageDialog } from "./ExportImageDialog";
 import { OrganizeView } from "./OrganizeView";
 import { ProtectDialog } from "./ProtectDialog";
@@ -258,6 +260,7 @@ const TOOL_LABELS: Record<Exclude<Tool, "select" | "eraser">, string> = {
   pagetext: msg("Texte dans la page"),
   edittext: msg("Modifier le texte"),
   redact: msg("Caviarder"),
+  link: msg("Liens"),
 };
 
 /** Polices d'écran proches des polices standard du PDF (aperçu pendant la saisie). */
@@ -1447,6 +1450,53 @@ export function DocumentView({
     }
   }, [engine, info.id, info.path, info.pageCount, toast]);
 
+  // ------------------------------------------------------------ liens
+  /** Lien en cours de création (rectangle tracé) ou de modification (lien existant). */
+  const [linkDraft, setLinkDraft] = useState<{ page: number; rect: Box; existing?: LinkAction } | null>(null);
+  const [linkBusy, setLinkBusy] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const editLink = useCallback(
+    async (target: LinkTarget | null) => {
+      if (!linkDraft) return;
+      const d = linkDraft;
+      setLinkBusy(true);
+      setLinkError(null);
+      try {
+        const op = target === null ? ({ kind: "delete", page: d.page, rect: d.rect } as const) : d.existing ? ({ kind: "update", page: d.page, rect: d.rect, target } as const) : ({ kind: "add", page: d.page, rect: d.rect, target } as const);
+        const r = await engine.editLink(info.id, op);
+        onPagesChanged(r.info);
+        setPageHistory({ canUndo: r.canUndo, canRedo: r.canRedo });
+        setTextUndo(r.canUndo);
+        setLinkDraft(null);
+        toast({
+          tone: "success",
+          message: target === null ? t("Lien supprimé.") : d.existing ? t("Lien modifié.") : t("Lien créé."),
+          action: r.canUndo ? { label: t("Annuler"), onAction: () => void undoTextRef.current() } : undefined,
+        });
+      } catch (e) {
+        const m = String(e);
+        if (m.includes("bad_uri")) {
+          setLinkError(t("Adresse non valide : saisissez une adresse web (www.exemple.fr) ou e-mail."));
+        } else {
+          setLinkDraft(null);
+          toast({
+            tone: "error",
+            message: m.includes("encrypted")
+              ? t("Ce document est protégé par un mot de passe : retirez d'abord la protection (Protéger), modifiez les liens, puis protégez-le de nouveau.")
+              : m.includes("modify_forbidden")
+                ? t("L'auteur de ce document interdit d'en modifier le contenu.")
+                : m.includes("link_not_found")
+                  ? t("Ce lien n'a pas été retrouvé dans le document.")
+                  : t("Le lien n'a pas pu être enregistré : {detail}", { detail: m }),
+          });
+        }
+      } finally {
+        setLinkBusy(false);
+      }
+    },
+    [engine, info.id, linkDraft, onPagesChanged, toast],
+  );
+
   // ------------------------------------------------------------ caviarder
   /** Zones marquées par page (points PDF depuis le bas), pas encore appliquées. */
   const [redactMarks, setRedactMarks] = useState<Map<number, PdfRect[]>>(() => new Map());
@@ -2143,6 +2193,14 @@ export function DocumentView({
             isDisabled={!canEditContent}
           />
           <IconButton
+            label={canEditContent ? t("Liens") : protectedOn ? t("Vue protégée : activez la modification pour modifier les liens") : t("Modification du contenu désactivée par l'auteur")}
+            icon={<Link2 size={18} />}
+            variant={tool === "link" ? "secondary" : "ghost"}
+            aria-pressed={tool === "link"}
+            onPress={() => onToolChange(tool === "link" ? "select" : "link")}
+            isDisabled={!canEditContent}
+          />
+          <IconButton
             label={
               canEditContent
                 ? t("Caviarder")
@@ -2271,6 +2329,22 @@ export function DocumentView({
           onChange={patchSelected}
           onDelete={() => void deleteAnnot(selectedAnnot.page, selectedAnnot.id)}
         />
+      ) : styleTool === "link" ? (
+        canEditContent && (
+          <PropertyBar
+            title={t("Liens")}
+            style={styles.text}
+            showColor={false}
+            showOpacity={false}
+            showWidth={false}
+            onChange={() => undefined}
+            extra={
+              <span className="text-sm text-muted" data-link-bar>
+                {t("Tracez un rectangle pour créer un lien ; cliquez sur un lien existant pour le modifier ou le supprimer.")}
+              </span>
+            }
+          />
+        )
       ) : styleTool === "redact" ? (
         canEditContent && (
           <PropertyBar
@@ -2646,7 +2720,15 @@ export function DocumentView({
                       annots={pageAnnots.get(i) ?? null}
                       selectedId={selected?.page === i ? selected.id : null}
                       editing={editing?.page === i ? editing : null}
-                      tool={!immersive && (tool === "pagetext" || tool === "edittext" || tool === "redact" ? canEditContent : canAnnotate) ? tool : "select"}
+                      tool={!immersive && (tool === "pagetext" || tool === "edittext" || tool === "redact" || tool === "link" ? canEditContent : canAnnotate) ? tool : "select"}
+                      onCreateLink={(pg, r) => {
+                        setLinkError(null);
+                        setLinkDraft({ page: pg, rect: r });
+                      }}
+                      onPickLink={(pg, l) => {
+                        setLinkError(null);
+                        setLinkDraft({ page: pg, rect: [l.x, l.y, l.w, l.h], existing: l.action });
+                      }}
                       redactMarks={redactMarks.get(i)}
                       redactArea={redactArea}
                       onCreateRedact={(pg, r) => addMarks(new Map([[pg, [r]]]))}
@@ -2834,6 +2916,18 @@ export function DocumentView({
 
       {cleaning && <CleanDialog engine={engine} info={info} onDone={onProtected} onClose={() => setCleaning(false)} />}
       {compressing && <CompressDialog engine={engine} info={info} onDone={onProtected} onClose={() => setCompressing(false)} />}
+      {linkDraft && (
+        <LinkDialog
+          pageCount={info.pageCount}
+          current={linkDraft.page}
+          existing={linkDraft.existing}
+          busy={linkBusy}
+          error={linkError}
+          onSubmit={(target) => void editLink(target)}
+          onDelete={linkDraft.existing ? () => void editLink(null) : undefined}
+          onClose={() => setLinkDraft(null)}
+        />
+      )}
       {redactSearch && (
         <RedactSearchDialog
           engine={engine}

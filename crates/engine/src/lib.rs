@@ -234,6 +234,7 @@ pub mod frame;
 pub mod ocr;
 pub mod redact;
 pub mod clean;
+pub mod links;
 pub use frame::Frame;
 
 #[cfg(windows)]

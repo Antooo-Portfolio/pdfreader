@@ -262,6 +262,9 @@ pub fn main(lib_dir: PathBuf) {
             Request::Redact { doc, areas, fill } => {
                 out.reply(id, redact(pdfium, &mut docs, doc, areas, fill));
             }
+            Request::EditLink { doc, op } => {
+                out.reply(id, links_op(pdfium, &mut docs, doc, op));
+            }
             Request::ExtractPages { doc, pages, target } => {
                 let r = get(&docs, doc).and_then(|e| {
                     may_copy_out(&e.doc)?;
@@ -722,6 +725,35 @@ fn redact(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, area
     push_undo(e, before);
     e.generation += 1;
     Ok(RedactResult { report, info: info_of(id, e), can_undo: !e.undo.is_empty(), can_redo: !e.redo.is_empty() })
+}
+
+/// Lien ajouté, modifié ou supprimé : document à jour.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LinksResult {
+    info: DocInfo,
+    can_undo: bool,
+    can_redo: bool,
+}
+
+/// Les liens sont écrits par lopdf dans une copie en clair, relue ensuite (annulable).
+fn links_op(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, op: eng::links::LinkOp) -> Result<LinksResult, String> {
+    let e = docs.get_mut(&id).ok_or("document fermé")?;
+    if !eng::permissions(&e.doc).modify {
+        return Err("modify_forbidden".into());
+    }
+    if eng::is_encrypted(&e.doc) {
+        return Err("encrypted".into());
+    }
+    let before = page_state(e);
+    let bytes = e.doc.save_to_bytes().map_err(|err| format!("{err:?}"))?;
+    let out = eng::links::apply(&bytes, &op, &frames(&e.doc)).map_err(|err| err.to_string())?;
+    e.doc = pdfium.load_pdf_from_byte_vec(out, None).map_err(|err| format!("{err:?}"))?;
+    e.fonts.clear();
+    e.full_save = true;
+    push_undo(e, before);
+    e.generation += 1;
+    Ok(LinksResult { info: info_of(id, e), can_undo: !e.undo.is_empty(), can_redo: !e.redo.is_empty() })
 }
 
 fn push_undo(e: &mut Entry, before: Option<PageState>) {

@@ -67,6 +67,9 @@ interface Props {
   redactArea?: boolean;
   onCreateRedact?: (page: number, rect: PdfRect) => void;
   onRemoveRedact?: (page: number, index: number) => void;
+  /** Outil Liens : création (rectangle) et choix d'un lien existant. */
+  onCreateLink?: (page: number, rect: Box) => void;
+  onPickLink?: (page: number, link: PageLink) => void;
   onDeleteAnnot: (page: number, id: string) => void;
   onSaveNote: (page: number, id: string, text: string) => void;
   onCloseEditor: () => void;
@@ -238,6 +241,9 @@ export const PageView = memo(function PageView(p: Props) {
           redactArea={p.redactArea}
           onCreateRedact={(r) => p.onCreateRedact?.(index, r)}
           onRemoveRedact={(i) => p.onRemoveRedact?.(index, i)}
+          links={links}
+          onCreateLink={(r) => p.onCreateLink?.(index, r)}
+          onPickLink={(l) => p.onPickLink?.(index, l)}
           onErase={(id) => p.onDeleteAnnot(index, id)}
         />
       )}

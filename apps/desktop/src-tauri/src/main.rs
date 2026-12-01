@@ -590,6 +590,12 @@ async fn doc_set_bookmarks(doc: u32, items: Vec<pdfreader_engine::outline::Outli
     engine.ask(Request::SetBookmarks { doc, items }).await
 }
 
+/// Liens : ajouter, modifier ou supprimer un lien vers une page ou une adresse web.
+#[tauri::command]
+async fn doc_edit_link(doc: u32, op: pdfreader_engine::links::LinkOp, engine: State<'_, Engine>) -> Result<Value, String> {
+    engine.ask(Request::EditLink { doc, op }).await
+}
+
 /// Caviarder : supprime réellement ce qui est sous les zones marquées.
 #[tauri::command]
 async fn doc_redact(doc: u32, areas: Vec<RedactArea>, fill: [u8; 3], engine: State<'_, Engine>) -> Result<Value, String> {
@@ -1127,6 +1133,7 @@ fn main() {
             doc_stamps,
             doc_ocr,
             doc_redact,
+            doc_edit_link,
             doc_clean,
             doc_export_text,
             doc_text_edit,
