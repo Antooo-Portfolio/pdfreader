@@ -1015,3 +1015,39 @@ l'interface, formulaires déballés, purge par lopdf.
 | ID | date | état | manque | plus dur que prévu |
 | --- | --- | --- | --- | --- |
 | Caviarder | 2026-12-01 | fait | tracés vectoriels qui dépassent de la zone gardés (recouverts) ; document protégé par mot de passe refusé ; texte d'un arbre de structure (/ActualText) non retiré | objets anciens gardés par PDFium à l'enregistrement, formulaires non réécrits |
+
+## Phase 2 — lot « nettoyer le document » et « exporter en texte » (2026-12-01)
+
+Branche `phase2-clean`. `crates/engine/src/clean.rs` (lopdf, sur une copie en clair, comme la
+compression) : métadonnées (/Info, /Metadata de tous les objets, vignettes, /PieceInfo,
+/LastModified), pièces jointes (arbre /EmbeddedFiles, /AF, commentaires « pièce jointe »),
+scripts et actions (JavaScript du document, action à l'ouverture risquée, /AA partout, actions
+JavaScript, Launch, SubmitForm, ImportData et Rendition des liens et champs), commentaires (tout
+sauf liens et champs, fenêtres orphelines comprises), signets ; texte invisible (mode de rendu 3)
+retiré par PDFium avant la réécriture. Objets non référencés supprimés, fichier toujours réécrit
+en entier. Document protégé par mot de passe : refusé. `export::text` : texte des pages, CR LF,
+caractères de contrôle retirés, une ligne vide entre les pages.
+
+Hôte : requêtes `Clean` (sur place ou copie rouverte dans l'onglet, comme « Compresser ») et
+`ExportText` (refusé si l'auteur interdit la copie). Interface : boutons « Exporter en texte »
+(boîte d'enregistrement .txt, message, avertissement si le document n'a presque pas de texte) et
+« Nettoyer le document » (cases : métadonnées, pièces jointes, scripts cochés ; commentaires,
+signets, texte invisible au choix ; « Nettoyer et remplacer » ou « Copie nettoyée… » ; message
+qui dit ce qui a été retiré).
+
+Tests : `clean_removes_hidden_information` (moteur) : 3 pièces jointes retirées du fichier (plus
+d'arbre ni de flux joint), page identique ; 8 scripts du formulaire de calcul retirés, champs
+gardés ; métadonnées, surlignage, note (son texte absent du fichier), signets et 2 mots
+invisibles retirés, page rendue identique, 10 pages ; texte exporté (pages 1 à 10, CR LF, une
+page seule). Partie `phase2clean` du scénario (3 passages verts sur 21 parties) : boîte ouverte
+depuis la barre, « Nettoyer et remplacer » : 3 → 0 pièce jointe, auteur et producteur vides,
+message ; scripts retirés dans une copie ; texte exporté (32 924 caractères, page 2 seule).
+Essai réel (souris) : boîte, commentaires cochés, « Copie nettoyée… » par la boîte
+d'enregistrement de Windows, copie rouverte dans l'onglet, message « Retiré : les métadonnées, 3
+pièces jointes » ; « Exporter en texte » par la boîte d'enregistrement ; pypdf : copie sans pièce
+jointe ni métadonnée, 10 pages ; fichier texte UTF-8 en CR LF.
+
+| ID | date | état | manque | plus dur que prévu |
+| --- | --- | --- | --- | --- |
+| Nettoyer le document | 2026-12-01 | fait en partie | contenu des calques masqués (retirer un calque demande de réécrire le contenu marqué) | — |
+| Exporter en texte brut | 2026-12-01 | fait | — | — |

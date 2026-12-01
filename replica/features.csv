@@ -77,7 +77,7 @@ Créer un PDF depuis Word / Excel / PowerPoint,création,should,yes,no,traitemen
 Créer un PDF depuis le presse-papiers / une page web / une page blanche,création,could,yes,no,
 Imprimante virtuelle « Enregistrer en PDF » (Windows),création,could,yes,no,pilote d'impression : coûteux
 Exporter en image (PNG / JPEG),conversion,must,yes,yes,"Phase 2 : boîte « Exporter en image » (barre d'outils, et pages choisies dans « Organiser les pages ») : page affichée, toutes, plage ou sélection ; PNG sans perte ou JPEG (qualité 50 à 100 %, résolution inscrite dans le fichier) ; 72 à 600 ppp, plafonné à 100 Mpx ; commentaires et champs inclus ou non ; une page : fichier choisi, plusieurs : dossier, « nom - page 001.png » sans écraser ; progression annulable ; refusé si l'auteur interdit la copie"
-Exporter en texte brut,conversion,should,yes,no,
+Exporter en texte brut,conversion,should,yes,yes,"Phase 2 : bouton « Exporter en texte » : texte de toutes les pages en UTF-8, fins de ligne Windows, une ligne vide entre les pages ; refusé si l'auteur interdit la copie"
 Exporter vers Word,conversion,should,yes,no,F10 ; fidélité de mise en page difficile ; traitement local
 Exporter vers Excel / PowerPoint,conversion,could,yes,no,
 Modifier le texte existant,édition,must,yes,partial,"Phase 2 : outil « Modifier le texte » : lignes retrouvées (objets texte sur la même ligne de base, même police et taille), modifiées dans une zone de saisie posée sur la ligne ; police d'origine gardée si elle peut dessiner chaque caractère (police intégrée : seulement les caractères déjà employés avec elle sur la page, car souvent sous-ensemble), sinon police proche (sans / avec empattements / chasse fixe, gras, italique) à la même place, taille et couleur, avec message ; ligne effacée si vidée ; annuler (Ctrl+Z, pile partagée avec l'organisation des pages) ; refusé si la page a changé ou si l'auteur interdit la modification. Manque : remise en page du paragraphe (les lignes voisines ne bougent pas), modification sur plusieurs lignes, texte pivoté édité à plat"
@@ -93,7 +93,7 @@ Détection auto d'un scan + suggestion d'OCR,ocr,should,yes,yes,"Phase 2 : à l'
 Redresser / améliorer un scan,ocr,could,yes,no,
 Numériser depuis un scanner (TWAIN / WIA),ocr,could,yes,no,desktop seulement
 Caviarder (marquer / rechercher / appliquer),sécurité,should,yes,yes,"Phase 2 : outil « Caviarder » (texte sélectionné, zone tracée, « Rechercher et marquer »), « Appliquer » confirmé ; texte, images, tracés contenus, commentaires et champs réellement retirés du fichier (purge des objets inutilisés, enregistrement complet) ; reste de la ligne identique et cherchable ; annulable jusqu'à la fermeture ; refusé sur un document protégé par mot de passe"
-Nettoyer le document (métadonnées / calques / texte caché),sécurité,should,yes,no,
+Nettoyer le document (métadonnées / calques / texte caché),sécurité,should,yes,partial,"Phase 2 : boîte « Nettoyer le document » : métadonnées (Info, XMP, vignettes, données privées), pièces jointes, scripts et actions automatiques, commentaires, signets, texte invisible ; fichier réécrit en entier (anciennes versions et objets inutilisés retirés), sur place ou en copie ; manque : contenu des calques masqués"
 Comparer deux versions,comparaison,should,yes,no,S24 F15
 Préparer un formulaire (détection auto des champs),formulaires,should,yes,no,S26 F17
 Éditeur de champs (types / propriétés / alignement / ordre de tabulation),formulaires,should,yes,no,

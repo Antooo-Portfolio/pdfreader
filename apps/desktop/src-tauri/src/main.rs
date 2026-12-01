@@ -675,6 +675,30 @@ async fn doc_compress(doc: u32, options: pdfreader_engine::compress::CompressOpt
     Ok(v)
 }
 
+/// Nettoie le document (informations cachées), sur place ou dans une copie ; renvoie le document
+/// rouvert, le résultat de l'enregistrement et ce qui a été retiré.
+#[tauri::command]
+async fn doc_clean(doc: u32, options: pdfreader_engine::clean::CleanOptions, path: Option<String>, engine: State<'_, Engine>, db: State<'_, db::Db>) -> Result<Value, String> {
+    let target = path.as_deref().map(pdf_target).transpose()?;
+    let in_place = target.is_none();
+    let v = engine.clean(doc, options, target).await?;
+    if in_place {
+        let s = |k: &str| v.pointer(k).and_then(Value::as_str).unwrap_or_default().to_string();
+        let bytes = v.pointer("/save/bytes").and_then(Value::as_u64).unwrap_or(0);
+        let _ = db.rekey(&s("/save/oldFingerprint"), &s("/save/fingerprint"), bytes, None);
+    }
+    Ok(v)
+}
+
+/// Exporte le texte des pages (toutes si `pages` est vide) dans un fichier texte.
+#[tauri::command]
+async fn doc_export_text(doc: u32, pages: Vec<i32>, path: String, engine: State<'_, Engine>) -> Result<Value, String> {
+    if !path.to_ascii_lowercase().ends_with(".txt") {
+        return Err("fichier texte attendu".into());
+    }
+    engine.ask(Request::ExportText { doc, pages, target: PathBuf::from(path) }).await
+}
+
 /// Exporte une page en image (PNG ou JPEG) ; renvoie le chemin écrit et les dimensions.
 #[tauri::command]
 async fn doc_export_image(doc: u32, page: i32, options: pdfreader_engine::export::ImageOptions, path: String, unique: bool, engine: State<'_, Engine>) -> Result<Value, String> {
@@ -1103,6 +1127,8 @@ fn main() {
             doc_stamps,
             doc_ocr,
             doc_redact,
+            doc_clean,
+            doc_export_text,
             doc_text_edit,
             doc_extract_pages,
             doc_split_pages,
