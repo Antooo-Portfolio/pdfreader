@@ -937,3 +937,19 @@ multithread est gardé en vie pour le processus (CoIncrementMTAUsage). Les champ
 | --- | --- | --- | --- | --- |
 | OCR d'un document scanné | 2026-11-18 | fait | texte vertical ou très penché (l'OCR de Windows lit les lignes horizontales) ; langues non installées dans Windows | appartement COM et durée de vie de l'espace multithread |
 | Détection d'un scan + suggestion | 2026-11-18 | fait | — | — |
+
+## Version 0.7.0 — préparation (2026-12-01)
+
+Branche `release-0.7.0` : version 0.7.0, notes dans `tools/release/notes/0.7.0.md` (reconnaître
+le texte des documents numérisés, OCR ; bandeau à l'ouverture d'un scan), site : la ligne
+« Organiser et convertir » cite l'OCR (fr, en) ; taille du setup hors ligne portée à environ
+290 Mo : Microsoft a publié un installeur autonome de WebView2 plus lourd (1.3.319.41, 294 Mo,
+signé par Microsoft, vérifié par build.py).
+
+Construit : setup normal signé (9,9 Mo) et setup hors ligne (294 Mo). Vérifié : signature Ed25519
+du setup valide pour la clé publique de l'application (fichier et commentaire signés),
+latest.json en 0.7.0, aucun chemin personnel dans l'exécutable (le .pdb n'est cité que par son
+nom) ; mise à niveau silencieuse 0.6.0 → 0.7.0 en 2,5 s, données identiques, lecteur par défaut
+inchangé ; scénario complet vert sur la 0.7.0 installée (19 parties, dont l'OCR : 314 mots,
+aspect inchangé) ; 0.6.0 officielle réinstallée (empreinte identique à la Release) pour essayer
+la vraie mise à jour après publication.
