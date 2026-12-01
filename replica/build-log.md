@@ -953,3 +953,11 @@ nom) ; mise à niveau silencieuse 0.6.0 → 0.7.0 en 2,5 s, données identiques,
 inchangé ; scénario complet vert sur la 0.7.0 installée (19 parties, dont l'OCR : 314 mots,
 aspect inchangé) ; 0.6.0 officielle réinstallée (empreinte identique à la Release) pour essayer
 la vraie mise à jour après publication.
+
+## Version 0.7.0 — publiée (2026-12-01)
+
+Release v0.7.0 publiée (4 fichiers : setup, signature, setup hors ligne, latest.json) ; le flux
+de mise à jour, y compris l'ancienne adresse redirigée, sert la 0.7.0. Site déployé : OCR cité et
+setup hors ligne d'environ 290 Mo (fr, en). Vraie mise à jour vérifiée : la 0.6.0 officielle
+installée accepte la vérification, propose la 0.7.0, l'installe (« Installer et redémarrer ») et
+se relance en 0.7.0 avec son moteur séparé.
