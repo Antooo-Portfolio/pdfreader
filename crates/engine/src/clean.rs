@@ -104,7 +104,7 @@ pub fn clean(plain: &[u8], opts: &CleanOptions) -> Result<(Vec<u8>, CleanReport)
 
     if opts.metadata {
         report.metadata = doc.trailer.remove(b"Info").is_some();
-        for (_, o) in doc.objects.iter_mut() {
+        for o in doc.objects.values_mut() {
             let d = match o {
                 Object::Dictionary(d) => d,
                 Object::Stream(s) => &mut s.dict,
@@ -152,10 +152,10 @@ pub fn clean(plain: &[u8], opts: &CleanOptions) -> Result<(Vec<u8>, CleanReport)
             let parent = dict_of(&doc, a).and_then(|d| d.get(b"Parent").ok()).and_then(|p| p.as_reference().ok());
             !(dict_of(&doc, a).and_then(|d| name(d, b"Subtype")) == Some(b"Popup") && parent.is_some_and(|p| removed_parents.contains(&p)))
         });
-        if kept.len() != annots.len() {
-            if let Ok(d) = doc.get_dictionary_mut(*pid) {
-                d.set("Annots", Object::Array(kept));
-            }
+        if kept.len() != annots.len()
+            && let Ok(d) = doc.get_dictionary_mut(*pid)
+        {
+            d.set("Annots", Object::Array(kept));
         }
     }
 
@@ -165,7 +165,7 @@ pub fn clean(plain: &[u8], opts: &CleanOptions) -> Result<(Vec<u8>, CleanReport)
             // Arbre des noms : paires (nom, fichier) ; un arbre à branches compte pour un.
             report.attachments += dict_of(&doc, &tree).and_then(|t| t.get(b"Names").ok()).and_then(|n| n.as_array().ok()).map(|a| a.len() / 2).unwrap_or(1).max(1);
         }
-        for (_, o) in doc.objects.iter_mut() {
+        for o in doc.objects.values_mut() {
             if let Object::Dictionary(d) = o {
                 d.remove(b"AF");
             }
@@ -176,18 +176,16 @@ pub fn clean(plain: &[u8], opts: &CleanOptions) -> Result<(Vec<u8>, CleanReport)
     }
 
     if opts.scripts {
-        if let Some(names) = names_dict(&mut doc, catalog_id) {
-            if names.remove(b"JavaScript").is_some() {
-                report.scripts += 1;
-            }
+        if let Some(names) = names_dict(&mut doc, catalog_id)
+            && names.remove(b"JavaScript").is_some()
+        {
+            report.scripts += 1;
         }
         // Action à l'ouverture qui n'est pas une simple destination.
         let open_risky = doc.get_dictionary(catalog_id).ok().and_then(|c| c.get(b"OpenAction").ok()).is_some_and(|o| risky_action(&doc, o));
-        if open_risky {
-            if let Ok(c) = doc.get_dictionary_mut(catalog_id) {
-                c.remove(b"OpenAction");
-                report.scripts += 1;
-            }
+        if open_risky && let Ok(c) = doc.get_dictionary_mut(catalog_id) {
+            c.remove(b"OpenAction");
+            report.scripts += 1;
         }
         // Actions automatiques partout, actions risquées des liens et des champs.
         let risky: Vec<ObjectId> = doc
@@ -204,7 +202,7 @@ pub fn clean(plain: &[u8], opts: &CleanOptions) -> Result<(Vec<u8>, CleanReport)
                 report.scripts += 1;
             }
         }
-        for (_, o) in doc.objects.iter_mut() {
+        for o in doc.objects.values_mut() {
             let d = match o {
                 Object::Dictionary(d) => d,
                 Object::Stream(s) => &mut s.dict,
@@ -216,12 +214,10 @@ pub fn clean(plain: &[u8], opts: &CleanOptions) -> Result<(Vec<u8>, CleanReport)
         }
     }
 
-    if opts.bookmarks {
-        if let Ok(c) = doc.get_dictionary_mut(catalog_id) {
-            report.bookmarks = c.remove(b"Outlines").is_some();
-            if name(c, b"PageMode") == Some(b"UseOutlines") {
-                c.set("PageMode", Object::Name(b"UseNone".to_vec()));
-            }
+    if opts.bookmarks && let Ok(c) = doc.get_dictionary_mut(catalog_id) {
+        report.bookmarks = c.remove(b"Outlines").is_some();
+        if name(c, b"PageMode") == Some(b"UseOutlines") {
+            c.set("PageMode", Object::Name(b"UseNone".to_vec()));
         }
     }
 
