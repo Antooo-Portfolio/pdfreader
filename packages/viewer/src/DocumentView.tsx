@@ -25,6 +25,8 @@ import {
   Shrink,
   Droplets,
   ScanText,
+  FileText,
+  BrushCleaning,
   EyeOff,
   LayoutGrid,
   Lock,
@@ -67,6 +69,7 @@ import type { DocInfo, PdfRect, FontFamily, SaveResult, TextBlock, TextLine, Tex
 import { PT_TO_CSS } from "./engine";
 import { clampZoom, computeLayout, type DocLayout, fitZoom, groupRows, isContinuous, isSpread, PAGE_GAP, rotateBox, rowAt, unrotatePoint } from "./layout";
 import { CompressDialog } from "./CompressDialog";
+import { CleanDialog } from "./CleanDialog";
 import { StampsDialog } from "./StampsDialog";
 import { OcrDialog } from "./OcrDialog";
 import { RedactConfirmDialog, RedactSearchDialog } from "./RedactTools";
@@ -791,6 +794,7 @@ export function DocumentView({
   const [exportImage, setExportImage] = useState<{ chosen?: number[] } | null>(null);
   const [protecting, setProtecting] = useState(false);
   const [compressing, setCompressing] = useState(false);
+  const [cleaning, setCleaning] = useState(false);
   const [stamping, setStamping] = useState(false);
   const [ocring, setOcring] = useState(false);
   /** Document numérisé (aucun texte sur ses premières pages) : bandeau qui propose l'OCR. */
@@ -1425,6 +1429,23 @@ export function DocumentView({
     }
   }, [engine, info.id, onPagesChanged]);
   const undoTextRef = useRef(undoTextEdit);
+
+  // ------------------------------------------------------------ exporter en texte
+  const exportText = useCallback(async () => {
+    const path = await engine.pickTextPath(info.path.replace(/\.pdf$/i, "") + ".txt");
+    if (!path) return;
+    try {
+      const r = await engine.exportText(info.id, [], path);
+      const name = r.path.split(/[\\/]/).pop() ?? r.path;
+      toast({ tone: r.chars > info.pageCount * 2 ? "success" : "info", message: r.chars > info.pageCount * 2 ? t("Texte exporté dans « {name} ».", { name }) : t("Texte exporté dans « {name} », mais le document n'en contient presque pas (numérisé ? essayez « Reconnaître le texte »).", { name }) });
+    } catch (e) {
+      const m = String(e);
+      toast({
+        tone: "error",
+        message: m.includes("copy_forbidden") ? t("L'auteur de ce document a désactivé la copie du texte.") : m.includes("file_locked") ? t("Le fichier est ouvert dans un autre programme.") : t("Le texte n'a pas pu être exporté : {detail}", { detail: m }),
+      });
+    }
+  }, [engine, info.id, info.path, info.pageCount, toast]);
 
   // ------------------------------------------------------------ caviarder
   /** Zones marquées par page (points PDF depuis le bas), pas encore appliquées. */
@@ -2104,6 +2125,12 @@ export function DocumentView({
             isDisabled={!perms.copy}
           />
           <IconButton
+            label={perms.copy ? t("Exporter en texte") : t("Export du texte désactivé par l'auteur")}
+            icon={<FileText size={18} />}
+            onPress={() => void exportText()}
+            isDisabled={!perms.copy}
+          />
+          <IconButton
             label={
               canEditContent
                 ? t("Filigrane, en-têtes et pieds de page")
@@ -2146,6 +2173,12 @@ export function DocumentView({
             icon={<Shrink size={18} />}
             onPress={() => setCompressing(true)}
             isDisabled={protectedOn}
+          />
+          <IconButton
+            label={canEditContent ? t("Nettoyer le document") : protectedOn ? t("Vue protégée : activez la modification pour nettoyer le document") : t("Modification du contenu désactivée par l'auteur")}
+            icon={<BrushCleaning size={18} />}
+            onPress={() => setCleaning(true)}
+            isDisabled={!canEditContent}
           />
           <IconButton
             label={protectedOn ? t("Vue protégée : activez la modification pour protéger le document") : t("Protéger par mot de passe")}
@@ -2799,6 +2832,7 @@ export function DocumentView({
 
       </div>
 
+      {cleaning && <CleanDialog engine={engine} info={info} onDone={onProtected} onClose={() => setCleaning(false)} />}
       {compressing && <CompressDialog engine={engine} info={info} onDone={onProtected} onClose={() => setCompressing(false)} />}
       {redactSearch && (
         <RedactSearchDialog

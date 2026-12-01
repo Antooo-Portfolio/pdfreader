@@ -139,6 +139,10 @@ pub enum Request {
     /// Compresse le document (images réduites et réencodées, structure compacte), sur place ou sous
     /// `target`, puis le rouvre.
     Compress { doc: u32, options: eng::compress::CompressOptions, target: Option<PathBuf> },
+    /// Nettoyer le document (informations cachées), sur place ou dans une copie.
+    Clean { doc: u32, options: eng::clean::CleanOptions, target: Option<PathBuf> },
+    /// Texte des pages (toutes si `pages` est vide) écrit dans un fichier texte UTF-8.
+    ExportText { doc: u32, pages: Vec<i32>, target: PathBuf },
     /// Exporte une page en image. `unique` : si le fichier existe, « nom (2).ext »…
     ExportImage { doc: u32, page: i32, options: eng::export::ImageOptions, target: PathBuf, unique: bool },
     /// Tests de bout en bout seulement (PDFREADER_E2E) : arrêt brutal ou blocage du moteur.
@@ -182,6 +186,8 @@ impl Request {
             | ExportImage { doc, .. }
             | Protect { doc, .. }
             | Compress { doc, .. }
+            | Clean { doc, .. }
+            | ExportText { doc, .. }
             | Tile { doc, .. } => Some(*doc),
             TestCrash { doc } | TestHang { doc } => *doc,
             CancelPrint | Combine { .. } => None,
@@ -209,6 +215,8 @@ impl Request {
             | ExportImage { .. }
             | Protect { .. }
             | Compress { .. }
+            | Clean { .. }
+            | ExportText { .. }
             | Combine { .. } => 600,
             _ => 30,
         };

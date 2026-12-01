@@ -279,6 +279,26 @@ pub fn main(lib_dir: PathBuf) {
             Request::Compress { doc, options, target } => {
                 out.reply(id, compress_doc(pdfium, &mut docs, doc, options, target));
             }
+            Request::Clean { doc, options, target } => {
+                out.reply(id, clean_doc(pdfium, &mut docs, doc, options, target));
+            }
+            Request::ExportText { doc, pages, target } => {
+                let r = get(&docs, doc).and_then(|e| {
+                    // Le texte du document en est une copie : refusé si l'auteur interdit la copie.
+                    if !eng::permissions(&e.doc).copy {
+                        return Err("copy_forbidden".to_string());
+                    }
+                    let text = eng::export::text(&e.doc, &pages).map_err(|e| e.to_string())?;
+                    eng::atomic_write(&target, |f| {
+                        use std::io::Write;
+                        f.write_all(text.as_bytes())?;
+                        Ok(())
+                    })
+                    .map_err(|err| if err.to_string().contains("os error 32") || err.to_string().contains("os error 5") { "file_locked".to_string() } else { err.to_string() })?;
+                    Ok(serde_json::json!({ "path": target.display().to_string(), "chars": text.chars().count() }))
+                });
+                out.reply(id, r);
+            }
             Request::Protect { doc, protection, target } => {
                 out.reply(id, protect_doc(pdfium, &mut docs, doc, protection, target));
             }
@@ -968,6 +988,41 @@ fn compress_doc(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32
     })?;
     report.before = before;
     Ok(CompressResult { info, save, report })
+}
+
+/// Document nettoyé : enregistré et rouvert, avec ce qui a été retiré.
+#[derive(Debug, Serialize)]
+struct CleanResult {
+    info: DocInfo,
+    save: SaveResult,
+    report: eng::clean::CleanReport,
+}
+
+fn clean_doc(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, options: eng::clean::CleanOptions, target: Option<PathBuf>) -> Result<CleanResult, String> {
+    let e = get(docs, id)?;
+    if eng::is_encrypted(&e.doc) {
+        return Err("encrypted".into());
+    }
+    if !eng::permissions(&e.doc).modify {
+        return Err("modify_forbidden".into());
+    }
+    let mut report = eng::clean::CleanReport::default();
+    let (info, save) = rewrite_doc(pdfium, docs, id, target, None, |plain| {
+        let mut plain = plain;
+        let mut hidden = 0;
+        if options.hidden_text {
+            let d = pdfium.load_pdf_from_byte_vec(plain.clone(), None).map_err(|e| format!("{e:?}"))?;
+            hidden = eng::clean::remove_hidden_text(&d).map_err(|e| e.to_string())?;
+            if hidden > 0 {
+                plain = d.save_to_bytes().map_err(|e| format!("{e:?}"))?;
+            }
+        }
+        let (out, r) = eng::clean::clean(&plain, &options).map_err(|e| e.to_string())?;
+        report = r;
+        report.hidden_text = hidden;
+        Ok(out)
+    })?;
+    Ok(CleanResult { info, save, report })
 }
 
 /// Réécrit le document ouvert : copie en clair (modifications et signets en attente compris)

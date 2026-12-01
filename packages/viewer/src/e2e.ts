@@ -84,6 +84,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2stamps = await runPhase2Stamps(engine, actions, path);
     steps.phase2ocr = await runPhase2Ocr(engine, actions, path);
     steps.phase2redact = await runPhase2Redact(engine, actions, path);
+    steps.phase2clean = await runPhase2Clean(engine, actions, path);
     steps.ok =
       m1 &&
       (steps.m2 as { ok: boolean }).ok &&
@@ -105,7 +106,8 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2textedit as { ok: boolean }).ok &&
       (steps.phase2stamps as { ok: boolean }).ok &&
       (steps.phase2ocr as { ok: boolean }).ok &&
-      (steps.phase2redact as { ok: boolean }).ok;
+      (steps.phase2redact as { ok: boolean }).ok &&
+      (steps.phase2clean as { ok: boolean }).ok;
   } catch (e) {
     steps.error = String(e);
     steps.ok = false;
@@ -2304,5 +2306,61 @@ async function runPhase2Redact(engine: EngineClient, actions: AppActions, path: 
   }
   r.checks = checks;
   r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 6;
+  return r;
+}
+
+/** Phase 2, « Nettoyer le document » et « Exporter en texte » : la boîte s'ouvre depuis la barre,
+ *  « Nettoyer et remplacer » retire les pièces jointes et les métadonnées du fichier rouvert ;
+ *  les scripts d'un formulaire de calcul sont retirés dans une copie ; le texte d'un document est
+ *  exporté. */
+async function runPhase2Clean(engine: EngineClient, actions: AppActions, path: string) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  const visible = <T extends Element>(sel: string) => Array.from(document.querySelectorAll<T>(sel)).find((el) => !el.closest("[hidden]") && !el.closest(".hidden"));
+  const dialogButton = (text: string) => Array.from(document.querySelectorAll<HTMLButtonElement>("[role='dialog'] button")).find((b) => b.textContent?.trim() === text);
+  let step = "début";
+  try {
+    step = "nettoyer sur place";
+    const doc = await actions.openPath(dir + "12-pieces-jointes.pdf");
+    if (!doc) throw new Error("12-pieces-jointes.pdf introuvable");
+    await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
+    const gen = () => actions.openDocs().find((d) => d.id === doc.id)?.generation ?? 0;
+    const before = (await engine.attachments(doc.id)).length;
+    const btn = await waitFor(() => Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-label="Nettoyer le document"]')).find((b) => !b.closest("[hidden]") && !b.disabled), 4000);
+    btn.click();
+    await waitFor(() => visible("[data-clean]"), 4000);
+    const g0 = gen();
+    (await waitFor(() => dialogButton("Nettoyer et remplacer"), 3000)).click();
+    await waitFor(() => (gen() > g0 && !visible("[data-clean]") ? true : null), 20000);
+    const toast = document.querySelector('[aria-label="Notifications"]')?.textContent ?? "";
+    const after = (await engine.attachments(doc.id)).length;
+    const props = await engine.properties(doc.id);
+    r.inPlace = { before, after, toast: /nettoyé/.exec(toast) ? toast.slice(toast.indexOf("«"), toast.indexOf("«") + 120) : toast.slice(0, 120), producer: props.producer, author: props.author };
+    checks.inPlace = before >= 3 && after === 0 && /pièces jointes/.test(toast) && !props.producer && !props.author;
+    await actions.closeDoc(doc.id);
+
+    step = "scripts dans une copie";
+    const calc = await engine.open(dir + "13-formulaire-calculs.pdf");
+    const res = await engine.clean(calc.id, { metadata: false, attachments: false, scripts: true, comments: false, bookmarks: false, hiddenText: false }, dir + "calculs-sans-scripts.pdf");
+    engine.close(res.info.id);
+    r.scripts = { scripts: res.report.scripts, path: res.save.path.split(/[\/]/).pop() };
+    checks.scripts = res.report.scripts >= 1 && /calculs-sans-scripts\.pdf$/.test(res.save.path);
+
+    step = "exporter en texte";
+    const t = await actions.openPath(dir + "01-texte-10p.pdf");
+    if (!t) throw new Error("01-texte-10p.pdf introuvable");
+    await waitFor(() => (actions.activeId() === t.id ? actions.doc() : null));
+    const textBtn = await waitFor(() => Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-label="Exporter en texte"]')).find((b) => !b.closest("[hidden]") && !b.disabled), 4000);
+    const exp = await engine.exportText(t.id, [], dir + "texte-exporte.txt");
+    const one = await engine.exportText(t.id, [1], dir + "page-2.txt");
+    r.text = { button: !!textBtn, chars: exp.chars, page2: one.chars };
+    checks.text = !!textBtn && exp.chars > 2000 && one.chars > 100 && one.chars < exp.chars / 5;
+    await actions.closeDoc(t.id);
+  } catch (err) {
+    r.error = `${step} : ${String(err)}`;
+  }
+  r.checks = checks;
+  r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 3;
   return r;
 }

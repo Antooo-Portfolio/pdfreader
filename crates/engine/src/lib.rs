@@ -233,6 +233,7 @@ pub mod stamps;
 pub mod frame;
 pub mod ocr;
 pub mod redact;
+pub mod clean;
 pub use frame::Frame;
 
 #[cfg(windows)]

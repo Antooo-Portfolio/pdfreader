@@ -427,6 +427,11 @@ export interface EngineClient {
   protect(doc: number, protection: Protection | null, path: string | null): Promise<{ info: DocInfo; save: SaveResult }>;
   /** Compresse le document (sur place ou dans une copie `path`) ; il est enregistré puis rouvert. */
   compress(doc: number, options: CompressOptions, path: string | null): Promise<{ info: DocInfo; save: SaveResult; report: { before: number; after: number; images: number; imagesRecompressed: number } }>;
+  /** Nettoie le document (informations cachées), sur place (`path` nul) ou dans une copie. */
+  clean(doc: number, options: CleanOptions, path: string | null): Promise<{ info: DocInfo; save: SaveResult; report: CleanReport }>;
+  /** Texte des pages (toutes si `pages` est vide) écrit dans un fichier texte. */
+  exportText(doc: number, pages: number[], path: string): Promise<{ path: string; chars: number }>;
+  pickTextPath(defaultPath: string): Promise<string | null>;
   /** Exporte une page en image ; `unique` : renomme si le fichier existe. */
   exportImage(doc: number, page: number, options: ImageOptions, path: string, unique: boolean): Promise<{ path: string; width: number; height: number; dpi: number; bytes: number }>;
 
@@ -660,6 +665,26 @@ export interface RedactResult {
   info: DocInfo;
   canUndo: boolean;
   canRedo: boolean;
+}
+
+/** Nettoyer le document : ce qu'il faut retirer, et ce qui l'a été. */
+export interface CleanOptions {
+  metadata: boolean;
+  attachments: boolean;
+  scripts: boolean;
+  comments: boolean;
+  bookmarks: boolean;
+  hiddenText: boolean;
+}
+export interface CleanReport {
+  metadata: boolean;
+  attachments: number;
+  scripts: number;
+  comments: number;
+  bookmarks: boolean;
+  hiddenText: number;
+  before: number;
+  after: number;
 }
 
 export type PageTextOp =

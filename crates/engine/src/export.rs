@@ -102,3 +102,36 @@ pub fn export_page(page: &PdfPage, opts: &ImageOptions, target: &Path) -> Result
 }
 
 
+
+/// Phase 2, « Exporter en texte » : le texte des pages choisies (toutes si `pages` est vide),
+/// lignes terminées par CR LF, une ligne vide entre deux pages.
+pub fn text(doc: &PdfDocument, pages: &[i32]) -> Result<String> {
+    let total = doc.pages().len();
+    let list: Vec<i32> = if pages.is_empty() { (0..total).collect() } else { pages.iter().copied().filter(|&p| p >= 0 && p < total).collect() };
+    let mut out = String::new();
+    for (k, p) in list.iter().enumerate() {
+        let page = doc.pages().get(*p).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        let t = page.text().map_err(|e| anyhow::anyhow!("{e:?}"))?.all();
+        if k > 0 {
+            out.push_str("\r\n\r\n");
+        }
+        // Fins de ligne ramenées à CR LF ; caractères de contrôle (sauf tabulation) retirés.
+        let mut prev_cr = false;
+        for c in t.chars() {
+            match c {
+                '\r' => out.push_str("\r\n"),
+                '\n' if prev_cr => {}
+                '\n' => out.push_str("\r\n"),
+                '\t' => out.push(c),
+                c if c.is_control() => {}
+                c => out.push(c),
+            }
+            prev_cr = c == '\r';
+        }
+        while out.ends_with("\r\n") {
+            out.truncate(out.len() - 2);
+        }
+    }
+    out.push_str("\r\n");
+    Ok(out)
+}

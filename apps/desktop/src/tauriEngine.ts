@@ -82,6 +82,7 @@ export const tauriEngine: EngineClient = {
     return r === null ? [] : Array.isArray(r) ? r : [r];
   },
   pickSavePath: (defaultPath) => save({ defaultPath, filters: [{ name: t("Document PDF"), extensions: ["pdf"] }] }),
+  pickTextPath: (defaultPath) => save({ defaultPath, filters: [{ name: t("Texte"), extensions: ["txt"] }] }),
   async pickFolder() {
     const r = await open({ multiple: false, directory: true });
     return Array.isArray(r) ? (r[0] ?? null) : r;
@@ -96,6 +97,8 @@ export const tauriEngine: EngineClient = {
   stamps: (doc, op) => invoke("doc_stamps", { doc, op }),
   ocr: (doc, op) => invoke("doc_ocr", { doc, op }),
   redact: (doc, areas, fill) => invoke("doc_redact", { doc, areas, fill }),
+  clean: (doc, options, path) => invoke("doc_clean", { doc, options, path }),
+  exportText: (doc, pages, path) => invoke("doc_export_text", { doc, pages, path }),
   textEdit: (doc, page, op) => invoke("doc_text_edit", { doc, page, op }),
   extractPages: (doc, pages, path) => invoke<number>("doc_extract_pages", { doc, pages, path }),
   splitPages: (doc, perFile, folder) => invoke<string[]>("doc_split_pages", { doc, perFile, folder }),

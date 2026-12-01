@@ -340,6 +340,19 @@ impl Engine {
     /// Compresse le document, l'enregistre et le rouvre.
     pub async fn compress(&self, doc: u32, options: pdfreader_engine::compress::CompressOptions, target: Option<PathBuf>) -> Result<Value, String> {
         let v: Value = self.ask(Request::Compress { doc, options, target }).await?;
+        self.rewritten(doc, &v);
+        Ok(v)
+    }
+
+    /// Nettoie le document (sur place ou dans une copie rouverte dans l'onglet).
+    pub async fn clean(&self, doc: u32, options: pdfreader_engine::clean::CleanOptions, target: Option<PathBuf>) -> Result<Value, String> {
+        let v: Value = self.ask(Request::Clean { doc, options, target }).await?;
+        self.rewritten(doc, &v);
+        Ok(v)
+    }
+
+    /// Document réécrit puis rouvert : nouveau fichier source et nouvelle génération.
+    fn rewritten(&self, doc: u32, v: &Value) {
         if let Some(d) = self.0.state.lock().unwrap().docs.get_mut(&doc) {
             if let Some(p) = v.pointer("/save/path").and_then(Value::as_str) {
                 d.source = PathBuf::from(p);
@@ -349,7 +362,6 @@ impl Engine {
                 d.generation = g as u32;
             }
         }
-        Ok(v)
     }
 
     /// Opération sur les pages : la génération du document change (tuiles et caches à refaire).
