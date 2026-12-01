@@ -4,7 +4,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 import type { Tool, ToolStyle } from "./annot";
 import { AnnotLayer, NoteEditor } from "./AnnotTools";
 import { FormLayer, TextDraft } from "./FillTools";
-import { type Annot, type Box, type ShapeKind, type Field, type FieldInput, type EngineClient, type LinkAction, type PageLink, PT_TO_CSS, type Rotation, TILE, type TextBlock, type TextLine, type TextWord, thumbScale } from "./engine";
+import { type Annot, type Box, type PdfRect, type ShapeKind, type Field, type FieldInput, type EngineClient, type LinkAction, type PageLink, PT_TO_CSS, type Rotation, TILE, type TextBlock, type TextLine, type TextWord, thumbScale } from "./engine";
 import { type PageBox, rotateBox, rotationTransform } from "./layout";
 
 const measureCtx = typeof document !== "undefined" ? document.createElement("canvas").getContext("2d") : null;
@@ -62,6 +62,11 @@ interface Props {
   shapeKind: ShapeKind;
   shapeFill: boolean;
   onCreateShape: (page: number, points: [number, number][]) => void;
+  /** Caviarder : zones marquées de la page, mode « zone », ajout et retrait d'une marque. */
+  redactMarks?: PdfRect[];
+  redactArea?: boolean;
+  onCreateRedact?: (page: number, rect: PdfRect) => void;
+  onRemoveRedact?: (page: number, index: number) => void;
   onDeleteAnnot: (page: number, id: string) => void;
   onSaveNote: (page: number, id: string, text: string) => void;
   onCloseEditor: () => void;
@@ -229,6 +234,10 @@ export const PageView = memo(function PageView(p: Props) {
           shapeKind={p.shapeKind}
           shapeFill={p.shapeFill}
           onCreateShape={(pts) => p.onCreateShape(index, pts)}
+          redactMarks={p.redactMarks}
+          redactArea={p.redactArea}
+          onCreateRedact={(r) => p.onCreateRedact?.(index, r)}
+          onRemoveRedact={(i) => p.onRemoveRedact?.(index, i)}
           onErase={(id) => p.onDeleteAnnot(index, id)}
         />
       )}

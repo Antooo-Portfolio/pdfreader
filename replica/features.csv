@@ -92,7 +92,7 @@ OCR d'un document scanné,ocr,should,yes,yes,"Phase 2 : boîte « Reconnaître l
 Détection auto d'un scan + suggestion d'OCR,ocr,should,yes,yes,"Phase 2 : à l'ouverture, si les premières pages n'ont aucun texte : bandeau « Ce document semble numérisé » avec « Reconnaître le texte »"
 Redresser / améliorer un scan,ocr,could,yes,no,
 Numériser depuis un scanner (TWAIN / WIA),ocr,could,yes,no,desktop seulement
-Caviarder (marquer / rechercher / appliquer),sécurité,should,yes,no,S23 F14 ; suppression réelle du contenu
+Caviarder (marquer / rechercher / appliquer),sécurité,should,yes,yes,"Phase 2 : outil « Caviarder » (texte sélectionné, zone tracée, « Rechercher et marquer »), « Appliquer » confirmé ; texte, images, tracés contenus, commentaires et champs réellement retirés du fichier (purge des objets inutilisés, enregistrement complet) ; reste de la ligne identique et cherchable ; annulable jusqu'à la fermeture ; refusé sur un document protégé par mot de passe"
 Nettoyer le document (métadonnées / calques / texte caché),sécurité,should,yes,no,
 Comparer deux versions,comparaison,should,yes,no,S24 F15
 Préparer un formulaire (détection auto des champs),formulaires,should,yes,no,S26 F17

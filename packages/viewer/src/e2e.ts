@@ -83,6 +83,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2textedit = await runPhase2TextEdit(engine, actions, path);
     steps.phase2stamps = await runPhase2Stamps(engine, actions, path);
     steps.phase2ocr = await runPhase2Ocr(engine, actions, path);
+    steps.phase2redact = await runPhase2Redact(engine, actions, path);
     steps.ok =
       m1 &&
       (steps.m2 as { ok: boolean }).ok &&
@@ -103,7 +104,8 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2pagetext as { ok: boolean }).ok &&
       (steps.phase2textedit as { ok: boolean }).ok &&
       (steps.phase2stamps as { ok: boolean }).ok &&
-      (steps.phase2ocr as { ok: boolean }).ok;
+      (steps.phase2ocr as { ok: boolean }).ok &&
+      (steps.phase2redact as { ok: boolean }).ok;
   } catch (e) {
     steps.error = String(e);
     steps.ok = false;
@@ -2184,5 +2186,123 @@ async function runPhase2Ocr(engine: EngineClient, actions: AppActions, path: str
   }
   r.checks = checks;
   r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 5;
+  return r;
+}
+
+/** Phase 2, « Caviarder » : l'outil s'ouvre depuis la barre ; « Rechercher et marquer » marque un
+ *  mot, une zone tracée à la souris s'ajoute (un clic dessus la retire) ; « Appliquer » confirme,
+ *  le mot disparaît du texte (son voisin reste cherchable) ; annulé depuis la notification ;
+ *  refait, enregistré et relu sans le mot. */
+async function runPhase2Redact(engine: EngineClient, actions: AppActions, path: string) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  const visible = <T extends Element>(sel: string) => Array.from(document.querySelectorAll<T>(sel)).find((el) => !el.closest("[hidden]") && !el.closest(".hidden"));
+  const dialogButton = (text: string) => Array.from(document.querySelectorAll<HTMLButtonElement>("[role='dialog'] button, [role='alertdialog'] button")).find((b) => b.textContent?.trim() === text);
+  const barButton = (text: string) => Array.from(document.querySelectorAll<HTMLButtonElement>("[data-redact-bar] button")).find((b) => b.textContent?.trim() === text && !b.closest("[hidden]"));
+  const clean = (t: string) => t.trim().replace(/[^\p{L}\p{N}]/gu, "");
+  const hits = async (id: number, q: string) => (await engine.search(id, 0, 1, q, true, false)).pages[0]?.hits.length ?? 0;
+  let step = "début";
+  try {
+    const work = dir + "caviarder.pdf";
+    await engine.combine([dir + "01-texte-10p.pdf"], work, { size: { kind: "a4" }, margin: 0 });
+    const doc = await actions.openPath(work);
+    if (!doc) throw new Error("copie introuvable");
+    await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
+    const gen = () => actions.openDocs().find((d) => d.id === doc.id)?.generation ?? 0;
+    const ws = (await engine.textLayer(doc.id, 0)).flat();
+    const count = (w: string) => ws.filter((x) => clean(x.t) === w).length;
+    const target = ws.find((x) => clean(x.t).length >= 6 && count(clean(x.t)) === 1);
+    if (!target) throw new Error("aucun mot unique");
+    const secret = clean(target.t);
+    const near = ws.find((x) => Math.abs(x.y - target.y) < 1 && clean(x.t).length >= 4 && clean(x.t) !== secret && Math.abs(x.x - target.x) > target.w + 4);
+    const kept = near ? clean(near.t) : "";
+    r.words = { secret, kept };
+    const page0 = await waitFor(() => Array.from(document.querySelectorAll<HTMLElement>('[data-page-index="0"]')).find((el) => !el.closest("[hidden]") && el.querySelector("img")), 8000);
+    const marks = () => page0.querySelectorAll("[data-redact-mark]").length;
+
+    step = "outil";
+    const toolBtn = await waitFor(() => Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-label="Caviarder"]')).find((b) => !b.closest("[hidden]") && !b.disabled), 4000);
+    toolBtn.click();
+    await waitFor(() => visible("[data-redact-bar]"), 4000);
+    checks.tool = true;
+
+    step = "rechercher et marquer";
+    (await waitFor(() => barButton("Rechercher et marquer…"), 3000)).click();
+    const input = await waitFor(() => visible<HTMLInputElement>("[data-redact-search] input"), 4000);
+    setNativeValue(input, secret);
+    await sleep(50);
+    (await waitFor(() => {
+      const b = dialogButton("Marquer");
+      return b && !b.disabled && b.getAttribute("aria-disabled") !== "true" ? b : null;
+    }, 3000)).click();
+    await waitFor(() => (marks() >= 1 && !visible("[data-redact-search]") ? true : null), 8000);
+    const countText = visible("[data-redact-count]")?.textContent ?? "";
+    r.search = { marks: marks(), countText };
+    checks.search = marks() === 1 && /zones? marquées?/.test(countText);
+
+    step = "zone tracée";
+    (await waitFor(() => visible<HTMLButtonElement>('[data-redact-bar] button[aria-label="Marquer une zone (tracez un rectangle)"]'), 3000)).click();
+    const layer = await waitFor(() => page0.querySelector<HTMLElement>("[data-draw-layer]"), 4000);
+    const lr = layer.getBoundingClientRect();
+    const at = (fx: number, fy: number) => ({ clientX: lr.left + lr.width * fx, clientY: lr.top + lr.height * fy, pointerId: 11, button: 0, bubbles: true, cancelable: true });
+    const drag = (x0: number, y0: number, x1: number, y1: number) => {
+      layer.dispatchEvent(new PointerEvent("pointerdown", at(x0, y0)));
+      for (let i = 1; i <= 5; i++) layer.dispatchEvent(new PointerEvent("pointermove", at(x0 + ((x1 - x0) * i) / 5, y0 + ((y1 - y0) * i) / 5)));
+      layer.dispatchEvent(new PointerEvent("pointerup", at(x1, y1)));
+    };
+    drag(0.1, 0.9, 0.3, 0.95);
+    const drawn = await waitFor(() => (marks() === 2 ? true : null), 3000).catch(() => false);
+    // Un clic sur la marque la retire, puis on la retrace.
+    layer.dispatchEvent(new PointerEvent("pointerdown", at(0.2, 0.925)));
+    layer.dispatchEvent(new PointerEvent("pointerup", at(0.2, 0.925)));
+    const removed = await waitFor(() => (marks() === 1 ? true : null), 3000).catch(() => false);
+    drag(0.1, 0.9, 0.3, 0.95);
+    const again = await waitFor(() => (marks() === 2 ? true : null), 3000).catch(() => false);
+    r.area = { drawn, removed, again };
+    checks.area = drawn === true && removed === true && again === true;
+
+    step = "appliquer";
+    const g0 = gen();
+    (await waitFor(() => barButton("Appliquer"), 3000)).click();
+    await waitFor(() => visible("[data-redact-confirm]"), 4000);
+    (await waitFor(() => dialogButton("Caviarder"), 3000)).click();
+    await waitFor(() => (gen() > g0 && !visible("[data-redact-confirm]") ? true : null), 30000);
+    const toast = await waitFor(() => (/Caviardage appliqué/.test(document.querySelector('[aria-label="Notifications"]')?.textContent ?? "") ? true : null), 4000).catch(() => false);
+    const gone = await hits(doc.id, secret);
+    const stays = kept ? await hits(doc.id, kept) : 1;
+    const cleared = await waitFor(() => (document.querySelectorAll("[data-redact-mark]").length === 0 ? true : null), 3000).catch(() => false);
+    r.applied = { toast, secretHits: gone, keptHits: stays, cleared };
+    checks.applied = toast === true && gone === 0 && stays >= 1 && cleared === true;
+
+    step = "annuler";
+    const g1 = gen();
+    const undo = await waitFor(() => Array.from(document.querySelectorAll<HTMLButtonElement>('[aria-label="Notifications"] button')).find((b) => b.textContent?.trim() === "Annuler" && /Caviardage appliqué/.test(b.parentElement?.textContent ?? "")), 4000);
+    undo.click();
+    await waitFor(() => (gen() > g1 ? true : null), 8000);
+    const back = await hits(doc.id, secret);
+    r.undo = { secretHits: back };
+    checks.undo = back >= 1;
+
+    step = "refaire, enregistrer, relire";
+    const ph = doc.pages[0]?.[1] ?? 842;
+    const red = await engine.redact(doc.id, [{ page: 0, rects: [[target.x, ph - (target.y + target.h), target.x + target.w, ph - target.y]] }], [0, 0, 0]);
+    const saved = await actions.save(doc.id);
+    await actions.closeDoc(doc.id);
+    await sleep(200);
+    const again2 = await actions.openPath(work);
+    if (!again2) throw new Error("relecture impossible");
+    await waitFor(() => (actions.activeId() === again2.id ? actions.doc() : null));
+    const reread = await hits(again2.id, secret);
+    const keptAfter = kept ? await hits(again2.id, kept) : 1;
+    r.reload = { chars: red.report.chars, saved, secretHits: reread, keptHits: keptAfter };
+    checks.reload = red.report.chars >= secret.length && saved && reread === 0 && keptAfter >= 1;
+    actions.doc()?.setTool("select");
+    await actions.closeDoc(again2.id);
+  } catch (err) {
+    r.error = `${step} : ${String(err)}`;
+  }
+  r.checks = checks;
+  r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 6;
   return r;
 }

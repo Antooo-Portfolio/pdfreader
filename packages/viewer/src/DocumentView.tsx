@@ -25,6 +25,7 @@ import {
   Shrink,
   Droplets,
   ScanText,
+  EyeOff,
   LayoutGrid,
   Lock,
   FileSearch,
@@ -62,12 +63,13 @@ import { DEFAULT_STYLES, hitTest, isMarkupTool, isMultiPoint, KIND_LABELS, SHAPE
 import { PropertyBar } from "./AnnotTools";
 import { CommentsPanel } from "./CommentsPanel";
 import { SignatureDialog } from "./FillTools";
-import type { DocInfo, FontFamily, SaveResult, TextBlock, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, Attachment, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, ZoomMode } from "./engine";
+import type { DocInfo, PdfRect, FontFamily, SaveResult, TextBlock, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, Attachment, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, ZoomMode } from "./engine";
 import { PT_TO_CSS } from "./engine";
 import { clampZoom, computeLayout, type DocLayout, fitZoom, groupRows, isContinuous, isSpread, PAGE_GAP, rotateBox, rowAt, unrotatePoint } from "./layout";
 import { CompressDialog } from "./CompressDialog";
 import { StampsDialog } from "./StampsDialog";
 import { OcrDialog } from "./OcrDialog";
+import { RedactConfirmDialog, RedactSearchDialog } from "./RedactTools";
 import { ExportImageDialog } from "./ExportImageDialog";
 import { OrganizeView } from "./OrganizeView";
 import { ProtectDialog } from "./ProtectDialog";
@@ -252,6 +254,7 @@ const TOOL_LABELS: Record<Exclude<Tool, "select" | "eraser">, string> = {
   stamp: msg("Tampon"),
   pagetext: msg("Texte dans la page"),
   edittext: msg("Modifier le texte"),
+  redact: msg("Caviarder"),
 };
 
 /** Polices d'écran proches des polices standard du PDF (aperçu pendant la saisie). */
@@ -1025,8 +1028,12 @@ export function DocumentView({
       setSelected(null);
       setEditing(null);
     }
-    if (!isActive || !isMarkupTool(tool)) return;
+    if (!isActive || !(isMarkupTool(tool) || tool === "redact")) return;
     const sel = window.getSelection();
+    if (tool === "redact") {
+      if (sel && !sel.isCollapsed && sel.anchorNode && scroller.current?.contains(sel.anchorNode)) markSelection();
+      return;
+    }
     if (sel && !sel.isCollapsed && sel.anchorNode && scroller.current?.contains(sel.anchorNode)) void markupSelection(tool);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tool]);
@@ -1418,6 +1425,61 @@ export function DocumentView({
     }
   }, [engine, info.id, onPagesChanged]);
   const undoTextRef = useRef(undoTextEdit);
+
+  // ------------------------------------------------------------ caviarder
+  /** Zones marquées par page (points PDF depuis le bas), pas encore appliquées. */
+  const [redactMarks, setRedactMarks] = useState<Map<number, PdfRect[]>>(() => new Map());
+  const [redactArea, setRedactArea] = useState(false);
+  const [redactSearch, setRedactSearch] = useState(false);
+  const [redactConfirm, setRedactConfirm] = useState(false);
+  const [redactBusy, setRedactBusy] = useState(false);
+  const markCount = useMemo(() => [...redactMarks.values()].reduce((n, l) => n + l.length, 0), [redactMarks]);
+  // Pages déplacées, ajoutées ou retirées : les marques ne correspondent plus.
+  useEffect(() => setRedactMarks(new Map()), [info.id, info.pageCount, organizing]);
+  const addMarks = useCallback((m: Map<number, PdfRect[]>) => {
+    setRedactMarks((prev) => {
+      const next = new Map(prev);
+      m.forEach((rs, p) => next.set(p, [...(next.get(p) ?? []), ...rs]));
+      return next;
+    });
+  }, []);
+  const markSelection = useCallback(() => {
+    if (!canEditContent || !scroller.current) return;
+    const byPage = selectionToPageRects(scroller.current);
+    if (byPage.size === 0) return;
+    addMarks(byPage);
+    window.getSelection()?.removeAllRanges();
+  }, [canEditContent, addMarks]);
+  const applyRedaction = useCallback(async () => {
+    setRedactBusy(true);
+    const zones = markCount;
+    try {
+      const r = await engine.redact(info.id, [...redactMarks].map(([page, rects]) => ({ page, rects })), [0, 0, 0]);
+      onPagesChanged(r.info);
+      setPageHistory({ canUndo: r.canUndo, canRedo: r.canRedo });
+      setTextUndo(r.canUndo);
+      setRedactMarks(new Map());
+      setRedactConfirm(false);
+      toast({
+        tone: "success",
+        message: zones === 1 ? t("Caviardage appliqué. Enregistrez pour qu'il soit définitif.") : t("Caviardage appliqué à {zones} zones. Enregistrez pour qu'il soit définitif.", { zones }),
+        action: r.canUndo ? { label: t("Annuler"), onAction: () => void undoTextRef.current() } : undefined,
+      });
+    } catch (e) {
+      const m = String(e);
+      toast({
+        tone: "error",
+        message: m.includes("encrypted")
+          ? t("Ce document est protégé par un mot de passe : retirez d'abord la protection (Protéger), caviardez, puis protégez-le de nouveau.")
+          : m.includes("modify_forbidden")
+            ? t("L'auteur de ce document interdit d'en modifier le contenu.")
+            : t("Le caviardage a échoué : {detail}", { detail: m }),
+      });
+      setRedactConfirm(false);
+    } finally {
+      setRedactBusy(false);
+    }
+  }, [engine, info.id, redactMarks, markCount, onPagesChanged, toast]);
   undoTextRef.current = undoTextEdit;
 
   const placeRef = useRef<(p: number, x: number, y: number) => void>(() => undefined);
@@ -2056,6 +2118,20 @@ export function DocumentView({
           <IconButton
             label={
               canEditContent
+                ? t("Caviarder")
+                : protectedOn
+                  ? t("Vue protégée : activez la modification pour caviarder")
+                  : t("Modification du contenu désactivée par l'auteur")
+            }
+            icon={<EyeOff size={18} />}
+            variant={tool === "redact" ? "secondary" : "ghost"}
+            aria-pressed={tool === "redact"}
+            onPress={() => onToolChange(tool === "redact" ? "select" : "redact")}
+            isDisabled={!canEditContent}
+          />
+          <IconButton
+            label={
+              canEditContent
                 ? t("Reconnaître le texte (OCR)")
                 : protectedOn
                   ? t("Vue protégée : activez la modification pour reconnaître le texte")
@@ -2162,6 +2238,37 @@ export function DocumentView({
           onChange={patchSelected}
           onDelete={() => void deleteAnnot(selectedAnnot.page, selectedAnnot.id)}
         />
+      ) : styleTool === "redact" ? (
+        canEditContent && (
+          <PropertyBar
+            title={t("Caviarder")}
+            style={styles.text}
+            showColor={false}
+            showOpacity={false}
+            showWidth={false}
+            onChange={() => undefined}
+            extra={
+              <div className="flex min-w-0 flex-wrap items-center gap-2" data-redact-bar>
+                <ToolGroup selectionMode="single" disallowEmptySelection selectedKeys={[redactArea ? "area" : "text"]} onSelectionChange={(k) => setRedactArea([...k][0] === "area")} aria-label={t("Marquer")}>
+                  <ToolButton id="text" label={t("Marquer du texte (sélectionnez-le)")} icon={<Type size={16} />} size="sm" />
+                  <ToolButton id="area" label={t("Marquer une zone (tracez un rectangle)")} icon={<Square size={16} />} size="sm" />
+                </ToolGroup>
+                <Button size="sm" variant="ghost" icon={<Search size={16} />} onPress={() => setRedactSearch(true)}>
+                  {t("Rechercher et marquer…")}
+                </Button>
+                <span className="text-sm text-muted" data-redact-count>
+                  {markCount === 0 ? t("Aucune zone marquée") : markCount === 1 ? t("1 zone marquée") : t("{count} zones marquées", { count: markCount })}
+                </span>
+                <Button size="sm" variant="ghost" onPress={() => setRedactMarks(new Map())} isDisabled={markCount === 0}>
+                  {t("Effacer les marques")}
+                </Button>
+                <Button size="sm" variant="primary" onPress={() => setRedactConfirm(true)} isDisabled={markCount === 0}>
+                  {t("Appliquer")}
+                </Button>
+              </div>
+            }
+          />
+        )
       ) : (
         canAnnotate &&
         styleTool &&
@@ -2463,7 +2570,7 @@ export function DocumentView({
               "focus-ring-inset min-h-0 flex-1 overflow-auto",
               fullscreen ? "bg-black [scrollbar-gutter:auto]" : "bg-canvas [scrollbar-gutter:stable]",
               fullscreen && !barVisible && "cursor-none",
-              !fullscreen && isMarkupTool(tool) && canAnnotate && "cursor-text",
+              !fullscreen && ((isMarkupTool(tool) && canAnnotate) || (tool === "redact" && !redactArea && canEditContent)) && "cursor-text",
             )}
             onContextMenu={
               fullscreen
@@ -2475,6 +2582,7 @@ export function DocumentView({
             }
             onMouseUp={() => {
               if (isMarkupTool(tool) && canAnnotate) void markupSelection(tool);
+              if (tool === "redact" && !redactArea) markSelection();
             }}
             onClick={onDocClick}
           >
@@ -2505,7 +2613,19 @@ export function DocumentView({
                       annots={pageAnnots.get(i) ?? null}
                       selectedId={selected?.page === i ? selected.id : null}
                       editing={editing?.page === i ? editing : null}
-                      tool={!immersive && (tool === "pagetext" || tool === "edittext" ? canEditContent : canAnnotate) ? tool : "select"}
+                      tool={!immersive && (tool === "pagetext" || tool === "edittext" || tool === "redact" ? canEditContent : canAnnotate) ? tool : "select"}
+                      redactMarks={redactMarks.get(i)}
+                      redactArea={redactArea}
+                      onCreateRedact={(pg, r) => addMarks(new Map([[pg, [r]]]))}
+                      onRemoveRedact={(pg, idx) =>
+                        setRedactMarks((prev) => {
+                          const next = new Map(prev);
+                          const list = (next.get(pg) ?? []).filter((_, j) => j !== idx);
+                          if (list.length) next.set(pg, list);
+                          else next.delete(pg);
+                          return next;
+                        })
+                      }
                       toolStyle={styles.ink}
                       onPlace={onPlace}
                       fields={fields.get(i) ?? null}
@@ -2680,6 +2800,18 @@ export function DocumentView({
       </div>
 
       {compressing && <CompressDialog engine={engine} info={info} onDone={onProtected} onClose={() => setCompressing(false)} />}
+      {redactSearch && (
+        <RedactSearchDialog
+          engine={engine}
+          info={info}
+          onMark={(areas, count) => {
+            addMarks(areas);
+            toast({ tone: "info", message: count === 1 ? t("1 occurrence marquée.") : t("{count} occurrences marquées.", { count }) });
+          }}
+          onClose={() => setRedactSearch(false)}
+        />
+      )}
+      {redactConfirm && <RedactConfirmDialog zones={markCount} pages={redactMarks.size} busy={redactBusy} onConfirm={() => void applyRedaction()} onClose={() => setRedactConfirm(false)} />}
       {ocring && (
         <OcrDialog
           engine={engine}

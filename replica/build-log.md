@@ -961,3 +961,57 @@ de mise à jour, y compris l'ancienne adresse redirigée, sert la 0.7.0. Site d�
 setup hors ligne d'environ 290 Mo (fr, en). Vraie mise à jour vérifiée : la 0.6.0 officielle
 installée accepte la vérification, propose la 0.7.0, l'installe (« Installer et redémarrer ») et
 se relance en 0.7.0 avec son moteur séparé.
+
+## Phase 2 — lot « caviarder » (2026-12-01)
+
+Branche `phase2-redact`. `crates/engine/src/redact.rs` supprime réellement ce qui est sous les
+zones, puis les recouvre d'un rectangle noir :
+
+- Texte : chaque caractère du calque de texte est relié à son objet (FPDFText_GetTextObject) ;
+  il est retiré si son centre ou un cinquième de sa boîte est dans la zone. L'objet texte touché
+  est remplacé par son image à 300 ppp où les caractères retirés sont effacés (le reste de la
+  ligne garde exactement son aspect, quelle que soit la police) ; les mots gardés sont reposés en
+  texte invisible, étirés à leur place, avec leur espace : ils restent cherchables,
+  sélectionnables et copiables. Un texte d'OCR touché garde sa marque.
+- Images : rendues avec leur masque, les pixels sous la zone peints ; un scan opaque est
+  réécrit sans masque. Tracés entièrement dans une zone : retirés.
+- Formulaires (XObject) touchés : déballés dans la page (objets transformés, même place) ;
+  PDFium ne réécrit pas le flux d'un formulaire modifié, et un formulaire partagé reste intact
+  sur les autres pages.
+- Commentaires, liens et champs touchés : retirés avec leurs fenêtres et leurs réponses ; la
+  valeur et l'apparence d'un champ retiré sont effacées.
+- `purge` (lopdf) : entrées de ressources que plus aucun contenu ne nomme retirées (page et
+  formulaires, dictionnaires partagés par union), champs dont le widget n'est plus sur une page
+  retirés de /AcroForm, vignettes et /PieceInfo des pages retirées, objets non référencés
+  supprimés. L'hôte relit le document purgé et l'enregistre ensuite en entier (jamais en
+  incrémental) ; l'état d'avant reste annulable (pile des pages). Document protégé par mot de
+  passe : refusé (la purge passe par une copie en clair).
+
+Interface : bouton « Caviarder » dans la barre ; barre de l'outil : mode « texte » (la sélection
+devient une marque) ou « zone » (rectangle tracé, un clic sur une marque la retire), « Rechercher
+et marquer… » (toutes les occurrences du document), nombre de zones, « Effacer les marques »,
+« Appliquer » ; confirmation (ce qui disparaît, annulable tant que le document est ouvert) ;
+message avec « Annuler ». Les marques sont rouges, en attente dans l'interface (PDFium ne sait pas
+créer d'annotation /Redact).
+
+Tests : `redaction_removes_content_for_good` (moteur) : un mot de la page 1 retiré, aspect
+inchangé hors de la zone (moins de 0,2 % de pixels), zone noire, mot absent du texte et du
+contenu de la page après purge, ancien flux retiré du fichier, voisin cherchable, rendu
+identique après relecture, autres pages inchangées ; page pivotée (le mot visé à l'écran est
+celui retiré) ; mot dans un formulaire XObject (absent de tout flux du fichier) ; scan (pixels
+noirs, image d'origine absente du fichier) ; champ rempli et surlignage retirés, valeur absente
+du fichier. Partie `phase2redact` du scénario (3 passages verts sur 20 parties) : outil, mot
+marqué par la recherche, zone tracée puis retirée d'un clic puis retracée, « Appliquer »
+confirmé, mot introuvable et voisin trouvé, marques effacées, « Annuler » de la notification,
+refait, enregistré, relu sans le mot. Essai réel (souris) : mot sélectionné à la souris, zone
+tracée, confirmation, rectangles noirs, Ctrl+S, recherche : le mot n'est plus sur la page 1 ;
+pypdf relit le fichier sans le mot, reste de la ligne et du titre intacts, fichier réécrit en
+entier.
+
+Plus dur que prévu : PDFium ne sait ni créer une annotation /Redact, ni réécrire le flux d'un
+formulaire modifié, ni oublier les anciens objets à l'enregistrement : marques gardées dans
+l'interface, formulaires déballés, purge par lopdf.
+
+| ID | date | état | manque | plus dur que prévu |
+| --- | --- | --- | --- | --- |
+| Caviarder | 2026-12-01 | fait | tracés vectoriels qui dépassent de la zone gardés (recouverts) ; document protégé par mot de passe refusé ; texte d'un arbre de structure (/ActualText) non retiré | objets anciens gardés par PDFium à l'enregistrement, formulaires non réécrits |

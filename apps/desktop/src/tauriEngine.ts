@@ -95,6 +95,7 @@ export const tauriEngine: EngineClient = {
   pageText: (doc, page, op) => invoke("doc_page_text", { doc, page, op }),
   stamps: (doc, op) => invoke("doc_stamps", { doc, op }),
   ocr: (doc, op) => invoke("doc_ocr", { doc, op }),
+  redact: (doc, areas, fill) => invoke("doc_redact", { doc, areas, fill }),
   textEdit: (doc, page, op) => invoke("doc_text_edit", { doc, page, op }),
   extractPages: (doc, pages, path) => invoke<number>("doc_extract_pages", { doc, pages, path }),
   splitPages: (doc, perFile, folder) => invoke<string[]>("doc_split_pages", { doc, perFile, folder }),
