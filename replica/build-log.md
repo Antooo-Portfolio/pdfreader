@@ -1101,3 +1101,11 @@ silencieuse 0.7.0 → 0.8.0 en 2,3 s, données identiques, lecteur par défaut i
 complet vert sur la 0.8.0 installée (22 parties, dont caviardage, nettoyage et liens) ; 0.7.0
 officielle réinstallée (empreinte identique à la Release) pour essayer la vraie mise à jour après
 publication.
+
+## Version 0.8.0 — publiée (2026-12-06)
+
+Release v0.8.0 publiée (setup, signature, setup hors ligne, latest.json) ; le flux de mise à jour
+sert la 0.8.0, y compris par l'ancienne adresse qui redirige. Branche fusionnée dans main (site et
+CI). Vraie mise à jour vérifiée : la 0.7.0 officielle installée, avec un dossier de données neuf,
+accepte la recherche de mises à jour, propose la 0.8.0, « Installer et redémarrer » l'installe et
+relance l'application (0.8.0, moteur séparé lancé).
