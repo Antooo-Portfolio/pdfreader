@@ -1085,3 +1085,19 @@ la page 5 s'affiche ; pypdf relit les deux liens.
 | ID | date | état | manque | plus dur que prévu |
 | --- | --- | --- | --- | --- |
 | Ajouter et modifier des liens | 2026-12-01 | fait | lien vers un autre fichier ; document protégé par mot de passe refusé | liens lus en double par pdfium-render quand la page porte des commentaires |
+
+## Version 0.8.0 — préparation (2026-12-05)
+
+Branche `release-0.8.0` : version 0.8.0, notes dans `tools/release/notes/0.8.0.md` (caviarder,
+nettoyer le document, exporter en texte, liens ; correction des liens lus deux fois), site : « Organiser
+et convertir » cite l'export en texte, « Modifier » les liens, « Protéger » le caviardage et le
+nettoyage des informations cachées (fr, en).
+
+Construit : setup normal signé (10,0 Mo) et setup hors ligne (294 Mo). Vérifié : signature Ed25519
+du setup valide pour la clé publique de l'application (fichier et commentaire signés), latest.json
+en 0.8.0 avec la même signature ; aucun nom d'utilisateur dans l'exécutable (le .pdb n'est cité que
+par son nom ; seul reste le dossier de compilation de QuickJS, comme en 0.7.0) ; mise à niveau
+silencieuse 0.7.0 → 0.8.0 en 2,3 s, données identiques, lecteur par défaut inchangé ; scénario
+complet vert sur la 0.8.0 installée (22 parties, dont caviardage, nettoyage et liens) ; 0.7.0
+officielle réinstallée (empreinte identique à la Release) pour essayer la vraie mise à jour après
+publication.
