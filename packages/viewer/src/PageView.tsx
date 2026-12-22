@@ -4,7 +4,8 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 import type { Tool, ToolStyle } from "./annot";
 import { AnnotLayer, NoteEditor } from "./AnnotTools";
 import { FormLayer, TextDraft } from "./FillTools";
-import { type Annot, type Box, type PdfRect, type ShapeKind, type Field, type FieldInput, type EngineClient, type LinkAction, type PageLink, PT_TO_CSS, type Rotation, TILE, type TextBlock, type TextLine, type TextWord, thumbScale } from "./engine";
+import { PageImagesLayer } from "./PageImagesLayer";
+import { type Annot, type Box, type PdfRect, type ShapeKind, type Field, type FieldInput, type EngineClient, type LinkAction, type PageImage, type PageLink, PT_TO_CSS, type Rotation, TILE, type TextBlock, type TextLine, type TextWord, thumbScale } from "./engine";
 import { type PageBox, rotateBox, rotationTransform } from "./layout";
 
 const measureCtx = typeof document !== "undefined" ? document.createElement("canvas").getContext("2d") : null;
@@ -56,6 +57,11 @@ interface Props {
   editLines?: TextLine[] | null;
   editingLine?: string | null;
   onEditLine?: (line: TextLine) => void;
+  /** Images de la page (outil « image ») : liste, rang de l'image choisie, actions. */
+  images?: PageImage[] | null;
+  selectedImage?: number | null;
+  onSelectImage?: (page: number, index: number | null) => void;
+  onPlaceImage?: (page: number, index: number, rect: Box) => void;
   onCommitText: (page: number, x: number, y: number, text: string) => void;
   onCancelText: () => void;
   onCreateInk: (page: number, strokes: [number, number][][]) => void;
@@ -249,6 +255,18 @@ export const PageView = memo(function PageView(p: Props) {
       )}
       {active && p.tool === "edittext" && p.editLines && (
         <EditLinesLayer lines={p.editLines} editing={p.editingLine ?? null} k={k} rotation={rotation} size={size} onEdit={(l) => p.onEditLine?.(l)} />
+      )}
+      {active && p.tool === "image" && p.images && (
+        <PageImagesLayer
+          images={p.images}
+          selected={p.selectedImage ?? null}
+          k={k}
+          rotation={rotation}
+          size={size}
+          preview={engine.tileUrl(docId, generation, shownVersion, index, preview, 0, 0)}
+          onSelect={(i) => p.onSelectImage?.(index, i)}
+          onPlace={(i, r) => p.onPlaceImage?.(index, i, r)}
+        />
       )}
       {active && p.tool === "pagetext" && p.pageTexts && (
         <PageTextLayer

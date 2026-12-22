@@ -265,6 +265,9 @@ pub fn main(lib_dir: PathBuf) {
             Request::EditLink { doc, op } => {
                 out.reply(id, links_op(pdfium, &mut docs, doc, op));
             }
+            Request::PageImages { doc, page, op } => {
+                out.reply(id, page_images(pdfium, &mut docs, doc, page, op));
+            }
             Request::ExtractPages { doc, pages, target } => {
                 let r = get(&docs, doc).and_then(|e| {
                     may_copy_out(&e.doc)?;
@@ -754,6 +757,54 @@ fn links_op(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, op
     push_undo(e, before);
     e.generation += 1;
     Ok(LinksResult { info: info_of(id, e), can_undo: !e.undo.is_empty(), can_redo: !e.redo.is_empty() })
+}
+
+/// Images de la page ; après une modification, image touchée (rang dans la liste) et document à jour.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PageImagesResult {
+    images: Vec<eng::pageimages::PageImage>,
+    selected: Option<usize>,
+    info: Option<DocInfo>,
+    can_undo: bool,
+    can_redo: bool,
+}
+
+/// Les images sont retouchées dans le flux de la page, par lopdf, sur une copie en clair relue
+/// ensuite (annulable) : le reste de la page n'est pas régénéré.
+fn page_images(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, page: i32, op: Option<eng::pageimages::ImageOp>) -> Result<PageImagesResult, String> {
+    let e = docs.get_mut(&id).ok_or("document fermé")?;
+    let read = |doc: &PdfDocument| -> Result<(Vec<eng::pageimages::PageImage>, eng::Frame), String> {
+        let p = doc.pages().get(page).map_err(|err| format!("{err:?}"))?;
+        Ok((eng::pageimages::list(&p, page), eng::Frame::of(&p)))
+    };
+    let (mut images, frame) = read(&e.doc)?;
+    let (mut selected, mut info) = (None, None);
+    if let Some(op) = op {
+        if !eng::permissions(&e.doc).modify {
+            return Err("modify_forbidden".into());
+        }
+        if eng::is_encrypted(&e.doc) {
+            return Err("encrypted".into());
+        }
+        let before = page_state(e);
+        let bytes = match &before {
+            Some(s) => std::borrow::Cow::Borrowed(&s.bytes),
+            None => std::borrow::Cow::Owned(e.doc.save_to_bytes().map_err(|err| format!("{err:?}"))?),
+        };
+        let (out, placed) = eng::pageimages::apply(&bytes, page, &frame, &images, &op).map_err(|err| err.to_string())?;
+        drop(bytes);
+        let doc = pdfium.load_pdf_from_byte_vec(out, None).map_err(|err| format!("{err:?}"))?;
+        images = read(&doc)?.0;
+        e.doc = doc;
+        e.fonts.clear();
+        e.full_save = true;
+        push_undo(e, before);
+        e.generation += 1;
+        selected = placed.and_then(|m| eng::pageimages::nearest(&images, &m));
+        info = Some(info_of(id, e));
+    }
+    Ok(PageImagesResult { images, selected, info, can_undo: !e.undo.is_empty(), can_redo: !e.redo.is_empty() })
 }
 
 fn push_undo(e: &mut Entry, before: Option<PageState>) {

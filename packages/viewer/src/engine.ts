@@ -446,6 +446,9 @@ export interface EngineClient {
   stamps(doc: number, op: StampOp): Promise<StampsResult>;
   /** Reconnaître le texte (OCR, moteur de Windows) : langues, une page, fin de série, retrait. */
   ocr(doc: number, op: OcrOp): Promise<OcrResult>;
+  /** Images du contenu d'une page : liste (`op` nul), ou modification (annulable avec les pages ; la
+   *  génération du document change). */
+  pageImages(doc: number, page: number, op: ImageOp | null): Promise<PageImagesResult>;
   /** Ajouter, modifier ou supprimer un lien (annulable avec les pages). */
   editLink(doc: number, op: LinkOp): Promise<{ info: DocInfo; canUndo: boolean; canRedo: boolean }>;
   /** Caviarder : supprime réellement ce qui est sous les zones, recouvertes de `fill`. */
@@ -588,6 +591,35 @@ export interface TextLine {
   color: Rgb;
   embedded: boolean;
 }
+/** Désigne une image du contenu d'une page (matrice de son dessin, rang à matrice égale). */
+export interface ImageKey {
+  group: boolean;
+  matrix: [number, number, number, number, number, number];
+  nth: number;
+}
+/** Image du contenu d'une page ; `rect` : partie visible, en points depuis le haut. */
+export interface PageImage extends ImageKey {
+  page: number;
+  rect: Box;
+  pixels: [number, number];
+  /** Penchée : à redimensionner en gardant les proportions. */
+  angled: boolean;
+}
+export type ImageOp =
+  | { kind: "add"; path: string; x: number; y: number }
+  | { kind: "place"; image: ImageKey; rect: Box }
+  | { kind: "rotate"; image: ImageKey; quarters: number }
+  | { kind: "replace"; image: ImageKey; path: string }
+  | { kind: "delete"; image: ImageKey };
+export interface PageImagesResult {
+  images: PageImage[];
+  /** Rang de l'image touchée. */
+  selected: number | null;
+  info: DocInfo | null;
+  canUndo: boolean;
+  canRedo: boolean;
+}
+
 export type TextEditOp = { kind: "list" } | { kind: "edit"; objects: number[]; expected: string; text: string };
 
 /** Filigrane, en-têtes et pieds de page. Champs remplacés page par page : {page}, {pages},

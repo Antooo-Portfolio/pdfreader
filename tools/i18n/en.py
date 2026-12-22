@@ -863,6 +863,23 @@ EN = {
     "Une page de ce document": "A page of this document",
     "Vue protégée : activez la modification pour modifier les liens": "Protected view: enable editing to edit links",
     "par exemple www.exemple.fr": "for example www.example.com",
+    "Ajouter une image…": "Add an image…",
+    "Ce document est protégé par un mot de passe : retirez d'abord la protection (Protéger), modifiez les images, puis protégez-le de nouveau.": "This document is password-protected: remove the protection first (Protect), edit the images, then protect it again.",
+    "Ce fichier n'est pas une image lisible (PNG, JPEG, WebP, BMP, GIF ou TIFF).": "This file is not a readable image (PNG, JPEG, WebP, BMP, GIF or TIFF).",
+    "Cette image est trop grande (100 millions de pixels ou 256 Mo au plus).": "This image is too large (100 million pixels or 256 MB at most).",
+    "Cette image n'a pas été retrouvée dans la page : choisissez-la de nouveau.": "This image could not be found on the page: select it again.",
+    "Cliquez sur une image de la page pour la modifier.": "Click an image on the page to edit it.",
+    "Glisser ou flèches : déplacer. Coins : agrandir en gardant les proportions (Maj : librement). Suppr : effacer.": "Drag or arrow keys: move. Corners: resize keeping proportions (Shift: freely). Del: delete.",
+    "Glissez l'image ou ses poignées ; Suppr l'efface.": "Drag the image or its handles; Del deletes it.",
+    "Image ajoutée. Glissez-la pour la déplacer, tirez un coin pour l'agrandir.": "Image added. Drag it to move it, pull a corner to enlarge it.",
+    "Image remplacée.": "Image replaced.",
+    "Image supprimée.": "Image deleted.",
+    "Image {n} de la page, {width} × {height} pixels": "Image {n} on the page, {width} × {height} pixels",
+    "L'image n'a pas pu être modifiée : {detail}": "The image could not be edited: {detail}",
+    "Pivoter": "Rotate",
+    "Remplacer…": "Replace…",
+    "Vue protégée : activez la modification pour modifier les images": "Protected view: enable editing to edit images",
+    "{count} images ajoutées.": "{count} images added.",
 }
 
 

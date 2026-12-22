@@ -26,6 +26,9 @@ import {
   Droplets,
   ScanText,
   Link2,
+  ImagePlus,
+  Images,
+  Trash2,
   FileText,
   BrushCleaning,
   EyeOff,
@@ -66,7 +69,7 @@ import { DEFAULT_STYLES, hitTest, isMarkupTool, isMultiPoint, KIND_LABELS, SHAPE
 import { PropertyBar } from "./AnnotTools";
 import { CommentsPanel } from "./CommentsPanel";
 import { SignatureDialog } from "./FillTools";
-import type { DocInfo, LinkTarget, PdfRect, FontFamily, SaveResult, TextBlock, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, Attachment, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, ZoomMode } from "./engine";
+import type { DocInfo, LinkTarget, PdfRect, FontFamily, ImageKey, ImageOp, PageImage, SaveResult, TextBlock, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, Attachment, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, ZoomMode } from "./engine";
 import { PT_TO_CSS } from "./engine";
 import { clampZoom, computeLayout, type DocLayout, fitZoom, groupRows, isContinuous, isSpread, PAGE_GAP, rotateBox, rowAt, unrotatePoint } from "./layout";
 import { CompressDialog } from "./CompressDialog";
@@ -203,6 +206,9 @@ export interface DocActions {
   pageTexts: (page: number) => Promise<TextBlock[]>;
   /** Texte existant : lignes d'une page (rechargées). */
   textLines: (page: number) => Promise<TextLine[]>;
+  /** Images de la page : ajouter des fichiers, remplacer l'image choisie (sans boîte de fichiers). */
+  addImages: (paths: string[]) => Promise<void>;
+  replaceImage: (path: string) => Promise<void>;
 }
 
 /** Point d'ancrage : garde la même portion du document sous les yeux quand le zoom, la rotation
@@ -261,6 +267,7 @@ const TOOL_LABELS: Record<Exclude<Tool, "select" | "eraser">, string> = {
   edittext: msg("Modifier le texte"),
   redact: msg("Caviarder"),
   link: msg("Liens"),
+  image: msg("Images"),
 };
 
 /** Polices d'écran proches des polices standard du PDF (aperçu pendant la saisie). */
@@ -1433,6 +1440,180 @@ export function DocumentView({
   }, [engine, info.id, onPagesChanged]);
   const undoTextRef = useRef(undoTextEdit);
 
+  // ------------------------------------------------------------ images de la page
+  const [pageImages, setPageImagesState] = useState<Map<number, PageImage[]>>(() => new Map());
+  const [imgSel, setImgSelState] = useState<{ page: number; index: number } | null>(null);
+  const [imgBusy, setImgBusy] = useState(0);
+  // État le plus récent, tenu à jour sans attendre un rendu : les actions rapprochées partent
+  // toujours du dernier cadre voulu, et le moteur les reçoit une par une.
+  const imagesRef = useRef(pageImages);
+  const imgSelRef = useRef(imgSel);
+  /** Génération dont viennent la liste et la sélection (celle rendue par la dernière modification). */
+  const imgGen = useRef(info.generation);
+  const imgQueue = useRef<Promise<void>>(Promise.resolve());
+  const nudge = useRef<{ timer: number; page: number; index: number } | null>(null);
+  const setPageImages = (m: Map<number, PageImage[]>) => {
+    imagesRef.current = m;
+    setPageImagesState(m);
+  };
+  const setImgSel = (s: { page: number; index: number } | null) => {
+    imgSelRef.current = s;
+    setImgSelState(s);
+  };
+  // Le document a changé autrement (annuler, pages, texte…) : liste et sélection à relire.
+  useEffect(() => {
+    if (imgGen.current === info.generation) return;
+    imgGen.current = info.generation;
+    setPageImages(new Map());
+    setImgSel(null);
+  }, [info.generation]);
+  const loadPageImages = useCallback(
+    async (p: number) => {
+      const gen = imgGen.current;
+      const r = await engine.pageImages(info.id, p, null).catch(() => null);
+      if (r && gen === imgGen.current && !imagesRef.current.has(p)) setPageImages(new Map(imagesRef.current).set(p, r.images));
+    },
+    [engine, info.id],
+  );
+  /** Met une modification en file ; `make` est appelée à son tour, avec l'état d'alors. */
+  const runImage = useCallback(
+    (make: () => { page: number; op: ImageOp } | null, message: string | null) => {
+      setImgBusy((n) => n + 1);
+      imgQueue.current = imgQueue.current.then(async () => {
+        const job = make();
+        try {
+          if (!job) return;
+          const r = await engine.pageImages(info.id, job.page, job.op);
+          if (r.info) {
+            imgGen.current = r.info.generation;
+            onPagesChanged(r.info);
+          }
+          setPageImages(new Map([[job.page, r.images]]));
+          setImgSel(r.selected === null ? null : { page: job.page, index: r.selected });
+          setPageHistory({ canUndo: r.canUndo, canRedo: r.canRedo });
+          setTextUndo(r.canUndo);
+          if (message) toast({ tone: "success", message, action: r.canUndo ? { label: t("Annuler"), onAction: () => void undoTextRef.current() } : undefined });
+        } catch (e) {
+          const m = String(e);
+          toast({
+            tone: "error",
+            message: m.includes("bad_image")
+              ? t("Ce fichier n'est pas une image lisible (PNG, JPEG, WebP, BMP, GIF ou TIFF).")
+              : m.includes("image_too_big")
+                ? t("Cette image est trop grande (100 millions de pixels ou 256 Mo au plus).")
+                : m.includes("encrypted")
+                  ? t("Ce document est protégé par un mot de passe : retirez d'abord la protection (Protéger), modifiez les images, puis protégez-le de nouveau.")
+                  : m.includes("modify_forbidden")
+                    ? t("L'auteur de ce document interdit d'en modifier le contenu.")
+                    : m.includes("stale") || m.includes("not_found")
+                      ? t("Cette image n'a pas été retrouvée dans la page : choisissez-la de nouveau.")
+                      : t("L'image n'a pas pu être modifiée : {detail}", { detail: m }),
+          });
+          // Le cadre affiché peut être en avance sur le document : relu.
+          setPageImages(new Map());
+          setImgSel(null);
+        } finally {
+          setImgBusy((n) => n - 1);
+        }
+      });
+      return imgQueue.current;
+    },
+    [engine, info.id, onPagesChanged, toast],
+  );
+  const imageAt = (page: number, index: number) => imagesRef.current.get(page)?.[index];
+  const keyOf = ({ group, matrix, nth }: PageImage): ImageKey => ({ group, matrix, nth });
+  /** Montre tout de suite le nouveau cadre, avant la réponse du moteur. */
+  const showImageRect = (page: number, index: number, rect: Box) => {
+    const list = imagesRef.current.get(page);
+    if (list) setPageImages(new Map(imagesRef.current).set(page, list.map((im, i) => (i === index ? { ...im, rect } : im))));
+  };
+  const placeImage = (page: number, index: number, rect: Box) => {
+    showImageRect(page, index, rect);
+    const first = imageAt(page, index);
+    setImgSel({ page, index });
+    void runImage(() => {
+      // Une modification passée avant celle-ci a pu changer la liste : l'image choisie fait foi.
+      const sel = imgSelRef.current;
+      const img = (sel && sel.page === page ? imageAt(page, sel.index) : undefined) ?? first;
+      return img ? { page, op: { kind: "place", image: keyOf(img), rect } } : null;
+    }, null);
+  };
+  /** Les flèches répétées ne font qu'une modification, une fois la touche relâchée. */
+  const flushNudge = () => {
+    const n = nudge.current;
+    if (!n) return;
+    nudge.current = null;
+    window.clearTimeout(n.timer);
+    const img = imageAt(n.page, n.index);
+    if (img) placeImage(n.page, n.index, img.rect);
+  };
+  const nudgeImage = (dx: number, dy: number) => {
+    const sel = imgSelRef.current;
+    const img = sel && imageAt(sel.page, sel.index);
+    if (!sel || !img) return;
+    if (nudge.current) window.clearTimeout(nudge.current.timer);
+    showImageRect(sel.page, sel.index, [img.rect[0] + dx, img.rect[1] + dy, img.rect[2], img.rect[3]]);
+    nudge.current = { page: sel.page, index: sel.index, timer: window.setTimeout(() => flushRef.current(), 350) };
+  };
+  const flushRef = useRef(flushNudge);
+  flushRef.current = flushNudge;
+  const selectImage = (page: number, index: number | null) => {
+    flushNudge();
+    setImgSel(index === null ? null : { page, index });
+  };
+  /** Modification de l'image choisie. */
+  const editImage = (op: (image: ImageKey) => ImageOp, message: string | null) => {
+    flushNudge();
+    return runImage(() => {
+      const sel = imgSelRef.current;
+      const img = sel && imageAt(sel.page, sel.index);
+      return sel && img ? { page: sel.page, op: op(keyOf(img)) } : null;
+    }, message);
+  };
+  const rotateImage = () => void editImage((image) => ({ kind: "rotate", image, quarters: 1 }), null);
+  const deleteImage = () => void editImage((image) => ({ kind: "delete", image }), t("Image supprimée."));
+  const replaceImage = (path: string) => editImage((image) => ({ kind: "replace", image, path }), t("Image remplacée."));
+  /** Ajoute des images au centre de ce qui est visible de la page courante. */
+  const addImages = async (paths: string[]) => {
+    flushNudge();
+    const p = pageRef.current - 1;
+    const [pw, ph] = info.pages[p] ?? [612, 792];
+    const el = scroller.current;
+    const box = el?.querySelector(`[data-page-index="${p}"]`)?.getBoundingClientRect();
+    let at: [number, number] = [pw / 2, ph / 2];
+    if (el && box && box.width > 0) {
+      const v = el.getBoundingClientRect();
+      const mid = (a0: number, a1: number, b0: number, b1: number) => (Math.max(a0, b0) + Math.min(a1, b1)) / 2 - a0;
+      const s = box.width / (rotation === 90 || rotation === 270 ? ph : pw);
+      at = unrotatePoint(mid(box.left, box.right, v.left, v.right) / s, mid(box.top, box.bottom, v.top, v.bottom) / s, pw, ph, rotation);
+    }
+    // Les flèches doivent déplacer l'image, pas parcourir la barre d'outils.
+    el?.focus({ preventScroll: true });
+    for (const [i, path] of paths.entries()) await runImage(() => ({ page: p, op: { kind: "add", path, x: at[0] + i * 12, y: at[1] + i * 12 } }), i === paths.length - 1 ? (paths.length === 1 ? t("Image ajoutée. Glissez-la pour la déplacer, tirez un coin pour l'agrandir.") : t("{count} images ajoutées.", { count: paths.length })) : null);
+  };
+  /** Annule la dernière modification, y compris un déplacement au clavier pas encore écrit. */
+  const undoImage = async () => {
+    flushNudge();
+    await imgQueue.current;
+    await undoTextRef.current();
+  };
+  const pickAndAdd = async () => {
+    const files = await engine.pickFiles("images");
+    if (files.length) await addImages(files);
+  };
+  const pickAndReplace = async () => {
+    const [file] = await engine.pickFiles("images");
+    if (file) await replaceImage(file);
+  };
+  useEffect(() => {
+    if (tool === "image") return;
+    flushRef.current();
+    setImgSel(null);
+  }, [tool]);
+  const selectedImage = imgSel ? pageImages.get(imgSel.page)?.[imgSel.index] : undefined;
+  const imgActions = useRef({ addImages, replaceImage, nudgeImage, deleteImage, selectImage, undoImage });
+  imgActions.current = { addImages, replaceImage, nudgeImage, deleteImage, selectImage, undoImage };
+
   // ------------------------------------------------------------ exporter en texte
   const exportText = useCallback(async () => {
     const path = await engine.pickTextPath(info.path.replace(/\.pdf$/i, "") + ".txt");
@@ -1775,6 +1956,8 @@ export function DocumentView({
       place: (p, x, y) => placeRef.current(p, x, y),
       pageTexts: async (p) => (await engine.pageText(info.id, p, { kind: "list" })).blocks,
       textLines: async (p) => (await engine.textEdit(info.id, p, { kind: "list" })).lines,
+      addImages: (paths) => imgActions.current.addImages(paths),
+      replaceImage: (path) => imgActions.current.replaceImage(path),
     });
   }, [register, onToolChange, jump, goBack, goForward, openAdvanced, readPage, stopReading, createShape, placeStamp, replyTo, setStatus, markupSelection, createNote, createInk, updateAnnot, deleteAnnot, loadAnnots, loadFields, setField, addText, addMark, addTextBox, saveSignature, placeSignature]);
   useEffect(() => () => register?.(null), [register]);
@@ -1826,9 +2009,9 @@ export function DocumentView({
         c.rotate(key === "ArrowRight" ? 1 : -1);
         return;
       }
-      if (e.ctrlKey && !e.shiftKey && !e.altKey && key.toLowerCase() === "z" && c.tool === "edittext" && !typing) {
+      if (e.ctrlKey && !e.shiftKey && !e.altKey && key.toLowerCase() === "z" && (c.tool === "edittext" || c.tool === "image") && !typing) {
         e.preventDefault();
-        void undoTextRef.current();
+        void (c.tool === "image" ? imgActions.current.undoImage() : undoTextRef.current());
         return;
       }
       if (e.ctrlKey) {
@@ -1880,6 +2063,26 @@ export function DocumentView({
         return;
       }
       if (typing || e.altKey || e.metaKey) return;
+      // Image choisie : Suppr l'efface, les flèches la déplacent, Échap la laisse.
+      if (c.tool === "image" && imgSelRef.current) {
+        const step = e.shiftKey ? 10 : 1;
+        const moves: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+        const mv = moves[key];
+        if (key === "Delete" || key === "Backspace") {
+          e.preventDefault();
+          imgActions.current.deleteImage();
+          return;
+        }
+        if (key === "Escape") {
+          imgActions.current.selectImage(imgSelRef.current.page, null);
+          return;
+        }
+        if (mv && inDoc) {
+          e.preventDefault();
+          imgActions.current.nudgeImage(mv[0], mv[1]);
+          return;
+        }
+      }
       // Texte écrit dans la page, choisi : Suppr l'efface, Entrée le modifie, flèches le déplacent.
       const pt = ptKeys.current;
       const ptb = pt.selectedBlockNow();
@@ -1998,6 +2201,10 @@ export function DocumentView({
     if (!isActive || tool !== "edittext") return;
     for (const p of visibleKey.split(",")) if (p !== "" && !editLines.has(Number(p))) void loadEditLines(Number(p));
   }, [visibleKey, isActive, tool, editLines, loadEditLines]);
+  useEffect(() => {
+    if (!isActive || tool !== "image") return;
+    for (const p of visibleKey.split(",")) if (p !== "" && !pageImages.has(Number(p))) void loadPageImages(Number(p));
+  }, [visibleKey, isActive, tool, pageImages, loadPageImages]);
   useEffect(() => {
     if (!isActive || tool !== "pagetext") return;
     for (const p of visibleKey.split(",")) if (p !== "" && !pageTexts.has(Number(p))) void loadPageTexts(Number(p));
@@ -2193,6 +2400,14 @@ export function DocumentView({
             isDisabled={!canEditContent}
           />
           <IconButton
+            label={canEditContent ? t("Images") : protectedOn ? t("Vue protégée : activez la modification pour modifier les images") : t("Modification du contenu désactivée par l'auteur")}
+            icon={<Images size={18} />}
+            variant={tool === "image" ? "secondary" : "ghost"}
+            aria-pressed={tool === "image"}
+            onPress={() => onToolChange(tool === "image" ? "select" : "image")}
+            isDisabled={!canEditContent}
+          />
+          <IconButton
             label={canEditContent ? t("Liens") : protectedOn ? t("Vue protégée : activez la modification pour modifier les liens") : t("Modification du contenu désactivée par l'auteur")}
             icon={<Link2 size={18} />}
             variant={tool === "link" ? "secondary" : "ghost"}
@@ -2329,6 +2544,39 @@ export function DocumentView({
           onChange={patchSelected}
           onDelete={() => void deleteAnnot(selectedAnnot.page, selectedAnnot.id)}
         />
+      ) : styleTool === "image" ? (
+        canEditContent && (
+          <PropertyBar
+            title={t("Images")}
+            style={styles.text}
+            showColor={false}
+            showOpacity={false}
+            showWidth={false}
+            onChange={() => undefined}
+            extra={
+              <div className="flex min-w-0 items-center gap-2" data-image-bar aria-busy={imgBusy > 0}>
+                <Button size="sm" variant={selectedImage ? "ghost" : "primary"} icon={<ImagePlus size={16} />} onPress={() => void pickAndAdd()}>
+                  {t("Ajouter une image…")}
+                </Button>
+                <Button size="sm" variant="ghost" onPress={() => void pickAndReplace()} isDisabled={!selectedImage}>
+                  {t("Remplacer…")}
+                </Button>
+                <Button size="sm" variant="ghost" icon={<RotateCw size={16} />} onPress={rotateImage} isDisabled={!selectedImage}>
+                  {t("Pivoter")}
+                </Button>
+                <Button size="sm" variant="ghost" icon={<Trash2 size={16} />} onPress={deleteImage} isDisabled={!selectedImage}>
+                  {t("Supprimer")}
+                </Button>
+                <Button size="sm" variant="ghost" icon={<Undo2 size={16} />} onPress={() => void undoImage()} isDisabled={!textUndo || imgBusy > 0}>
+                  {t("Annuler")}
+                </Button>
+                <span className="min-w-0 truncate text-sm text-muted" title={selectedImage ? t("Glisser ou flèches : déplacer. Coins : agrandir en gardant les proportions (Maj : librement). Suppr : effacer.") : undefined}>
+                  {selectedImage ? t("Glissez l'image ou ses poignées ; Suppr l'efface.") : t("Cliquez sur une image de la page pour la modifier.")}
+                </span>
+              </div>
+            }
+          />
+        )
       ) : styleTool === "link" ? (
         canEditContent && (
           <PropertyBar
@@ -2720,7 +2968,11 @@ export function DocumentView({
                       annots={pageAnnots.get(i) ?? null}
                       selectedId={selected?.page === i ? selected.id : null}
                       editing={editing?.page === i ? editing : null}
-                      tool={!immersive && (tool === "pagetext" || tool === "edittext" || tool === "redact" || tool === "link" ? canEditContent : canAnnotate) ? tool : "select"}
+                      tool={!immersive && (tool === "pagetext" || tool === "edittext" || tool === "redact" || tool === "link" || tool === "image" ? canEditContent : canAnnotate) ? tool : "select"}
+                      images={pageImages.get(i) ?? null}
+                      selectedImage={imgSel?.page === i ? imgSel.index : null}
+                      onSelectImage={selectImage}
+                      onPlaceImage={placeImage}
                       onCreateLink={(pg, r) => {
                         setLinkError(null);
                         setLinkDraft({ page: pg, rect: r });

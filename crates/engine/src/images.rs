@@ -39,11 +39,11 @@ pub fn is_image_path(p: &Path) -> bool {
     matches!(e.as_str(), "png" | "jpg" | "jpeg" | "jfif" | "webp" | "bmp" | "gif" | "tif" | "tiff")
 }
 
-const MAX_FILE: u64 = 256 << 20;
-const MAX_PIXELS: u64 = 100_000_000;
+pub(crate) const MAX_FILE: u64 = 256 << 20;
+pub(crate) const MAX_PIXELS: u64 = 100_000_000;
 
 /// Résolution inscrite dans le fichier (JFIF ou pHYs du PNG), en points par pouce.
-fn density(bytes: &[u8], fmt: ImageFormat) -> Option<(f32, f32)> {
+pub(crate) fn density(bytes: &[u8], fmt: ImageFormat) -> Option<(f32, f32)> {
     match fmt {
         ImageFormat::Jpeg => {
             // Segment APP0 « JFIF\0 » : unité (1 = ppp, 2 = par cm), densités X et Y.
