@@ -86,6 +86,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2redact = await runPhase2Redact(engine, actions, path);
     steps.phase2clean = await runPhase2Clean(engine, actions, path);
     steps.phase2links = await runPhase2Links(engine, actions, path);
+    steps.phase2pageimages = await runPhase2PageImages(engine, actions, path);
     steps.ok =
       m1 &&
       (steps.m2 as { ok: boolean }).ok &&
@@ -109,7 +110,8 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2ocr as { ok: boolean }).ok &&
       (steps.phase2redact as { ok: boolean }).ok &&
       (steps.phase2clean as { ok: boolean }).ok &&
-      (steps.phase2links as { ok: boolean }).ok;
+      (steps.phase2links as { ok: boolean }).ok &&
+      (steps.phase2pageimages as { ok: boolean }).ok;
   } catch (e) {
     steps.error = String(e);
     steps.ok = false;
@@ -2488,5 +2490,133 @@ async function runPhase2Links(engine: EngineClient, actions: AppActions, path: s
   }
   r.checks = checks;
   r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 6;
+  return r;
+}
+
+/** Phase 2, « Images de la page » : ajouter, glisser, redimensionner, flèches, pivoter, remplacer,
+ *  supprimer, annuler, enregistrer. */
+async function runPhase2PageImages(engine: EngineClient, actions: AppActions, path: string) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  let step = "début";
+  try {
+    const work = dir + "images-page.pdf";
+    await engine.combine([dir + "01-texte-10p.pdf"], work, { size: { kind: "a4" }, margin: 0 });
+    const doc = await actions.openPath(work);
+    if (!doc) throw new Error("copie introuvable");
+    const a = await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
+    // Image de test : une page du document exportée en PNG, puis en JPEG.
+    step = "fichiers image";
+    const png = (await engine.exportImage(doc.id, 1, { format: "png", dpi: 72, quality: 90, annotations: false }, dir + "image-a.png", false)).path;
+    const jpg = (await engine.exportImage(doc.id, 2, { format: "jpeg", dpi: 96, quality: 90, annotations: false }, dir + "image-b.jpg", false)).path;
+    const list = async () => (await engine.pageImages(doc.id, 0, null)).images;
+    const start = (await list()).length;
+    const page0 = await waitFor(() => Array.from(document.querySelectorAll<HTMLElement>('[data-page-index="0"]')).find((el) => !el.closest("[hidden]") && el.querySelector("img")), 8000);
+    const k = page0.getBoundingClientRect().width / Number(page0.dataset.pw);
+    const chosen = () => page0.querySelector<HTMLElement>('[data-page-image][aria-pressed="true"]');
+    const near = (p: number[], q: number[], tol = 1.5) => p.every((v, i) => Math.abs(v - (q[i] ?? 0)) <= tol);
+    const settled = () => waitFor(() => (document.querySelector('[data-image-bar][aria-busy="false"]') ? true : null), 15000);
+    const last = async () => {
+      await settled();
+      return (await list()).at(-1)!;
+    };
+    const drag = async (el: HTMLElement, dx: number, dy: number, opts: PointerEventInit = {}) => {
+      const b = el.getBoundingClientRect();
+      const at = [b.left + b.width / 2, b.top + b.height / 2] as const;
+      const fire = (type: string, f: number) => el.dispatchEvent(new PointerEvent(type, { clientX: at[0] + dx * k * f, clientY: at[1] + dy * k * f, pointerId: 14, button: 0, bubbles: true, cancelable: true, ...opts }));
+      fire("pointerdown", 0);
+      for (const f of [0.3, 0.6, 1]) fire("pointermove", f);
+      fire("pointerup", 1);
+      await sleep(30);
+    };
+
+    step = "outil";
+    (await waitFor(() => Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-label="Images"]')).find((b) => !b.closest("[hidden]") && !b.disabled), 4000)).click();
+    await waitFor(() => page0.querySelector("[data-page-images]"), 6000);
+    checks.tool = true;
+
+    step = "ajouter";
+    await a.addImages([png]);
+    let img = await last();
+    const added = [...img.rect];
+    await waitFor(chosen, 4000);
+    r.added = { count: (await list()).length - start, rect: added, pixels: img.pixels };
+    checks.added = (await list()).length === start + 1 && img.rect[2] > 50 && !!chosen();
+
+    step = "glisser";
+    await drag(chosen()!, -40, 30);
+    img = await last();
+    r.moved = img.rect;
+    checks.moved = near(img.rect, [added[0]! - 40, added[1]! + 30, added[2]!, added[3]!]);
+
+    step = "redimensionner";
+    const before = [...img.rect];
+    await drag(await waitFor(() => page0.querySelector<HTMLElement>('[data-image-handle="1,1"]'), 3000), 30, 0);
+    img = await last();
+    const ratio = before[2]! / before[3]!;
+    r.resized = img.rect;
+    checks.resized = near(img.rect, [before[0]!, before[1]!, before[2]! + 30, (before[2]! + 30) / ratio]);
+
+    step = "flèches";
+    const b2 = [...img.rect];
+    document.querySelector<HTMLElement>('[role="document"]')?.focus();
+    for (let i = 0; i < 5; i++) key("ArrowRight");
+    key("ArrowDown", { shiftKey: true });
+    await sleep(500);
+    img = await last();
+    r.nudged = img.rect;
+    checks.nudged = near(img.rect, [b2[0]! + 5, b2[1]! + 10, b2[2]!, b2[3]!]);
+
+    step = "pivoter";
+    const barButton = (text: string) =>
+      waitFor(() => Array.from(document.querySelectorAll<HTMLButtonElement>("[data-image-bar] button")).find((b) => b.textContent?.trim() === text && !b.disabled && b.getAttribute("aria-disabled") !== "true"), 4000);
+    const b3 = [...img.rect];
+    (await barButton("Pivoter")).click();
+    await sleep(50);
+    img = await last();
+    r.rotated = img.rect;
+    checks.rotated = near([img.rect[2], img.rect[3]], [b3[3]!, b3[2]!]);
+
+    step = "remplacer";
+    await a.replaceImage(jpg);
+    img = await last();
+    r.replaced = { rect: img.rect, pixels: img.pixels };
+    checks.replaced = (await list()).length === start + 1 && img.pixels[0] > 700 && !!(await waitFor(chosen, 4000));
+
+    step = "fichier refusé";
+    await a.addImages([dir + "01-texte-10p.pdf"]);
+    checks.refused = (await waitFor(() => (/pas une image lisible/.test(document.querySelector('[aria-label="Notifications"]')?.textContent ?? "") ? true : null), 4000).catch(() => false)) === true && (await list()).length === start + 1;
+
+    step = "supprimer et annuler";
+    const box = await waitFor(() => Array.from(page0.querySelectorAll<HTMLElement>("[data-page-image]")).at(-1), 6000);
+    await drag(box, 0, 0);
+    await waitFor(chosen, 3000);
+    key("Delete");
+    await sleep(50);
+    await settled();
+    const afterDelete = (await list()).length - start;
+    key("z", { ctrlKey: true });
+    const undone = await until(async () => (await list()).length === start + 1, 8000);
+    r.deleted = { afterDelete, undone };
+    checks.deleted = afterDelete === 0 && undone === true;
+
+    step = "enregistrer, relire";
+    const saved = await actions.save(doc.id);
+    actions.doc()?.setTool("select");
+    await actions.closeDoc(doc.id);
+    await sleep(200);
+    const back = await actions.openPath(work);
+    if (!back) throw new Error("relecture impossible");
+    const again = (await engine.pageImages(back.id, 0, null)).images;
+    const text = (await engine.textLayer(back.id, 0)).length;
+    r.reload = { saved, images: again.length - start, rect: again.at(-1)?.rect, lines: text };
+    checks.reload = saved && again.length === start + 1 && near(again.at(-1)!.rect, img.rect) && text > 0;
+    await actions.closeDoc(back.id);
+  } catch (err) {
+    r.error = `${step} : ${String(err)}`;
+  }
+  r.checks = checks;
+  r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 10;
   return r;
 }

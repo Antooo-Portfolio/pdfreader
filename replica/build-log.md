@@ -1109,3 +1109,29 @@ sert la 0.8.0, y compris par l'ancienne adresse qui redirige. Branche fusionnée
 CI). Vraie mise à jour vérifiée : la 0.7.0 officielle installée, avec un dossier de données neuf,
 accepte la recherche de mises à jour, propose la 0.8.0, « Installer et redémarrer » l'installe et
 relance l'application (0.8.0, moteur séparé lancé).
+
+## Phase 2 — images de la page (2026-12-22)
+
+Branche `phase2-edit-images`. Moteur : `content.rs` lit le contenu d'une page (états graphiques,
+rognages, dessins) et `pageimages.rs` liste, ajoute, place, pivote, remplace ou supprime une image
+en ne réécrivant que le passage concerné, par lopdf, puis le document est relu.
+
+Pourquoi ne pas passer par PDFium : quand il réécrit un contenu dont un objet existant a changé, il
+garde les rognages mais perd les dégradés (`sh`) et les images en ligne (vérifié par un essai).
+Conséquence connue pour des outils déjà livrés, à corriger dans un lot à part : « Modifier le
+texte », le caviardage et le retrait du texte caché (nettoyage).
+
+Interface : bouton « Images » ; images de la page encadrées ; clic pour choisir, glisser, poignées,
+flèches (une seule étape d'annulation par série), Suppr, Échap, Ctrl+Z ; barre Ajouter, Remplacer,
+Pivoter, Supprimer, Annuler. Une image ajoutée arrive au centre de la partie visible de la page.
+
+Tests : moteur (`pageimages.rs`, 2 tests) : page avec rognage, image en ligne, groupe, dégradé et
+rognage partagé, pages pivotées à 90, 180 et 270°, refus ; page numérisée et page vectorielle.
+Partie `phase2pageimages` du scénario (3 passages verts sur 23 parties) : ajouter, glisser, agrandir,
+flèches, pivoter, remplacer, fichier refusé, supprimer puis annuler, enregistré et relu. Essai réel
+(souris, clavier et boîte de fichiers de Windows) : mêmes gestes, enregistré ; pypdf relit l'image et
+le texte.
+
+| ID | date | état | manque | plus dur que prévu |
+| --- | --- | --- | --- | --- |
+| Ajouter / remplacer / supprimer des images | 2026-12-22 | fait | image d'un groupe qui contient autre chose ; document protégé par mot de passe refusé | PDFium perd dégradés et images en ligne en réécrivant une page |

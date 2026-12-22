@@ -128,6 +128,9 @@ pub enum Request {
     Redact { doc: u32, areas: Vec<RedactArea>, fill: [u8; 3] },
     /// Ajouter, modifier ou supprimer un lien (annulable avec les pages).
     EditLink { doc: u32, op: eng::links::LinkOp },
+    /// Images du contenu d'une page : liste (`op` absent), ajout, placement, remplacement, suppression
+    /// (annulables avec les pages).
+    PageImages { doc: u32, page: i32, op: Option<eng::pageimages::ImageOp> },
     /// Écrit des pages dans un nouveau fichier.
     ExtractPages { doc: u32, pages: Vec<i32>, target: PathBuf },
     /// Découpe le document en fichiers de `per_file` pages dans `folder` ; renvoie les chemins écrits.
@@ -182,6 +185,7 @@ impl Request {
             | Ocr { doc, .. }
             | Redact { doc, .. }
             | EditLink { doc, .. }
+            | PageImages { doc, .. }
             | PageText { doc, .. }
             | TextEdit { doc, .. }
             | ExtractPages { doc, .. }
@@ -214,6 +218,7 @@ impl Request {
             | Ocr { .. }
             | Redact { .. }
             | EditLink { .. }
+            | PageImages { .. }
             | ExtractPages { .. }
             | SplitPages { .. }
             | ExportImage { .. }
