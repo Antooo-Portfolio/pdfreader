@@ -53,7 +53,7 @@ export interface Permissions {
 export type ZoomMode = "fit-page" | "fit-width" | "custom";
 export type Layout = "continuous" | "single" | "double" | "continuous-double";
 export type Rotation = 0 | 90 | 180 | 270;
-export type PanelId = "thumbnails" | "bookmarks" | "comments" | "attachments" | "search";
+export type PanelId = "thumbnails" | "bookmarks" | "comments" | "attachments" | "signatures" | "search";
 
 export interface ViewState {
   page: number;
@@ -214,6 +214,44 @@ export interface Identity {
   selfSigned: boolean;
   /** Pourquoi elle ne peut pas signer. */
   problem: "expired" | "not_yet" | "usage" | null;
+}
+
+/** Changement fait après une signature. */
+export type SignatureChange = "signed" | "archive" | "filled" | "comments" | "bookmarks" | "fields" | "pages" | "content" | "signature" | "document" | "unknown";
+
+/** Contrôle d'une signature numérique du fichier enregistré. Dates en millisecondes, pages à partir de 0. */
+export interface SignatureReport {
+  field: string;
+  page: number | null;
+  purpose: "approval" | "certification" | "timestamp";
+  verdict: "valid" | "changed" | "broken" | "damaged" | "unsupported";
+  /** Nom inscrit par le logiciel du signataire (le certificat fait foi). */
+  name: string;
+  reason: string;
+  location: string;
+  /** Selon l'horloge du signataire. */
+  date: number | null;
+  signer: {
+    name: string;
+    issuer: string;
+    from: number;
+    until: number;
+    sha256: string;
+    trust: "trusted" | "self_signed" | "unknown_issuer" | "out_of_date" | "refused";
+    expired: boolean;
+    /** Une des identités de l'utilisateur. */
+    mine: boolean;
+  } | null;
+  stamp: { time: number; by: string; trusted: boolean } | null;
+  hash: string;
+  changes: SignatureChange[];
+  /** Changements qui font que la signature ne vaut plus pour le document actuel. */
+  breaking: SignatureChange[];
+  filled: string[];
+  pages: number[];
+  /** Taille de la version signée ; `current` : c'est le fichier actuel. */
+  end: number;
+  current: boolean;
 }
 
 export type CertSource = { kind: "store"; id: string } | { kind: "file"; path: string; password: string };
@@ -485,6 +523,9 @@ export interface EngineClient {
    *  alors qu'il est signé (`force` : enregistrer quand même). */
   save(doc: number, path?: string, force?: boolean): Promise<SaveResult>;
   /** Identités numériques de Windows qui ont une clé privée. */
+  signatures(doc: number): Promise<SignatureReport[]>;
+  /** Version signée (début du fichier), copiée sous ce nom ; renvoie son chemin. */
+  signedVersionPath(doc: number, end: number, stem: string): Promise<string>;
   certificates(): Promise<Identity[]>;
   /** Ouvre une identité (mot de passe d'un fichier .pfx compris) sans rien installer. */
   checkCertificate(source: CertSource): Promise<Identity>;

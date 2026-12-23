@@ -580,7 +580,7 @@ fn view_state_set(fingerprint: String, state: ViewStateIn, db: State<'_, db::Db>
         _ => "continuous",
     };
     let rotation = if [0, 90, 180, 270].contains(&state.rotation) { state.rotation } else { 0 };
-    let panel = state.panel.as_deref().filter(|p| ["thumbnails", "bookmarks", "comments", "attachments", "layers"].contains(p));
+    let panel = state.panel.as_deref().filter(|p| ["thumbnails", "bookmarks", "comments", "attachments", "signatures", "layers"].contains(p));
     let zoom = state.zoom.map(|z| z.clamp(0.08, 64.0));
     db.set_view_state(&fingerprint, state.page, zoom_mode, zoom, layout, state.cover, rotation, panel).map_err(|e| e.to_string())
 }
@@ -829,19 +829,37 @@ async fn attachment_open_pdf(doc: u32, index: u16, engine: State<'_, Engine>, di
     if !name.to_ascii_lowercase().ends_with(".pdf") || !bytes.starts_with(b"%PDF") {
         return Err("not_pdf".into());
     }
-    let folder = dir.0.join("attachments");
-    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    let stem = name[..name.len() - 4].to_string();
-    let mut target = folder.join(&name);
+    keep_copy(&dir.0.join("attachments"), &name[..name.len() - 4], &bytes)
+}
+
+/// Copie de travail d'un PDF, dans les données de l'application ; réutilisée si elle est identique.
+fn keep_copy(folder: &Path, stem: &str, bytes: &[u8]) -> Result<String, String> {
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    let mut target = folder.join(format!("{stem}.pdf"));
     let mut n = 2;
     while target.exists() && std::fs::read(&target).map(|b| b != bytes).unwrap_or(true) {
         target = folder.join(format!("{stem} ({n}).pdf"));
         n += 1;
     }
     if !target.exists() {
-        std::fs::write(&target, &bytes).map_err(|e| e.to_string())?;
+        std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
     }
     Ok(target.display().to_string())
+}
+
+/// Contrôle les signatures numériques d'un document.
+#[tauri::command]
+async fn doc_signatures(doc: u32, engine: State<'_, Engine>) -> Result<Value, String> {
+    engine.ask(Request::Signatures { doc }).await
+}
+
+/// Version du document que voyait un signataire (début du fichier jusqu'à `end`), copiée dans les
+/// données de l'application sous le nom `stem` pour être ouverte dans PDFReader.
+#[tauri::command]
+async fn signed_version(doc: u32, end: u64, stem: String, engine: State<'_, Engine>, dir: State<'_, DataDir>) -> Result<String, String> {
+    let (_, bytes) = engine.call(Request::SignedVersion { doc, end }, Vec::new()).await.map_err(engine::Fail::message)?;
+    let clean: String = stem.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).take(120).collect();
+    keep_copy(&dir.0.join("signed"), clean.trim().trim_end_matches('.'), &bytes)
 }
 
 #[tauri::command]
@@ -860,7 +878,7 @@ async fn doc_search_snippets(
 }
 
 /// Préférences non exportées : propres à ce poste.
-const PREFS_NOT_EXPORTED: [&str; 1] = ["updatesLastCheck"];
+const PREFS_NOT_EXPORTED: [&str; 2] = ["updatesLastCheck", "trustedSigners"];
 const PREFS_FILE_MAX: u64 = 1024 * 1024;
 
 fn valid_pref_key(k: &str) -> bool {
@@ -1219,6 +1237,8 @@ fn main() {
             doc_protect,
             doc_sign,
             certificates,
+            doc_signatures,
+            signed_version,
             doc_compress,
             doc_set_bookmarks,
             doc_attachments,

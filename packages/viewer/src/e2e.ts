@@ -91,6 +91,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2detect = await runPhase2Detect(engine, actions, path);
     steps.phase2compare = await runPhase2Compare(actions, path);
     steps.phase2sign = await runPhase2Sign(engine, actions, path);
+    steps.phase2verify = await runPhase2Verify(engine, actions, path);
     steps.ok =
       m1 &&
       (steps.m2 as { ok: boolean }).ok &&
@@ -119,7 +120,8 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2forms as { ok: boolean }).ok &&
       (steps.phase2detect as { ok: boolean }).ok &&
       (steps.phase2compare as { ok: boolean }).ok &&
-      (steps.phase2sign as { ok: boolean }).ok;
+      (steps.phase2sign as { ok: boolean }).ok &&
+      (steps.phase2verify as { ok: boolean }).ok;
   } catch (e) {
     steps.error = String(e);
     steps.ok = false;
@@ -3006,6 +3008,101 @@ async function runPhase2Sign(engine: EngineClient, actions: AppActions, path: st
   }
   r.checks = checks;
   r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 12;
+  return r;
+}
+
+/** Valider les signatures : bandeau, panneau, confiance, version signée, document modifié ou falsifié. */
+async function runPhase2Verify(engine: EngineClient, actions: AppActions, path: string) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  let step = "début";
+  try {
+    const visible = <E extends HTMLElement>(css: string, root: ParentNode = document) => Array.from(root.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]") && !e.closest(".hidden"));
+    const click = async (label: string, root = "body") =>
+      (await waitFor(() => visible<HTMLButtonElement>(`${root} button`).find((b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === label && !b.disabled), 6000)).click();
+    const banner = (level: string) => waitFor(() => visible(`[data-signature-banner="${level}"]`)[0], 8000);
+    const card = (level: string) => waitFor(() => visible(`[data-signature][data-level="${level}"]`)[0], 8000);
+    const open = async (file: string) => {
+      const d = await actions.openPath(dir + file);
+      if (!d) throw new Error(`${file} introuvable`);
+      await waitFor(() => (actions.activeId() === d.id ? actions.doc() : null));
+      return d;
+    };
+
+    step = "document signé";
+    const pfx = dir + "verifier.pfx";
+    const source = { kind: "file" as const, path: pfx, password: "essai-e2e" };
+    await engine.createCertificate({ name: "Jeanne Essai", organization: "", email: "", file: [pfx, "essai-e2e"] });
+    await engine.combine([dir + "01-texte-10p.pdf"], dir + "a-verifier.pdf", { size: { kind: "a4" }, margin: 0 });
+    const first = await open("a-verifier.pdf");
+    await engine.certSign(first.id, { page: 0, field: null, rect: [320, 60, 220, 70], source, reason: "Bon pour accord", location: "", lines: ["Signé par Jeanne Essai"] }, false, null, null);
+    await actions.closeDoc(first.id);
+    await waitFor(() => (actions.openDocs().some((d) => d.id === first.id) ? null : true), 4000);
+    const doc = await open("a-verifier.pdf");
+    r.banner = (await banner("unsure")).textContent;
+    checks.banner = /Signé par Jeanne Essai.*identité du signataire n'est pas vérifiée/.test(String(r.banner));
+    // Clic sur la signature dans la page : le panneau s'ouvre dessus.
+    (await waitFor(() => visible<HTMLButtonElement>("[data-signed-field]")[0], 8000)).click();
+    const one = (await card("unsure")).textContent ?? "";
+    checks.card = one.includes("Signature intacte, signataire non vérifié") && one.includes("n'a pas été modifié depuis") && one.includes("Bon pour accord");
+    checks.focus = !!(await waitFor(() => (document.activeElement?.matches("[data-signature]") ? true : null), 3000).catch(() => null));
+    await sleep(900); // laisse le temps de capturer l'écran
+
+    step = "faire confiance";
+    await click("Faire confiance…");
+    const ask = await waitFor(() => visible("[data-trust-dialog]")[0], 3000);
+    checks.fingerprint = /([0-9A-F]{4} ){15}[0-9A-F]{4}/.test(ask.textContent ?? "");
+    await sleep(700);
+    await click("Faire confiance", "[role='dialog']");
+    checks.trusted = !!(await card("ok")).textContent?.includes("Vous faites confiance à ce signataire") && !!(await banner("ok")).textContent;
+    await sleep(500);
+
+    step = "ajout permis";
+    await engine.addNote(doc.id, 0, 60, 300, "Reçu", [255, 225, 77]);
+    checks.saved = await actions.save(doc.id);
+    const later = await waitFor(() => visible('[data-signature][data-level="ok"]').find((e) => e.textContent?.includes("des commentaires")), 8000);
+    checks.allowed = /contenu signé est intact/.test(later.textContent ?? "");
+
+    step = "version signée";
+    await click("Voir la version signée");
+    const old = await waitFor(() => actions.openDocs().find((d) => d.path.endsWith("a-verifier (version signée).pdf") && d.id === actions.activeId()), 8000);
+    const [report] = await engine.signatures(old.id);
+    checks.version = !!report?.current && report.verdict === "valid" && (await engine.signatures(doc.id))[0]?.end === report.end;
+    await actions.closeDoc(old.id);
+    await waitFor(() => (actions.activeId() === doc.id ? true : null), 4000).catch(() => actions.openPath(dir + "a-verifier.pdf"));
+
+    step = "pages modifiées";
+    await engine.pages(doc.id, { kind: "delete", pages: [9] });
+    await actions.save(doc.id);
+    await click("Enregistrer quand même", "[role='alertdialog']");
+    r.changed = (await waitFor(() => visible('[data-signature][data-level="bad"]')[0], 10000)).textContent?.slice(0, 200);
+    r.reports = (await engine.signatures(doc.id)).map((s) => `${s.verdict} ${s.breaking.join()}`);
+    checks.broken = !!(await banner("bad"));
+    await sleep(700);
+    await actions.closeDoc(doc.id);
+
+    step = "signature d'une autorité inconnue";
+    const other = await open("signe-autorite.pdf");
+    checks.issuer = /Dominique Essai/.test((await banner("unsure")).textContent ?? "");
+    await click("Voir les signatures");
+    checks.stamp = /selon Horodatage fictif/.test((await card("unsure")).textContent ?? "");
+    await sleep(700);
+    await actions.closeDoc(other.id);
+
+    step = "document falsifié";
+    const fake = await open("signe-falsifie.pdf");
+    checks.fake = /n'est pas valide/.test((await banner("bad")).textContent ?? "");
+    await click("Voir les signatures");
+    checks.fakeCard = /Signature non valide.*Ne vous fiez pas/.test((await card("bad")).textContent ?? "");
+    await sleep(700);
+    await actions.closeDoc(fake.id);
+    await engine.setPreference("trustedSigners", {});
+  } catch (e) {
+    r.error = `${step} : ${String(e)}`;
+  }
+  r.checks = checks;
+  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 13;
   return r;
 }
 

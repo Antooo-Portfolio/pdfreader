@@ -74,7 +74,7 @@ import { FieldPropsDialog, FORM_KINDS, FormBar, useFormEditor } from "./FormEdit
 import { CommentsPanel } from "./CommentsPanel";
 import { CertSignDialog, type SignPlace } from "./CertSignDialog";
 import { SignatureDialog } from "./FillTools";
-import type { DocInfo, FormFieldKind, LinkTarget, PdfRect, FontFamily, ImageKey, ImageOp, PageImage, SaveResult, TextBlock, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, Attachment, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, ZoomMode } from "./engine";
+import type { DocInfo, SignatureReport, FormFieldKind, LinkTarget, PdfRect, FontFamily, ImageKey, ImageOp, PageImage, SaveResult, TextBlock, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, Attachment, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, ZoomMode } from "./engine";
 import { PT_TO_CSS } from "./engine";
 import { clampZoom, computeLayout, type DocLayout, fitZoom, groupRows, isContinuous, isSpread, PAGE_GAP, rotateBox, rowAt, unrotatePoint } from "./layout";
 import { CompressDialog } from "./CompressDialog";
@@ -89,6 +89,7 @@ import { ProtectDialog } from "./ProtectDialog";
 import { PageView } from "./PageView";
 import { AttachmentsPanel, BookmarksPanel, ThumbnailsPanel } from "./Panels";
 import { SearchPanel } from "./SearchPanel";
+import { signaturesSummary, SignaturesPanel, useSignatures } from "./SignaturesPanel";
 import { toItems } from "./bookmarks";
 import { pageText, speak, speechAvailable } from "./speech";
 import { type Direction, extendSelection as extendTextSelection, type Granularity } from "./kbselect";
@@ -1933,6 +1934,34 @@ export function DocumentView({
     [engine, info.id, onOpenPath, toast],
   );
 
+  // ------------------------------------------------------------ signatures numériques
+  const signatures = useSignatures(engine, info);
+  const [signatureFocus, setSignatureFocus] = useState<{ field: string; signal: number } | null>(null);
+  const [signatureBannerClosed, setSignatureBannerClosed] = useState<string | null>(null);
+  const signatureSummary = signaturesSummary(signatures.state, signatures.trusted);
+  const showSignature = useCallback((field: string) => {
+    setSignatureFocus((s) => ({ field, signal: (s?.signal ?? 0) + 1 }));
+    setPanel("signatures");
+  }, []);
+  const goToSignature = useCallback(
+    async (r: SignatureReport) => {
+      if (r.page === null) return;
+      const f = (await loadFields(r.page)).find((f) => f.name === r.field);
+      jump(r.page + 1, f ? Math.max(0, f.rect[1] - 40) : null);
+    },
+    [jump, loadFields],
+  );
+  const openSignedVersion = useCallback(
+    async (r: SignatureReport) => {
+      try {
+        onOpenPath(await engine.signedVersionPath(info.id, r.end, t("{name} (version signée)", { name: info.name.replace(/\.pdf$/i, "") })));
+      } catch (e) {
+        toast({ tone: "error", message: String(e).includes("file_changed") ? t("Ce fichier a été modifié par un autre programme depuis son ouverture.") : t("La version signée n'a pas pu être ouverte ({detail}).", { detail: String(e) }) });
+      }
+    },
+    [engine, info.id, info.name, onOpenPath, toast],
+  );
+
   // ------------------------------------------------------------ lecture à voix haute
   const [speech, setSpeech] = useState<{ page: number; toEnd: boolean; paused: boolean } | null>(null);
   const speechRef = useRef(speech);
@@ -2954,6 +2983,21 @@ export function DocumentView({
           <span data-protected-view>{t("Vue protégée : ce fichier vient d'Internet. Il s'affiche en lecture seule ; activez la modification seulement si vous faites confiance à sa source.")}</span>
         </Banner>
       )}
+      {signatureSummary && signatureBannerClosed !== `${signatureSummary.level} ${signatureSummary.text}` && !immersive && (
+        <Banner
+          tone={signatureSummary.level === "bad" ? "danger" : signatureSummary.level === "ok" ? "success" : "warning"}
+          onDismiss={() => setSignatureBannerClosed(`${signatureSummary.level} ${signatureSummary.text}`)}
+          actions={
+            panel !== "signatures" ? (
+              <Button size="sm" variant="ghost" onPress={() => setPanel("signatures")}>
+                {t("Voir les signatures")}
+              </Button>
+            ) : undefined
+          }
+        >
+          <span data-signature-banner={signatureSummary.level}>{signatureSummary.text}</span>
+        </Banner>
+      )}
       {info.isXfa && !immersive && (
         <Banner tone="warning">{t("Ce document utilise des formulaires XFA, qui ne sont pas pris en charge : certaines pages peuvent s'afficher incomplètes.")}</Banner>
       )}
@@ -3123,7 +3167,7 @@ export function DocumentView({
                       canFill={canFill}
                       highlightFields={highlightFields}
                       onSetField={(pg, idx, input) => void setField(pg, idx, input)}
-                      onSignField={(f) => void signAt(f.page, 0, 0, "signature", f)}
+                      onSignField={(f) => (f.readOnly ? showSignature(f.name) : void signAt(f.page, 0, 0, "signature", f))}
                       onSignArea={certSignAt}
                       editLines={editLines.get(i) ?? null}
                       editingLine={lineDraft?.page === i ? lineDraft.objects.join(",") : null}
@@ -3232,6 +3276,17 @@ export function DocumentView({
               />
             ) : panel === "attachments" ? (
               <AttachmentsPanel engine={engine} docId={info.id} onOpenPdf={(a) => void openAttachment(a)} onSave={(a) => void saveAttachment(a)} onClose={() => setPanel(null)} />
+            ) : panel === "signatures" ? (
+              <SignaturesPanel
+                state={signatures.state}
+                trusted={signatures.trusted}
+                focus={signatureFocus}
+                dirty={doc.dirty}
+                onTrust={signatures.trust}
+                onGoTo={(r) => void goToSignature(r)}
+                onOpenVersion={(r) => void openSignedVersion(r)}
+                onClose={() => setPanel(null)}
+              />
             ) : panel === "search" ? (
               <SearchPanel
                 engine={engine}
@@ -3277,6 +3332,9 @@ export function DocumentView({
           <ToolButton label={t("Commentaires")} icon={<MessageSquare size={18} />} isSelected={panel === "comments"} onChange={(on) => setPanel(on ? "comments" : null)} />
           {(info.attachmentCount > 0 || panel === "attachments") && (
             <ToolButton label={t("Pièces jointes ({count})", { count: info.attachmentCount })} icon={<Paperclip size={18} />} isSelected={panel === "attachments"} onChange={(on) => setPanel(on ? "attachments" : null)} />
+          )}
+          {(info.signatureCount > 0 || panel === "signatures") && (
+            <ToolButton label={t("Signatures ({count})", { count: info.signatureCount })} icon={<ShieldCheck size={18} />} isSelected={panel === "signatures"} onChange={(on) => setPanel(on ? "signatures" : null)} />
           )}
           <ToolButton
             label={t("Recherche avancée")}

@@ -144,6 +144,10 @@ pub enum Request {
     /// Signe avec un certificat, enregistre et rouvre. Données : signature dessinée (`picture` octets)
     /// puis image du texte (le reste).
     Sign { doc: u32, req: SignRequest, picture: usize, target: Option<PathBuf> },
+    /// Contrôle les signatures numériques du fichier enregistré.
+    Signatures { doc: u32 },
+    /// Début du fichier, jusqu'à `end` : la version que voyait un signataire.
+    SignedVersion { doc: u32, end: u64 },
     /// Compare le texte de deux documents ouverts (`doc` : l'ancien). Aucun n'est modifié.
     Compare { doc: u32, other: u32 },
     /// Compare l'aspect de deux pages, ou relève les images d'une page sans équivalent.
@@ -193,6 +197,8 @@ impl Request {
             | Properties { doc }
             | SetBookmarks { doc, .. }
             | Attachments { doc }
+            | Signatures { doc }
+            | SignedVersion { doc, .. }
             | AttachmentBytes { doc, .. }
             | SearchSnippets { doc, .. }
             | Search { doc, .. }
@@ -244,6 +250,8 @@ impl Request {
             | FormEdit { .. }
             | FormDetect { .. }
             | Compare { .. }
+            | Signatures { .. }
+            | SignedVersion { .. }
             | Sign { .. }
             | Certs { .. }
             | TextEdit { .. }

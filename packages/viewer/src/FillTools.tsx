@@ -126,7 +126,21 @@ function FieldControl({ f, k, disabled, highlight, onSet, onSign }: { f: Field; 
 
   if (f.kind === "signature") {
     // Déjà signé (ou verrouillé) : son apparence suffit.
-    if (f.readOnly) return null;
+    if (f.readOnly)
+      return (
+        <button
+          type="button"
+          aria-label={t("Signature « {name} » : voir ce qu'elle vaut", { name: label })}
+          title={t("Voir ce que vaut cette signature")}
+          data-signed-field
+          onClick={(e) => {
+            e.stopPropagation();
+            onSign(f);
+          }}
+          className="focus-ring pointer-events-auto absolute cursor-pointer rounded-[2px] bg-transparent hover:bg-accent/10"
+          style={box}
+        />
+      );
     return (
       <button
         type="button"

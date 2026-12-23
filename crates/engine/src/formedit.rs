@@ -109,7 +109,7 @@ pub struct Edited {
 
 /* ------------------------------------------------------------------ lecture */
 
-fn number(o: &Object) -> Option<f32> {
+pub(crate) fn number(o: &Object) -> Option<f32> {
     match o {
         Object::Integer(i) => Some(*i as f32),
         Object::Real(f) => Some(*f),
@@ -117,17 +117,17 @@ fn number(o: &Object) -> Option<f32> {
     }
 }
 
-fn text(doc: &Document, o: &Object) -> String {
+pub(crate) fn text(doc: &Document, o: &Object) -> String {
     let o = doc.dereference(o).map_or(o, |(_, o)| o);
     lopdf::decode_text_string(o).unwrap_or_else(|_| o.as_name().map(|n| String::from_utf8_lossy(n).into_owned()).unwrap_or_default())
 }
 
-fn is_widget(d: &Dictionary) -> bool {
+pub(crate) fn is_widget(d: &Dictionary) -> bool {
     d.get(b"Subtype").and_then(|n| n.as_name()).is_ok_and(|n| n == b"Widget")
 }
 
 /// Valeur d'une clé, héritée au besoin des champs parents.
-fn inherited(doc: &Document, id: ObjectId, key: &[u8]) -> Option<Object> {
+pub(crate) fn inherited(doc: &Document, id: ObjectId, key: &[u8]) -> Option<Object> {
     let mut at = Some(id);
     for _ in 0..32 {
         let d = doc.get_dictionary(at?).ok()?;
@@ -153,7 +153,7 @@ pub(crate) fn field_of(doc: &Document, widget: ObjectId) -> ObjectId {
     widget
 }
 
-fn full_name(doc: &Document, field: ObjectId) -> String {
+pub(crate) fn full_name(doc: &Document, field: ObjectId) -> String {
     let mut parts = Vec::new();
     let mut at = Some(field);
     for _ in 0..32 {
