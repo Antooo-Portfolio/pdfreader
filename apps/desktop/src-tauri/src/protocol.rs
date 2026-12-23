@@ -137,6 +137,10 @@ pub enum Request {
     /// Repérer les espaces à remplir de la page (`page` absent : tout le document) et en faire des
     /// champs (annulable avec les pages). `bases` : nom des champs sans libellé, par type.
     FormDetect { doc: u32, page: Option<i32>, bases: std::collections::HashMap<eng::formedit::FieldKind, String>, choice: String },
+    /// Compare le texte de deux documents ouverts (`doc` : l'ancien). Aucun n'est modifié.
+    Compare { doc: u32, other: u32 },
+    /// Compare l'aspect de deux pages, ou relève les images d'une page sans équivalent.
+    CompareLook { doc: u32, other: u32, old: Option<i32>, new: Option<i32> },
     /// Écrit des pages dans un nouveau fichier.
     ExtractPages { doc: u32, pages: Vec<i32>, target: PathBuf },
     /// Découpe le document en fichiers de `per_file` pages dans `folder` ; renvoie les chemins écrits.
@@ -194,6 +198,8 @@ impl Request {
             | PageImages { doc, .. }
             | FormEdit { doc, .. }
             | FormDetect { doc, .. }
+            | Compare { doc, .. }
+            | CompareLook { doc, .. }
             | PageText { doc, .. }
             | TextEdit { doc, .. }
             | ExtractPages { doc, .. }
@@ -229,6 +235,7 @@ impl Request {
             | PageImages { .. }
             | FormEdit { .. }
             | FormDetect { .. }
+            | Compare { .. }
             | TextEdit { .. }
             | ExtractPages { .. }
             | SplitPages { .. }

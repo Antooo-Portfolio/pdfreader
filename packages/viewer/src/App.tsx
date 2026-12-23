@@ -1,7 +1,9 @@
 import { t, Button, Dialog, DocumentTabs, IconButton, isModalOpen, Menu, MenuItem, MenuSection, MenuTrigger, Spinner, useToast, TextField, msg, getLanguage, type Language, setLanguage, systemLanguage } from "@pdfreader/ui";
-import { Home, Info, Palette, Settings } from "lucide-react";
+import { Columns2, Home, Info, Palette, Settings } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { AboutDialog, UpdateConsentDialog, UpdateDialog, type UpdateInfo } from "./AboutDialog";
+import { CompareDialog } from "./CompareDialog";
+import { type Comparison, CompareView } from "./CompareView";
 import { DEFAULT_STYLES, type Tool, type ToolStyle, type ToolStyles } from "./annot";
 import { type DocActions, DocumentView, type Immersive } from "./DocumentView";
 import { runE2E, runStage } from "./e2e";
@@ -35,6 +37,8 @@ function applyTheme(engine: EngineClient, theme: Theme) {
   const dark = theme === "dark" || (theme !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
   void engine.setWindowTheme(theme === "system" ? null : dark ? "dark" : "light").catch(() => undefined);
 }
+
+const compareTitle = (c: Comparison) => t("{old} et {new}", { old: c.old.name, new: c.new.name });
 
 export interface AppActions {
   openPath(path: string, password?: string): Promise<DocInfo | null>;
@@ -98,14 +102,21 @@ export function App({ engine }: { engine: EngineClient }) {
   const [propertiesFor, setPropertiesFor] = useState<number | null>(null);
   const docsRef = useRef(docs);
   docsRef.current = docs;
+  /** Comparaisons ouvertes, chacune dans son onglet avec ses deux documents à elle. */
+  const [comparisons, setComparisons] = useState<Comparison[]>([]);
+  const comparisonsRef = useRef(comparisons);
+  comparisonsRef.current = comparisons;
+  /** Boîte « Comparer » ouverte ; chemin du document affiché, s'il y en a un. */
+  const [comparing, setComparing] = useState<{ current: string | null } | null>(null);
   const activeRef = useRef(active);
   activeRef.current = active;
 
   const activeDoc = docs.find((d) => String(d.info.id) === active) ?? null;
+  const activeComparison = comparisons.find((c) => c.key === active) ?? null;
 
   useEffect(() => {
-    engine.setTitle(activeDoc ? `${activeDoc.dirty ? "• " : ""}${activeDoc.info.name} — PDFReader` : "PDFReader");
-  }, [engine, activeDoc]);
+    engine.setTitle(activeDoc ? `${activeDoc.dirty ? "• " : ""}${activeDoc.info.name} — PDFReader` : activeComparison ? `${compareTitle(activeComparison)} — PDFReader` : "PDFReader");
+  }, [engine, activeDoc, activeComparison]);
 
   // ------------------------------------------------------------ thème
   const loadPreferences = useCallback(
@@ -342,6 +353,18 @@ export function App({ engine }: { engine: EngineClient }) {
     [reallyClose],
   );
 
+  const closeComparison = useCallback(
+    (key: string) => {
+      const c = comparisonsRef.current.find((x) => x.key === key);
+      if (!c) return;
+      engine.close(c.old.id);
+      engine.close(c.new.id);
+      setComparisons((l) => l.filter((x) => x.key !== key));
+      setActive((a) => (a === key ? "home" : a));
+    },
+    [engine],
+  );
+
   useEffect(() => {
     let off: (() => void) | undefined;
     engine
@@ -452,6 +475,11 @@ export function App({ engine }: { engine: EngineClient }) {
           dispatch({ type: "closed", id });
           setActive((a) => (a === String(id) ? "home" : a));
         }
+        // Comparaison dont un des fichiers n'a pas pu être rouvert : l'onglet se ferme.
+        for (const c of comparisonsRef.current.filter((c) => e.closed.includes(c.old.id) || e.closed.includes(c.new.id))) {
+          closed.push(compareTitle(c));
+          closeComparison(c.key);
+        }
         const culprit = e.culprit !== null ? nameOf(e.culprit) : undefined;
         const parts: string[] = [];
         if (e.reason === "unavailable") {
@@ -476,7 +504,7 @@ export function App({ engine }: { engine: EngineClient }) {
       cancelled = true;
       off?.();
     };
-  }, [engine, toast]);
+  }, [engine, toast, closeComparison]);
 
   // ------------------------------------------------------------ mises à jour (sur consentement)
   // Vérification automatique : seulement si l'utilisateur l'a acceptée, au plus une fois par jour,
@@ -594,9 +622,10 @@ export function App({ engine }: { engine: EngineClient }) {
       } else if (e.ctrlKey && (e.key.toLowerCase() === "w" || e.key === "F4")) {
         e.preventDefault();
         if (id) void closeDoc(id);
+        else closeComparison(activeRef.current);
       } else if (e.ctrlKey && e.key === "Tab") {
         e.preventDefault();
-        const order = ["home", ...docsRef.current.map((d) => String(d.info.id))];
+        const order = ["home", ...docsRef.current.map((d) => String(d.info.id)), ...comparisonsRef.current.map((c) => c.key)];
         const i = order.indexOf(activeRef.current);
         setActive(order[(i + (e.shiftKey ? -1 : 1) + order.length) % order.length] ?? "home");
       } else if (!typing && !e.ctrlKey && !e.altKey && !e.metaKey && prefsRef.current.singleKeys) {
@@ -608,7 +637,7 @@ export function App({ engine }: { engine: EngineClient }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pick, save, saveAs, closeDoc, openPrint]);
+  }, [pick, save, saveAs, closeDoc, closeComparison, openPrint]);
 
   return (
     <div className="flex h-screen flex-col bg-bg text-fg">
@@ -616,10 +645,11 @@ export function App({ engine }: { engine: EngineClient }) {
         <DocumentTabs
           selectedKey={active}
           onSelectionChange={(k) => setActive(String(k))}
-          onClose={(id) => void closeDoc(Number(id))}
+          onClose={(id) => (Number(id) ? void closeDoc(Number(id)) : closeComparison(id))}
           tabs={[
             { id: "home", title: t("Accueil"), icon: <Home size={14} aria-hidden /> },
             ...docs.map((d) => ({ id: String(d.info.id), title: d.info.name, modified: d.dirty })),
+            ...comparisons.map((c) => ({ id: c.key, title: compareTitle(c), icon: <Columns2 size={14} aria-hidden className="shrink-0" /> })),
           ]}
         />
         {opening && (
@@ -653,7 +683,7 @@ export function App({ engine }: { engine: EngineClient }) {
         </div>
       </div>
 
-      <HomeView engine={engine} isActive={active === "home"} refreshKey={homeRefresh} onOpenPath={(p) => void openPath(p)} onPick={() => void pick()} />
+      <HomeView engine={engine} isActive={active === "home"} refreshKey={homeRefresh} onOpenPath={(p) => void openPath(p)} onPick={() => void pick()} onCompare={() => setComparing({ current: null })} />
 
       {docs.map((d) => (
         <DocumentView
@@ -691,11 +721,31 @@ export function App({ engine }: { engine: EngineClient }) {
           onProperties={() => setPropertiesFor(d.info.id)}
           protectedView={prefs.protectedView}
           onOpenPath={(p) => void openPath(p)}
+          onCompare={() => setComparing({ current: d.info.path })}
           hiddenTools={prefs.hiddenTools}
           onHiddenToolsChange={(tools) => setPref("hiddenTools", tools)}
           formScripts={prefs.formScripts}
         />
       ))}
+
+      {comparisons.map((c) => (
+        <CompareView key={c.key} engine={engine} comparison={c} isActive={active === c.key} />
+      ))}
+      {comparing && (
+        <CompareDialog
+          engine={engine}
+          openFiles={docs.map((d) => ({ path: d.info.path, name: d.info.name, dirty: d.dirty }))}
+          current={comparing.current}
+          onClose={() => setComparing(null)}
+          onReady={(old, next) => {
+            const key = `cmp-${old.id}-${next.id}`;
+            setComparisons((l) => [...l, { key, old, new: next }]);
+            setActive(key);
+            setComparing(null);
+            setHomeRefresh((n) => n + 1);
+          }}
+        />
+      )}
 
       {printFor !== null &&
         (() => {

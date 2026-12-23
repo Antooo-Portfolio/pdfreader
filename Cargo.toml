@@ -18,6 +18,10 @@ debug = "line-tables-only"
 debug = false
 opt-level = 2
 
+# Notre moteur aussi, un peu : la comparaison d'images y passe pixel par pixel.
+[profile.dev.package.pdfreader-engine]
+opt-level = 1
+
 [profile.debugging]
 inherits = "dev"
 debug = true

@@ -293,6 +293,75 @@ def embedded_font(path):
     c.save()
 
 
+def contract(path, new):
+    """Deux versions d'un contrat, à comparer : montant changé, mot ajouté, phrase retirée, article
+    déplacé, mots mis en gras, dessin modifié, annexe ajoutée."""
+    w, h = A4
+    c = canvas.Canvas(str(path), pagesize=A4)
+
+    def head(title, page):
+        c.setFont("Helvetica", 9)
+        c.drawString(50, h - 35, "Contrat de location")
+        c.drawRightString(w - 50, 30, "Page %d" % page)
+        c.setFont("Helvetica-Bold", 16)
+        c.drawString(50, h - 80, title)
+        c.setFont("Helvetica", 11)
+
+    def lines(y, items):
+        for t in items:
+            c.drawString(50, h - y, t)
+            y += 18
+
+    deposit = "Le dépôt de garantie correspond à un mois de loyer, rendu sous deux mois après le départ."
+    items = [
+        "Entre le bailleur et le locataire, il est convenu ce qui suit.",
+        "Le bailleur loue un appartement de trois pièces situé au deuxième étage.",
+        "Le loyer mensuel est fixé à 850 euros, hors charges.",
+        deposit,
+        "La durée du bail est de trois ans, renouvelable par accord des deux parties.",
+        "Le locataire entretient les lieux et les équipements mis à sa disposition.",
+        "Les animaux de compagnie sont interdits dans l'immeuble.",
+        "Toute sous-location est interdite sans accord écrit du bailleur.",
+        "Une assurance habitation est obligatoire et vérifiée chaque année.",
+        "Le préavis de départ est de trois mois, envoyé par lettre recommandée.",
+        "Les charges sont régularisées au mois de janvier de chaque année.",
+    ]
+    if new:
+        items[2] = "Le loyer mensuel est fixé à 920 euros, hors charges."
+        items[5] = "Le locataire entretient soigneusement les lieux et les équipements mis à sa disposition."
+        items = [t for t in items if t != deposit and "animaux" not in t]
+        items.insert(7, deposit)
+    head("Conditions du bail", 1)
+    lines(120, items)
+    c.showPage()
+    head("Plan et surfaces", 2)
+    lines(120, ["Le plan ci-dessous est donné à titre indicatif, sans valeur contractuelle."])
+    c.drawString(50, h - 138, "La surface habitable est de")
+    c.setFont("Helvetica-Bold" if new else "Helvetica", 11)
+    c.drawString(190, h - 138, "soixante-deux mètres carrés")
+    c.setFont("Helvetica", 11)
+    c.drawString(345, h - 138, "au total.")
+    c.setLineWidth(1.5)
+    c.rect(100, h - 420, 300, 220)
+    c.line(250, h - 420, 250, h - 200)
+    c.line(100, h - 300, 250, h - 300)
+    c.drawString(150, h - 250, "Séjour")
+    c.drawString(150, h - 370, "Cuisine")
+    c.drawString(300, h - 310, "Chambre")
+    if new:
+        c.line(250, h - 350, 400, h - 350)
+    c.setFillColorRGB(0.18, 0.36, 0.88)
+    c.rect(100, h - 480, 60, 30, stroke=0, fill=1)
+    c.setFillColorRGB(0, 0, 0)
+    c.drawString(170, h - 470, "Zone commune de l'immeuble")
+    c.showPage()
+    if new:
+        head("Annexe : état des lieux", 3)
+        lines(120, ["Chaque pièce est décrite à l'entrée puis à la sortie du locataire.", "Les relevés des compteurs figurent en bas de cette annexe."])
+        c.showPage()
+    c.save()
+
+
 def flat_form(path):
     """Formulaire à imprimer, sans aucun champ : une page de texte, une de lignes et de cases, une de cadres."""
     w, h = A4
@@ -351,6 +420,8 @@ def main():
     form_calc(j("13-formulaire-calculs.pdf"))
     embedded_font(j("14-police-integree.pdf"))
     flat_form(j("15-formulaire-a-plat.pdf"))
+    contract(j("16-contrat-v1.pdf"), False)
+    contract(j("17-contrat-v2.pdf"), True)
     if not a.skip_big:
         big_with_attachment(j("11-gros-fichier.pdf"), a.big_gb)
     for n in sorted(os.listdir(OUT)):

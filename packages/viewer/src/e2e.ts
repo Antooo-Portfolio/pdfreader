@@ -89,6 +89,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2pageimages = await runPhase2PageImages(engine, actions, path);
     steps.phase2forms = await runPhase2Forms(engine, actions, path);
     steps.phase2detect = await runPhase2Detect(engine, actions, path);
+    steps.phase2compare = await runPhase2Compare(actions, path);
     steps.ok =
       m1 &&
       (steps.m2 as { ok: boolean }).ok &&
@@ -115,7 +116,8 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2links as { ok: boolean }).ok &&
       (steps.phase2pageimages as { ok: boolean }).ok &&
       (steps.phase2forms as { ok: boolean }).ok &&
-      (steps.phase2detect as { ok: boolean }).ok;
+      (steps.phase2detect as { ok: boolean }).ok &&
+      (steps.phase2compare as { ok: boolean }).ok;
   } catch (e) {
     steps.error = String(e);
     steps.ok = false;
@@ -2872,5 +2874,102 @@ async function runPhase2Detect(engine: EngineClient, actions: AppActions, path: 
   }
   r.checks = checks;
   r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 7;
+  return r;
+}
+
+/** Comparer deux versions : boîte, différences, défilement commun, filtres, clavier, fermeture. */
+async function runPhase2Compare(actions: AppActions, path: string) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  let step = "début";
+  try {
+    const visible = <E extends HTMLElement>(css: string, root: ParentNode = document) => Array.from(root.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]"));
+    const named = (label: string, root: ParentNode = document) =>
+      waitFor(() => visible<HTMLButtonElement>("button", root).find((b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === label && !b.disabled), 6000);
+    const dialog = () => waitFor(() => document.querySelector<HTMLElement>("[data-compare-dialog]")?.closest<HTMLElement>('[role="dialog"]'), 4000);
+    const choose = async (which: string, file: string) => {
+      (await named(`Choisir… ${which}`, await dialog())).click();
+      (await waitFor(() => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((m) => m.textContent?.trim() === file), 4000)).click();
+      await waitFor(() => (document.querySelector('[role="menu"]') ? null : true), 3000);
+    };
+    const view = () => waitFor(() => visible("[data-comparison][data-compare-done]")[0], 20000);
+    const rows = () => visible("[data-change]").map((e) => `${e.dataset.kind} ${e.querySelector("ins, p")?.textContent ?? ""}`.trim());
+
+    step = "choisir les deux versions";
+    const v1 = (await actions.openPath(dir + "16-contrat-v1.pdf"))!;
+    const v2 = (await actions.openPath(dir + "17-contrat-v2.pdf"))!;
+    await waitFor(() => (actions.activeId() === v2.id ? true : null));
+    (await named("Comparer avec un autre fichier")).click();
+    const slot = (w: string) => document.querySelector(`[data-compare-slot="${w}"]`)?.textContent ?? "";
+    await dialog();
+    checks.prefilled = slot("new").includes("17-contrat-v2.pdf") && slot("old").includes("Aucun fichier choisi");
+    await choose("Ancienne version", "17-contrat-v2.pdf");
+    checks.twin = !!(await waitFor(() => (document.body.textContent?.includes("Choisissez deux fichiers différents.") ? true : null), 2000).catch(() => null));
+    await choose("Ancienne version", "16-contrat-v1.pdf");
+    (await named("Inverser", await dialog())).click();
+    checks.swap = !!(await waitFor(() => (slot("old").includes("17-contrat-v2") && slot("new").includes("16-contrat-v1") ? true : null), 2000).catch(() => null));
+    (await named("Inverser", await dialog())).click();
+    await waitFor(() => (slot("old").includes("16-contrat-v1") ? true : null), 2000);
+    (await named("Comparer", await dialog())).click();
+
+    step = "différences";
+    const main = await view();
+    r.changes = rows();
+    const kinds = visible("[data-change]").map((e) => e.dataset.kind);
+    checks.kinds = kinds.join() === "replaced,added,removed,moved,format,look,pageAdded";
+    checks.texts = rows()[0] === "replaced 920" && rows()[1] === "added soigneusement" && /animaux/.test(rows()[2] ?? "");
+    // Aucun des deux documents ouverts n'est touché.
+    checks.untouched = actions.openDocs().filter((d) => d.id === v1.id || d.id === v2.id).every((d) => !d.dirty);
+    await waitFor(() => (visible<HTMLImageElement>("[data-compare-page] img", main).filter((i) => i.complete && i.naturalWidth > 0).length > 4 ? true : null), 8000);
+    checks.pages = visible("[data-compare-page]", main).length >= 2;
+    await sleep(900); // laisse le temps de capturer l'écran
+
+    step = "différence suivante";
+    const count = () => visible("[data-compare-count]")[0]?.textContent ?? "";
+    checks.count = count() === "7 différences";
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "F8", bubbles: true }));
+    await waitFor(() => (count() === "Différence 1 sur 7" ? true : null), 2000);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "F8", shiftKey: true, bubbles: true }));
+    await waitFor(() => (count() === "Différence 7 sur 7" ? true : null), 2000);
+    const pane = (w: string) => visible(`[data-compare-pane="${w}"] > [tabindex]`, main)[0]!;
+    // Page ajoutée : la nouvelle version y va ; un trait montre l'endroit dans l'ancienne.
+    checks.next = !!(await waitFor(() => (pane("new").scrollTop > 800 && visible("[data-current]", main).length === 1 && visible("[data-compare-here]", main).length === 1 ? true : null), 3000).catch(() => null));
+    await sleep(600);
+
+    step = "défiler ensemble";
+    pane("new").scrollTop = 0;
+    checks.top = !!(await waitFor(() => (pane("old").scrollTop < 2 ? true : null), 2000).catch(() => null));
+    await sleep(100);
+    pane("old").scrollTop = 1e6;
+    checks.bottom = !!(await waitFor(() => (pane("new").scrollTop > 1000 && Math.abs(pane("new").scrollTop - (pane("new").scrollHeight - pane("new").clientHeight)) < 3 ? true : null), 2000).catch(() => null));
+
+    step = "filtrer";
+    const box = visible<HTMLInputElement>('input[type="checkbox"]', main).find((i) => i.closest("label")?.textContent?.startsWith("Texte (5)"));
+    box!.click();
+    checks.filter = !!(await waitFor(() => (visible("[data-change]").map((e) => e.dataset.kind).join() === "format,look" ? true : null), 2000).catch(() => null));
+
+    step = "fermer, puis comparer deux fois le même contenu";
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", ctrlKey: true, bubbles: true }));
+    checks.closed = !!(await waitFor(() => (document.querySelector("[data-comparison]") ? null : true), 3000).catch(() => null)) && actions.openDocs().some((d) => d.id === v1.id);
+    (await named("Comparer deux fichiers…")).click();
+    await dialog();
+    checks.empty = slot("old").includes("Aucun fichier") && slot("new").includes("Aucun fichier");
+    const copy = dir + "contrat-copie.pdf";
+    await actions.save(v1.id, copy);
+    await choose("Ancienne version", "contrat-copie.pdf");
+    await actions.openPath(dir + "16-contrat-v1.pdf");
+    await choose("Nouvelle version", "16-contrat-v1.pdf");
+    (await named("Comparer", await dialog())).click();
+    await view();
+    checks.identical = !!(await waitFor(() => (/Aucune différence : le texte/.test(document.body.textContent ?? "") ? true : null), 4000).catch(() => null));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "F4", ctrlKey: true, bubbles: true }));
+    await waitFor(() => (document.querySelector("[data-comparison]") ? null : true), 3000);
+  } catch (e) {
+    r.error = `${step} : ${String(e)}`;
+    checks.noError = false;
+  }
+  r.checks = checks;
+  r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 15;
   return r;
 }

@@ -1,7 +1,7 @@
 import { t, msg } from "../i18n";
 import { clsx } from "clsx";
 import { ChevronRight, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import {
   Button as RACButton,
   ColorSwatch,
@@ -54,8 +54,13 @@ export interface DocTab {
 
 /** Barre d'onglets (S03). Le bouton fermer est réservé à la souris : Ctrl+W au clavier. */
 export function DocumentTabs({ tabs, onClose, ...props }: Omit<TabsProps, "children" | "className"> & { tabs: DocTab[]; onClose?: (id: string) => void }) {
+  // Beaucoup d'onglets : celui qui s'ouvre ou qu'on choisit au clavier reste en vue.
+  const bar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    bar.current?.querySelector('[role="tab"][data-selected]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [props.selectedKey, tabs.length]);
   return (
-    <Tabs {...props} className="min-w-0 flex-1">
+    <Tabs {...props} className="min-w-0 flex-1" ref={bar}>
       <TabList aria-label={t("Documents ouverts")} className="flex h-(--layout-tabbar) items-end gap-px overflow-x-auto">
         {tabs.map((tab) => (
           <Tab

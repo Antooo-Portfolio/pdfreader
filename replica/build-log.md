@@ -1320,3 +1320,31 @@ aux fichiers construits) ; le flux de mise à jour sert la 0.11.0, y compris par
 redirige. Branche fusionnée dans main, site à jour (fr, en). Vraie mise à jour vérifiée dans la copie
 privée du paquet MSIX : la 0.10.0 officielle, avec un dossier de données neuf, propose la 0.11.0, l'installe
 et relance l'application (moteur séparé lancé).
+
+## Phase 2 — comparer deux PDF (2026-12-23)
+
+Branche `phase2-compare`. « Comparer deux fichiers… » (accueil) ou « Comparer avec un autre fichier »
+(document ouvert) : les deux versions côte à côte dans un onglet, et la liste de ce qui change.
+
+- Moteur : `compare.rs`. Les mots des deux documents sont alignés bout à bout : passages uniques d'abord,
+  puis plus courte suite de modifications (Myers). Un texte qui change de ligne ou de page n'est pas une
+  différence ; mots coupés, ligatures et guillemets sont ramenés à la même forme ; en-têtes et numéros de
+  page sont comparés à part. Les pages sont appariées par leur texte, ou par leur image si elles n'en ont pas.
+- Aspect, une paire de pages à la fois : police et taille des mots, puis image des pages superposées, texte
+  changé masqué. Si le texte a trop bougé, seules les images sont comparées, et l'écran le dit.
+- Les deux fichiers sont ouverts à part, tels qu'enregistrés ; aucun n'est modifié. Un document ouvert et
+  non enregistré est signalé dans la boîte.
+- Trouvé par les tests : page ajoutée prise pour un simple texte ajouté ; page décalée d'une fraction de
+  point ou logo resté en place signalés à tort. Trouvé à la relecture : une page géante aurait demandé
+  plusieurs gigaoctets d'image ; taille limitée.
+- Au passage : l'onglet actif reste visible quand il y en a beaucoup ; le moteur est légèrement optimisé
+  pendant les tests (comparaison : 29 s → 6 s).
+- Limites : deux pages numérisées ne sont comparées que par leur image (l'OCR donne le texte) ; un
+  commentaire ajouté n'est pas une différence ; pas de rapport à exporter.
+
+Vérifié : 18 tests du moteur (dont mille pages, tout le corpus comparé à lui-même, page géante) et 2 de
+l'alignement ; nouvelle partie du scénario (choix, différences, F8, défilement commun, filtre, fermeture,
+fichiers identiques) ; rendu regardé dans l'application.
+
+Vérification complète verte : 86 tests, 1 test de durée, scénario à 26 parties, trois passages. Pas d'essai à la vraie
+souris ; le choix par « Parcourir… » et un fichier protégé par mot de passe ne sont pas couverts par le scénario.

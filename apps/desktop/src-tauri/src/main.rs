@@ -619,6 +619,17 @@ async fn doc_form_detect(
     engine.ask(Request::FormDetect { doc, page, bases, choice }).await
 }
 
+/// Comparer deux documents : le texte d'abord, puis l'aspect, une paire de pages à la fois.
+#[tauri::command]
+async fn doc_compare(doc: u32, other: u32, engine: State<'_, Engine>) -> Result<Value, String> {
+    engine.ask(Request::Compare { doc, other }).await
+}
+
+#[tauri::command]
+async fn doc_compare_look(doc: u32, other: u32, old: Option<i32>, new: Option<i32>, engine: State<'_, Engine>) -> Result<Value, String> {
+    engine.ask(Request::CompareLook { doc, other, old, new }).await
+}
+
 /// Caviarder : supprime réellement ce qui est sous les zones marquées.
 #[tauri::command]
 async fn doc_redact(doc: u32, areas: Vec<RedactArea>, fill: [u8; 3], engine: State<'_, Engine>) -> Result<Value, String> {
@@ -1165,6 +1176,8 @@ fn main() {
             doc_page_images,
             doc_form_edit,
             doc_form_detect,
+            doc_compare,
+            doc_compare_look,
             doc_clean,
             doc_export_text,
             doc_text_edit,
