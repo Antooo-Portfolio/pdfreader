@@ -1483,3 +1483,21 @@ Vérifié : 3 tests du moteur (document balisé à rotation et rognage hérités
 à la page source pour 5 fichiers du corpus). Nouvelle partie du scénario (29e). Rendu regardé. La sélection
 d'une seule page s'écrit maintenant au singulier. Non essayé : choisir le fichier par la fenêtre de Windows
 (non pilotable), la vraie souris.
+
+## Version 0.14.0 — préparation (2026-12-24)
+
+Branche `release-0.14.0` : version, notes, site (fr, en). Contenu : le remplacement de pages. CI de main verte
+avant la construction.
+
+Vérifié sur les setups construits : signature de mise à jour valide, latest.json correct, aucun nom dans
+l'exécutable, mise à niveau 0.13.0 → 0.14.0 (données et lecteur par défaut inchangés), scénario complet trois
+fois sur la version installée et une fois sur le programme du setup hors ligne. La 0.13.0 officielle est remise
+en place ensuite.
+
+Scénario corrigé : le premier essai sur la version installée a échoué une fois sur trois, sur le même geste que
+pour la 0.12.0 (dessin cliqué mais non sélectionné). L'étape, isolée et répétée (`check.py --e2e --stage
+annotations --runs 24`), a échoué 3 fois sur 24, avec le même constat : la couche de texte, absente pendant le
+dessin, n'était pas encore revenue, et le clic simulé, qui lui est destiné, ne partait pas ; le même clic un
+peu plus tard réussit. Le scénario attend maintenant cette couche : 24 réussites sur 24. L'application n'est
+pas en cause (un vrai clic tombe sur la page). L'explication notée pour la 0.12.0 était donc incomplète. Les deux
+setups ont été reconstruits après cette correction et tous les contrôles refaits dessus.

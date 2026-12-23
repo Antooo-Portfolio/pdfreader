@@ -10,6 +10,7 @@
     python tools/check.py --tests [mot]   seulement les tests (dont le nom contient « mot »)
     python tools/check.py --e2e           seulement le scénario, sur l'exécutable déjà construit
     options : --exe CHEMIN (autre exécutable), --runs N (3), --serial (scénarios l'un après l'autre)
+              --stage annotations (une seule étape, à répéter : --runs 24)
 
 Code de sortie : 0 si tout est vert.
 """
@@ -128,7 +129,7 @@ def tests(programs, alone, word=""):
     return bool(results) and not bad
 
 
-def scenario(n, exe):
+def scenario(n, exe, stage=""):
     """Un passage du scénario, dans son dossier, avec ses données et son profil WebView2."""
     d = os.path.join(WORK, f"passage-{n}")
     # Juste après un autre passage, WebView2 peut tenir encore quelques fichiers.
@@ -152,7 +153,7 @@ def scenario(n, exe):
     with open(os.path.join(d, "13-internet.pdf") + ":Zone.Identifier", "w") as f:
         f.write("[ZoneTransfer]\nZoneId=3\n")
     report = os.path.join(d, "report.json")
-    env = {**os.environ, "PDFREADER_E2E": report, "PDFREADER_E2E_WATCHDOG_MS": "3000", "WEBVIEW2_USER_DATA_FOLDER": os.path.join(d, "webview")}
+    env = {**os.environ, "PDFREADER_E2E": report, "PDFREADER_E2E_WATCHDOG_MS": "3000", "WEBVIEW2_USER_DATA_FOLDER": os.path.join(d, "webview"), "PDFREADER_E2E_STAGE": stage}
     t = time.time()
     p = subprocess.Popen([exe, os.path.join(d, "01-texte-10p.pdf")], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -170,10 +171,10 @@ def scenario(n, exe):
     return n, len(parts), bad, time.time() - t
 
 
-def e2e(exe, runs, serial):
+def e2e(exe, runs, serial, stage=""):
     t = time.time()
-    with ThreadPoolExecutor(1 if serial else runs) as pool:
-        results = list(pool.map(lambda n: scenario(n, exe), range(1, runs + 1)))
+    with ThreadPoolExecutor(1 if serial else min(runs, 3)) as pool:
+        results = list(pool.map(lambda n: scenario(n, exe, stage), range(1, runs + 1)))
     for n, parts, bad, took in results:
         say(f"{'KO ' if bad else 'ok '} scénario {n} : {parts} parties ({took:.0f} s)")
         for b in bad:
@@ -195,6 +196,7 @@ def main():
     a.add_argument("--exe", default=os.path.join(ROOT, "target", "release", "PDFReader.exe"))
     a.add_argument("--runs", type=int, default=3)
     a.add_argument("--serial", action="store_true")
+    a.add_argument("--stage", default="", help="une seule étape du scénario, à répéter (« annotations »)")
     a = a.parse_args()
     if a.tests is not None:
         programs = test_programs()
@@ -203,7 +205,7 @@ def main():
             say(f"KO  aucun test dont le nom contient « {a.tests} »")
         ok = any(done) and False not in done
     elif a.e2e:
-        ok = e2e(a.exe, a.runs, a.serial)
+        ok = e2e(a.exe, a.runs, a.serial, a.stage)
     else:
         npm = shutil.which("npm") or "npm"
         with ThreadPoolExecutor(3) as pool:
