@@ -1348,3 +1348,29 @@ fichiers identiques) ; rendu regardé dans l'application.
 
 Vérification complète verte : 86 tests, 1 test de durée, scénario à 26 parties, trois passages. Pas d'essai à la vraie
 souris ; le choix par « Parcourir… » et un fichier protégé par mot de passe ne sont pas couverts par le scénario.
+
+## Phase 2 — signer avec un certificat (2026-12-23)
+
+Branche `phase2-sign`. Outil Signer → « Signer avec un certificat… » : tracer un cadre, cliquer sur la page ou
+sur un champ de signature, choisir une identité, signer sur place ou sous un autre nom.
+
+- Identités (`certs.rs`) : tout le chiffrement est fait par Windows, sans bibliothèque ajoutée ni réseau.
+  Certificats de l'utilisateur, fichier .pfx / .p12 (ni installé, ni mot de passe gardé), ou identité
+  auto-signée créée ici (RSA 3072, cinq ans), dans Windows ou dans un fichier.
+- Signature (`sign.rs`) : PAdES niveau B, SHA-256, certificat du signataire couvert. Le fichier est complété,
+  jamais réécrit : les signatures précédentes restent valides. Un nom hors de l'alphabet de la police
+  standard est écrit en image. Le résultat est relu avant de remplacer le fichier.
+- Garde-fou : enregistrer des pages modifiées dans un document signé demande confirmation ; protéger,
+  compresser et nettoyer préviennent. Commenter ou remplir un champ ne casse rien.
+- Au passage : un champ déjà signé n'affiche plus « Signer ici » par-dessus la signature.
+- Limites : pas d'horodatage certifié (il faudrait un serveur) ; documents protégés par mot de passe, XFA ou
+  certifiés sans modification refusés avec une explication ; le panneau de validation des signatures est la
+  fonction suivante.
+
+Vérifié : 8 tests du moteur (étendue signée, octet modifié détecté, pages pivotées et recadrées, deux
+signatures, commentaire après signature, refus, tout le corpus) et 2 à la main : identité créée puis retirée
+du magasin de certificats ; certificats RSA et EC délivrés par une autorité d'essai. Trois signatures
+contrôlées aussi par OpenSSL (« CAdES Verification successful »). Nouvelle partie du scénario ; rendu regardé
+dans l'application. Non essayé : une carte à puce, Acrobat, la vraie souris, les boîtes de fichiers de Windows.
+
+Vérification complète verte : 94 tests, 1 test de durée, scénario à 27 parties, trois passages.

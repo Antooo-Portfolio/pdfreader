@@ -9,7 +9,7 @@ mod protocol;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use engine::{AnnotOp, DocInfo, Engine, OcrOp, PageOp, PageTextOp, RedactArea, Request, SaveResult, StampOp, TextEditOp};
+use engine::{AnnotOp, CertOp, DocInfo, Engine, OcrOp, PageOp, PageTextOp, RedactArea, Request, SaveResult, SignRequest, StampOp, TextEditOp};
 use pdfreader_engine::OpenError;
 use serde_json::Value;
 use tauri::http::Response;
@@ -521,9 +521,9 @@ async fn doc_count_highlights(doc: u32, page: i32, engine: State<'_, Engine>) ->
 }
 
 #[tauri::command]
-async fn doc_save(doc: u32, path: Option<String>, engine: State<'_, Engine>, db: State<'_, db::Db>) -> Result<SaveResult, String> {
+async fn doc_save(doc: u32, path: Option<String>, force: Option<bool>, engine: State<'_, Engine>, db: State<'_, db::Db>) -> Result<SaveResult, String> {
     let as_copy = path.is_some();
-    let r = engine.save(doc, path.map(PathBuf::from)).await?;
+    let r = engine.save(doc, path.map(PathBuf::from), force.unwrap_or(false)).await?;
     // Enregistrer sur place : même document, nouvelle empreinte. Enregistrer sous : l'original
     // garde la sienne, la copie sera ajoutée aux récents à sa prochaine ouverture.
     if !as_copy {
@@ -692,6 +692,37 @@ async fn doc_protect(doc: u32, protection: Option<pdfreader_engine::security::Pr
     let target = path.as_deref().map(pdf_target).transpose()?;
     let in_place = target.is_none();
     let v = engine.protect(doc, protection, target).await?;
+    if in_place {
+        let s = |k: &str| v.pointer(k).and_then(Value::as_str).unwrap_or_default().to_string();
+        let bytes = v.pointer("/save/bytes").and_then(Value::as_u64).unwrap_or(0);
+        let _ = db.rekey(&s("/save/oldFingerprint"), &s("/save/fingerprint"), bytes, None);
+    }
+    Ok(v)
+}
+
+/// Identités numériques de l'utilisateur : liste, vérification d'un fichier .pfx, création.
+#[tauri::command]
+async fn certificates(op: CertOp, engine: State<'_, Engine>) -> Result<Value, String> {
+    if let CertOp::Create { new } = &op
+        && new.file.as_ref().is_some_and(|(p, _)| !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pfx") || e.eq_ignore_ascii_case("p12")))
+    {
+        return Err("fichier .pfx attendu".into());
+    }
+    engine.ask(Request::Certs { op }).await
+}
+
+/// Signe avec un certificat, sur place ou dans une copie. `drawn` : ajoute la signature dessinée
+/// mémorisée ; `text_image` : texte du cadre en image, si la police standard ne peut pas l'écrire.
+#[tauri::command]
+async fn doc_sign(doc: u32, req: SignRequest, drawn: bool, text_image: Option<String>, path: Option<String>, engine: State<'_, Engine>, db: State<'_, db::Db>) -> Result<Value, String> {
+    let target = path.as_deref().map(pdf_target).transpose()?;
+    let in_place = target.is_none();
+    let picture = match drawn.then(|| db.signature("signature")).transpose().map_err(|e| e.to_string())?.flatten() {
+        Some(s) => decode_png_data_url(&s.data)?,
+        None => Vec::new(),
+    };
+    let text = text_image.as_deref().map(decode_png_data_url).transpose()?.unwrap_or_default();
+    let v = engine.sign(doc, req, picture, text, target).await?;
     if in_place {
         let s = |k: &str| v.pointer(k).and_then(Value::as_str).unwrap_or_default().to_string();
         let bytes = v.pointer("/save/bytes").and_then(Value::as_u64).unwrap_or(0);
@@ -1186,6 +1217,8 @@ fn main() {
             pdf_combine,
             doc_export_image,
             doc_protect,
+            doc_sign,
+            certificates,
             doc_compress,
             doc_set_bookmarks,
             doc_attachments,

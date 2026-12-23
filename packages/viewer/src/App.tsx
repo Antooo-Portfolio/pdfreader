@@ -77,6 +77,8 @@ export function App({ engine }: { engine: EngineClient }) {
   const docActions = useRef(new Map<number, DocActions>());
   const [opening, setOpening] = useState<string | null>(null);
   const [password, setPassword] = useState<{ path: string; wrong: boolean; value: string } | null>(null);
+  /** Enregistrement qui rendrait une signature numérique non valide, en attente d'accord. */
+  const [confirmBreak, setConfirmBreak] = useState<{ id: number; asPath?: string } | null>(null);
   const [confirmClose, setConfirmClose] = useState<{ ids: number[]; quit: boolean } | null>(null);
   const [homeRefresh, setHomeRefresh] = useState(0);
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
@@ -284,11 +286,11 @@ export function App({ engine }: { engine: EngineClient }) {
 
   // ------------------------------------------------------------ enregistrement
   const save = useCallback(
-    async (id: number, asPath?: string): Promise<boolean> => {
+    async (id: number, asPath?: string, force = false): Promise<boolean> => {
       const d = docsRef.current.find((x) => x.info.id === id);
       if (!d) return false;
       try {
-        const r = await engine.save(id, asPath);
+        const r = await engine.save(id, asPath, force);
         dispatch({ type: "saved", id, generation: r.generation, path: r.path, fingerprint: r.fingerprint });
         // Enregistré : les copies de récupération (sous l'ancien et le nouveau chemin) ne servent plus.
         await engine.recoveryClear(d.info.path).catch(() => undefined);
@@ -299,7 +301,9 @@ export function App({ engine }: { engine: EngineClient }) {
         return true;
       } catch (e) {
         const msg = String(e);
-        if (msg.includes("file_changed")) {
+        if (msg.includes("breaks_signature")) {
+          setConfirmBreak({ id, asPath });
+        } else if (msg.includes("file_changed")) {
           toast({ tone: "error", message: t("Le fichier a été modifié par un autre programme. Utilisez « Enregistrer sous » pour ne rien perdre."), action: { label: t("Enregistrer sous"), onAction: () => void saveAs(id) } });
         } else if (msg.includes("file_locked")) {
           toast({ tone: "error", message: t("Le fichier est ouvert dans un autre programme."), action: { label: t("Enregistrer sous"), onAction: () => void saveAs(id) } });
@@ -838,6 +842,49 @@ export function App({ engine }: { engine: EngineClient }) {
               errorMessage={t("Mot de passe incorrect. Réessayez.")}
             />
           </form>
+        </Dialog>
+      )}
+
+      {confirmBreak && (
+        <Dialog
+          title={t("La signature ne sera plus valide")}
+          role="alertdialog"
+          isDismissable={false}
+          isOpen
+          footer={() => (
+            <>
+              <Button autoFocus onPress={() => setConfirmBreak(null)}>
+                {t("Annuler")}
+              </Button>
+              <Button
+                onPress={async () => {
+                  const { id } = confirmBreak;
+                  const target = await engine.pickSavePath(docsRef.current.find((x) => x.info.id === id)?.info.path ?? "");
+                  if (!target) return;
+                  setConfirmBreak(null);
+                  void save(id, target, true);
+                }}
+              >
+                {t("Enregistrer sous…")}
+              </Button>
+              <Button
+                variant="danger"
+                onPress={() => {
+                  const { id, asPath } = confirmBreak;
+                  setConfirmBreak(null);
+                  void save(id, asPath, true);
+                }}
+              >
+                {t("Enregistrer quand même")}
+              </Button>
+            </>
+          )}
+        >
+          <p className="text-base">
+            {t("« {name} » porte une signature numérique. Vos modifications changent ses pages : une fois enregistrées, la signature sera signalée comme non valide. Enregistrez sous un autre nom pour garder l'original signé.", {
+              name: docs.find((d) => d.info.id === confirmBreak.id)?.info.name ?? "",
+            })}
+          </p>
         </Dialog>
       )}
 

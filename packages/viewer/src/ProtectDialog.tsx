@@ -95,6 +95,7 @@ export function ProtectDialog({
       )}
     >
       <div className="flex flex-col gap-4 text-base" data-protect>
+        {info.signatureCount > 0 && <Banner tone="warning">{t("Ce document est signé : le fichier sera réécrit et sa signature numérique ne sera plus valide. Gardez l'original.")}</Banner>}
         {info.encrypted && (
           <Banner
             tone="info"

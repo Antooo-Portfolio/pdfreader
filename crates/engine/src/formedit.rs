@@ -140,7 +140,7 @@ fn inherited(doc: &Document, id: ObjectId, key: &[u8]) -> Option<Object> {
 }
 
 /// Champ (dictionnaire qui porte le nom) auquel appartient un widget.
-fn field_of(doc: &Document, widget: ObjectId) -> ObjectId {
+pub(crate) fn field_of(doc: &Document, widget: ObjectId) -> ObjectId {
     let mut at = widget;
     for _ in 0..32 {
         let Ok(d) = doc.get_dictionary(at) else { break };
@@ -182,7 +182,7 @@ fn flags(doc: &Document, id: ObjectId) -> i64 {
     inherited(doc, id, b"Ff").and_then(|f| f.as_i64().ok()).unwrap_or(0)
 }
 
-fn kind_of(doc: &Document, id: ObjectId) -> Option<FieldKind> {
+pub(crate) fn kind_of(doc: &Document, id: ObjectId) -> Option<FieldKind> {
     let ff = flags(doc, id);
     match inherited(doc, id, b"FT")?.as_name().ok()? {
         b"Tx" => Some(FieldKind::Text),
@@ -198,7 +198,7 @@ fn kind_of(doc: &Document, id: ObjectId) -> Option<FieldKind> {
 
 /// Noms des champs du document. Les widgets que /AcroForm ne cite pas comptent aussi : PDFium les
 /// rattache au formulaire.
-fn names(doc: &Document) -> HashMap<String, ObjectId> {
+pub(crate) fn names(doc: &Document) -> HashMap<String, ObjectId> {
     let mut out = HashMap::new();
     let mut seen = HashSet::new();
     let acro = doc.catalog().ok().and_then(|c| dict_at(doc, c.get(b"AcroForm").ok()));
@@ -220,7 +220,7 @@ fn names(doc: &Document) -> HashMap<String, ObjectId> {
 }
 
 /// /Annots de la page, avec l'objet qui les porte (la page, ou le tableau référencé).
-fn annots(doc: &Document, page: ObjectId) -> (Vec<Object>, Option<ObjectId>) {
+pub(crate) fn annots(doc: &Document, page: ObjectId) -> (Vec<Object>, Option<ObjectId>) {
     match doc.get_dictionary(page).ok().and_then(|d| d.get(b"Annots").ok()) {
         Some(Object::Array(a)) => (a.clone(), None),
         Some(Object::Reference(r)) => (doc.get_object(*r).ok().and_then(|o| o.as_array().ok().cloned()).unwrap_or_default(), Some(*r)),
@@ -228,7 +228,7 @@ fn annots(doc: &Document, page: ObjectId) -> (Vec<Object>, Option<ObjectId>) {
     }
 }
 
-fn set_annots(doc: &mut Document, page: ObjectId, list: Vec<Object>, holder: Option<ObjectId>) -> Result<()> {
+pub(crate) fn set_annots(doc: &mut Document, page: ObjectId, list: Vec<Object>, holder: Option<ObjectId>) -> Result<()> {
     match holder {
         Some(r) => {
             doc.objects.insert(r, Object::Array(list));
@@ -340,7 +340,7 @@ pub fn props(plain: &[u8], page: i32, index: i32) -> Result<Option<FieldProps>> 
     Ok(props_of(&doc, w))
 }
 
-fn page_id(doc: &Document, page: i32) -> Result<ObjectId> {
+pub(crate) fn page_id(doc: &Document, page: i32) -> Result<ObjectId> {
     usize::try_from(page).ok().and_then(|p| doc.get_pages().into_values().nth(p)).context("bad_page")
 }
 
@@ -386,12 +386,12 @@ fn form(doc: &mut Document) -> Result<ObjectId> {
     Ok(id)
 }
 
-fn rect_object(r: (f32, f32, f32, f32)) -> Object {
+pub(crate) fn rect_object(r: (f32, f32, f32, f32)) -> Object {
     Object::Array(vec![Object::Real(r.0), Object::Real(r.1), Object::Real(r.2), Object::Real(r.3)])
 }
 
 /// Rectangle affiché → contenu, ramené dans la page et à une taille utile.
-fn place(frame: &Frame, r: [f32; 4]) -> Result<(f32, f32, f32, f32)> {
+pub(crate) fn place(frame: &Frame, r: [f32; 4]) -> Result<(f32, f32, f32, f32)> {
     if r.iter().any(|v| !v.is_finite()) {
         bail!("bad_rect");
     }
@@ -401,7 +401,7 @@ fn place(frame: &Frame, r: [f32; 4]) -> Result<(f32, f32, f32, f32)> {
     Ok(frame.rect_to_content(x, ph - (y + h), x + w, ph - y))
 }
 
-fn rect_of(doc: &Document, widget: ObjectId) -> Option<(f32, f32, f32, f32)> {
+pub(crate) fn rect_of(doc: &Document, widget: ObjectId) -> Option<(f32, f32, f32, f32)> {
     let v: Vec<f32> = doc.get_dictionary(widget).ok()?.get(b"Rect").ok().and_then(|r| doc.dereference(r).ok())?.1.as_array().ok()?.iter().filter_map(number).collect();
     let [a, b, c, d] = v[..] else { return None };
     Some((a.min(c), b.min(d), a.max(c), b.max(d)))
@@ -415,7 +415,7 @@ enum Look<'a> {
 }
 
 /// Texte d'une apparence, en WinAnsi (l'encodage de /Helv) ; un caractère absent devient « ? ».
-fn win_ansi(s: &str) -> Vec<u8> {
+pub(crate) fn win_ansi(s: &str) -> Vec<u8> {
     const HIGH: [char; 27] = ['€', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', 'Ž', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', 'ž', 'Ÿ'];
     const CODES: [u8; 27] = [0x80, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8A, 0x8B, 0x8C, 0x8E, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9A, 0x9B, 0x9C, 0x9E, 0x9F];
     s.chars()
@@ -596,7 +596,7 @@ fn draw_button(doc: &mut Document, widget: ObjectId, kind: FieldKind, on: &[u8])
 }
 
 /// Premier nom libre : « base 1 », « base 2 »… (le point sépare les niveaux : interdit ici).
-fn free_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
+pub(crate) fn free_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
     let base = base.replace('.', " ");
     let base = base.trim().trim_end_matches(|c: char| c.is_ascii_digit()).trim_end();
     let base = if base.is_empty() { "Champ" } else { base };
@@ -630,7 +630,7 @@ fn check_name(n: &str) -> Result<()> {
 }
 
 /// Champ modifiable de rang `index` : son widget, rangé à part au besoin.
-fn target(doc: &mut Document, list: &mut [Object], index: i32) -> Result<ObjectId> {
+pub(crate) fn target(doc: &mut Document, list: &mut [Object], index: i32) -> Result<ObjectId> {
     let slot = usize::try_from(index).ok().and_then(|i| list.get_mut(i)).context("field_not_found")?;
     if let Object::Dictionary(d) = slot {
         *slot = Object::Reference(doc.add_object(Object::Dictionary(d.clone())));

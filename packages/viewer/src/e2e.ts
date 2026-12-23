@@ -90,6 +90,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2forms = await runPhase2Forms(engine, actions, path);
     steps.phase2detect = await runPhase2Detect(engine, actions, path);
     steps.phase2compare = await runPhase2Compare(actions, path);
+    steps.phase2sign = await runPhase2Sign(engine, actions, path);
     steps.ok =
       m1 &&
       (steps.m2 as { ok: boolean }).ok &&
@@ -117,7 +118,8 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2pageimages as { ok: boolean }).ok &&
       (steps.phase2forms as { ok: boolean }).ok &&
       (steps.phase2detect as { ok: boolean }).ok &&
-      (steps.phase2compare as { ok: boolean }).ok;
+      (steps.phase2compare as { ok: boolean }).ok &&
+      (steps.phase2sign as { ok: boolean }).ok;
   } catch (e) {
     steps.error = String(e);
     steps.ok = false;
@@ -2874,6 +2876,134 @@ async function runPhase2Detect(engine: EngineClient, actions: AppActions, path: 
   }
   r.checks = checks;
   r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 7;
+  return r;
+}
+
+/** Signer avec un certificat : outil, identité créée, cadre, champ, garde-fou, fichier .pfx. Les
+ *  identités de Windows ne sont ni lues ni modifiées (magasin en mémoire pendant le scénario). */
+async function runPhase2Sign(engine: EngineClient, actions: AppActions, path: string) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  let step = "début";
+  try {
+    const visible = <E extends HTMLElement>(css: string, root: ParentNode = document) => Array.from(root.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]") && !e.closest(".hidden"));
+    const click = async (label: string, root = "body") =>
+      (await waitFor(() => visible<HTMLButtonElement>(`${root} button`).find((b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === label && !b.disabled && b.getAttribute("aria-disabled") !== "true"), 6000)).click();
+    const box = "[role='dialog']";
+    const type = async (label: string, text: string) => {
+      const l = await waitFor(() => visible<HTMLLabelElement>("[data-cert-sign] label").find((x) => x.textContent === label), 3000);
+      setNativeValue(document.getElementById(l.htmlFor) as HTMLInputElement, text);
+      await sleep(30);
+    };
+    const work = dir + "a-signer.pdf";
+    await engine.combine([dir + "01-texte-10p.pdf"], work, { size: { kind: "a4" }, margin: 0 });
+    const doc = await actions.openPath(work);
+    if (!doc) throw new Error("copie introuvable");
+    await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
+    const gen = () => actions.openDocs().find((d) => d.id === doc.id)?.generation ?? 0;
+    const signed = async (page: number) => (await engine.fields(doc.id, page)).filter((f) => f.kind === "signature" && f.readOnly);
+    const page0 = () => waitFor(() => visible('[data-page-index="0"]').find((el) => el.querySelector("img")), 8000);
+    const draw = async (x0: number, y0: number, x1: number, y1: number) => {
+      const layer = await waitFor(() => visible('[data-page-index="0"] [data-draw-layer]')[0], 6000);
+      const b = layer.getBoundingClientRect();
+      const fire = (kind: string, fx: number, fy: number) => layer.dispatchEvent(new PointerEvent(kind, { clientX: b.left + b.width * fx, clientY: b.top + b.height * fy, pointerId: 14, button: 0, bubbles: true, cancelable: true }));
+      fire("pointerdown", x0, y0);
+      await sleep(30);
+      fire("pointermove", x1, y1);
+      await sleep(30);
+      fire("pointerup", x1, y1);
+    };
+
+    step = "outil et cadre";
+    await page0();
+    // Notifications des parties précédentes : elles cacheraient la boîte.
+    for (const b of document.querySelectorAll<HTMLButtonElement>('[aria-label="Notifications"] button')) if (b.getAttribute("aria-label")) b.click();
+    await click("Signer (cliquez sur la page)");
+    await click("Signer avec un certificat…");
+    await waitFor(() => visible("[data-certsign-bar]")[0], 3000);
+    await draw(0.5, 0.08, 0.92, 0.17);
+    await waitFor(() => visible("[data-cert-empty]")[0], 6000);
+    checks.empty = !!visible<HTMLButtonElement>(`${box} button`).find((b) => b.textContent?.trim() === "Signer et remplacer")?.disabled;
+
+    step = "créer une identité";
+    await click("Créer une identité…", box);
+    await type("Nom", "Łucja Nowak");
+    await type("Organisation (facultatif)", "Essais");
+    await sleep(500); // laisse le temps de capturer l'écran
+    await click("Créer l'identité", box);
+    await waitFor(() => visible("[data-cert-preview]")[0], 15000);
+    await type("Motif (facultatif)", "Bon pour accord");
+    await type("Lieu (facultatif)", "Orléans");
+    const preview = visible("[data-cert-preview]")[0]?.textContent ?? "";
+    r.preview = preview;
+    checks.preview = /Signé numériquement par Łucja Nowak.*Motif : Bon pour accord.*Lieu : Orléans/.test(preview);
+    await sleep(900);
+
+    step = "signer";
+    let g = gen();
+    await click("Signer et remplacer", box);
+    await waitFor(() => (gen() > g && !visible("[data-cert-sign]").length ? true : null), 20000);
+    const first = await signed(0);
+    r.first = first.map((f) => f.rect.map(Math.round));
+    checks.signed = first.length === 1 && Math.abs(first[0]!.rect[2] - 0.42 * 595) < 6;
+    checks.clean = !actions.openDocs().find((d) => d.id === doc.id)?.dirty && !visible("[role='status']").some((b) => b.textContent?.includes("contient un formulaire"));
+    checks.noButton = !visible("button").some((b) => b.textContent?.includes("Signer ici"));
+    await page0();
+    await sleep(1200);
+
+    step = "deuxième signature";
+    await click("Signer (cliquez sur la page)");
+    await click("Signer avec un certificat…");
+    await click("Placer sur cette page");
+    // L'identité utilisée la dernière fois est proposée d'emblée.
+    await waitFor(() => visible("[data-cert-preview]")[0], 6000);
+    g = gen();
+    await click("Signer et remplacer", box);
+    await waitFor(() => (gen() > g && !visible("[data-cert-sign]").length ? true : null), 20000);
+    checks.second = (await signed(0)).length === 2;
+
+    step = "fichier .pfx";
+    const pfx = dir + "essai.pfx";
+    const made = await engine.createCertificate({ name: "Jean Essai", organization: "", email: "", file: [pfx, "essai-e2e"] });
+    const wrong = await engine.checkCertificate({ kind: "file", path: pfx, password: "autre" }).then(() => "ouvert", String);
+    const opened = await engine.checkCertificate({ kind: "file", path: pfx, password: "essai-e2e" });
+    checks.pfx = wrong.includes("wrong_password") && opened.id === made.id && opened.selfSigned && !opened.problem && (await engine.certificates()).every((i) => i.id !== made.id);
+
+    step = "champ existant";
+    const form = await actions.openPath(dir + "01-texte-10p.pdf");
+    if (!form) throw new Error("document à champ introuvable");
+    await engine.formEdit(form.id, 0, { kind: "add", field: "signature", rect: [72, 600, 200, 60], base: "Accord", choice: "" }, null);
+    const target = (await engine.fields(form.id, 0)).find((f) => f.kind === "signature")!;
+    const out = await engine.certSign(form.id, { page: 0, field: target.index, rect: target.rect, source: { kind: "file", path: pfx, password: "essai-e2e" }, reason: "", location: "", lines: ["Signé par Jean Essai"] }, false, null, dir + "champ-signe.pdf");
+    const after = (await engine.fields(form.id, 0)).filter((f) => f.kind === "signature");
+    r.field = { count: out.info.signatureCount, names: after.map((f) => f.name) };
+    checks.field = out.info.signatureCount === 1 && after.length === 1 && after[0]!.readOnly && out.save.path.endsWith("champ-signe.pdf");
+    await actions.closeDoc(form.id);
+    await waitFor(() => (actions.openDocs().some((d) => d.id === form.id) ? null : true), 4000);
+
+    step = "commentaire après signature";
+    await engine.addNote(doc.id, 0, 60, 300, "Reçu", [255, 225, 77]);
+    checks.noteSaved = await actions.save(doc.id);
+
+    step = "garde-fou";
+    await engine.pages(doc.id, { kind: "delete", pages: [9] });
+    checks.refused = !(await actions.save(doc.id));
+    await waitFor(() => visible("[role='alertdialog']").find((d) => d.textContent?.includes("ne sera plus valide")), 4000);
+    await sleep(600);
+    await click("Annuler", "[role='alertdialog']");
+    await waitFor(() => (visible("[role='alertdialog']").length ? null : true), 3000);
+    const again = await engine.certSign(doc.id, { page: 0, field: null, rect: [60, 60, 200, 60], source: { kind: "file", path: pfx, password: "essai-e2e" }, reason: "", location: "", lines: [] }, false, null, null).then(() => "signé", String);
+    checks.protected = again.includes("breaks_signature");
+    checks.forced = !(await actions.save(doc.id));
+    await click("Enregistrer quand même", "[role='alertdialog']");
+    checks.forced &&= !!(await waitFor(() => (document.querySelector('[aria-label="Notifications"]')?.textContent?.includes("a-signer.pdf") ? true : null), 6000).catch(() => null));
+    await actions.closeDoc(doc.id);
+  } catch (e) {
+    r.error = `${step} : ${String(e)}`;
+  }
+  r.checks = checks;
+  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 12;
   return r;
 }
 

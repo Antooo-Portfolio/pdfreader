@@ -66,7 +66,16 @@ export const tauriEngine: EngineClient = {
     const target = Array.isArray(r) ? r[0] : r;
     return target ? invoke<number>("pref_import", { path: target }) : null;
   },
-  save: (doc, path) => invoke<SaveResult>("doc_save", { doc, path: path ?? null }),
+  save: (doc, path, force) => invoke<SaveResult>("doc_save", { doc, path: path ?? null, force: force ?? false }),
+  certificates: () => invoke("certificates", { op: { kind: "list" } }),
+  checkCertificate: (source) => invoke("certificates", { op: { kind: "check", source } }),
+  createCertificate: (identity) => invoke("certificates", { op: { kind: "create", new: identity } }),
+  certSign: (doc, req, drawn, textImage, path) => invoke("doc_sign", { doc, req, drawn, textImage, path }),
+  async pickCertificate() {
+    const r = await open({ multiple: false, directory: false, filters: [{ name: t("Identité numérique"), extensions: ["pfx", "p12"] }] });
+    return Array.isArray(r) ? (r[0] ?? null) : r;
+  },
+  pickCertificatePath: (defaultPath) => save({ defaultPath, filters: [{ name: t("Identité numérique"), extensions: ["pfx"] }] }),
   close: (doc) => void invoke("doc_close", { doc }),
   recents: () => invoke<RecentFile[]>("recent_list"),
   removeRecent: (id) => invoke("recent_remove", { id }),
