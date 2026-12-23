@@ -932,6 +932,7 @@ export type PageOp =
   | { kind: "move"; pages: number[]; before: number }
   | { kind: "insertBlank"; at: number; width: number; height: number }
   | { kind: "insertFile"; at: number; path: string; password: string | null; pages: number[] | null }
+  | { kind: "replace"; pages: number[]; path: string; from: number[]; keepComments: boolean }
   | { kind: "undo" }
   | { kind: "redo" };
 

@@ -11,7 +11,7 @@ use pdfium_render::prelude::*;
 use crate::outline::OutlineItem;
 
 /// Index valides, triés, sans doublon.
-fn checked(doc: &PdfDocument, pages: &[i32]) -> Result<Vec<i32>> {
+pub(crate) fn checked(doc: &PdfDocument, pages: &[i32]) -> Result<Vec<i32>> {
     let n = doc.pages().len();
     let mut v: Vec<i32> = pages.to_vec();
     v.sort_unstable();
@@ -130,7 +130,7 @@ pub fn insert_from(doc: &PdfDocument, src: &PdfDocument, src_pages: Option<&[i32
     Ok((shifted(n, at, wanted.len() as i32), wanted.len() as i32))
 }
 
-fn import(dest: &PdfDocument, src: &PdfDocument, pages: &[i32], at: i32) -> Result<()> {
+pub(crate) fn import(dest: &PdfDocument, src: &PdfDocument, pages: &[i32], at: i32) -> Result<()> {
     let ok = unsafe { raw_bindings().FPDF_ImportPagesByIndex(dest.raw_handle(), src.raw_handle(), pages.as_ptr(), pages.len() as _, at) };
     if ok == 0 {
         bail!("import des pages refusé par PDFium");

@@ -1,6 +1,6 @@
 import { t, Button, Dialog, DocumentTabs, IconButton, isModalOpen, Menu, MenuItem, MenuSection, MenuTrigger, Spinner, useToast, TextField, msg, getLanguage, type Language, setLanguage, systemLanguage } from "@pdfreader/ui";
 import { Columns2, Home, Info, Palette, Settings } from "lucide-react";
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { AboutDialog, UpdateConsentDialog, UpdateDialog, type UpdateInfo } from "./AboutDialog";
 import { CompareDialog } from "./CompareDialog";
 import { type Comparison, CompareView } from "./CompareView";
@@ -74,6 +74,7 @@ export function App({ engine }: { engine: EngineClient }) {
   const [tool, setTool] = useState<Tool>("select");
   const [styles, setStyles] = useState<ToolStyles>(DEFAULT_STYLES);
   const [author, setAuthor] = useState("");
+  const openFiles = useMemo(() => docs.map((d) => ({ path: d.info.path, name: d.info.name, dirty: d.dirty })), [docs]);
   const docActions = useRef(new Map<number, DocActions>());
   const [opening, setOpening] = useState<string | null>(null);
   const [password, setPassword] = useState<{ path: string; wrong: boolean; value: string } | null>(null);
@@ -725,6 +726,7 @@ export function App({ engine }: { engine: EngineClient }) {
           onProperties={() => setPropertiesFor(d.info.id)}
           protectedView={prefs.protectedView}
           onOpenPath={(p) => void openPath(p)}
+          openFiles={openFiles}
           onCompare={() => setComparing({ current: d.info.path })}
           hiddenTools={prefs.hiddenTools}
           onHiddenToolsChange={(tools) => setPref("hiddenTools", tools)}
@@ -738,7 +740,7 @@ export function App({ engine }: { engine: EngineClient }) {
       {comparing && (
         <CompareDialog
           engine={engine}
-          openFiles={docs.map((d) => ({ path: d.info.path, name: d.info.name, dirty: d.dirty }))}
+          openFiles={openFiles}
           current={comparing.current}
           onClose={() => setComparing(null)}
           onReady={(old, next) => {
