@@ -1299,3 +1299,16 @@ Vérifié : 12 tests du moteur (lignes, cadres, tableaux, groupes, pages ordinai
 recadrées, dessins serrés, remplissage et relecture) ; rendu de quatre formulaires remplis regardé ;
 vérification complète verte, scénario à 25 parties, trois passages. Pas d'essai à la vraie souris : PDFReader
 était ouvert chez l'utilisateur.
+
+## Version 0.11.0 — préparation (2026-12-23)
+
+Branche `release-0.11.0` : version 0.11.0, notes dans `tools/release/notes/0.11.0.md` (détection des
+champs ; notifications qui s'empilaient). Site : « Modifier » cite la détection (fr, en).
+
+Construit : setup normal signé (10,3 Mo) et setup hors ligne (295 Mo). Vérifié : signature Ed25519 valide
+pour la clé publique de l'application (fichier et commentaire signés), latest.json en 0.11.0 avec la même
+signature ; aucun nom d'utilisateur dans l'exécutable ; mise à niveau silencieuse 0.10.0 → 0.11.0 en 2 s,
+données identiques, lecteur par défaut inchangé ; trois scénarios complets verts sur la 0.11.0 installée
+(25 parties) et un sur l'exécutable du setup hors ligne ; 0.10.0 officielle réinstallée (empreinte identique
+à la Release) pour essayer la vraie mise à jour après publication. Essais d'installation dans la copie
+privée du paquet MSIX de Claude, pas dans le vrai profil Windows.
