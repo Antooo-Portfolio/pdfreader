@@ -222,6 +222,7 @@ pub mod properties;
 pub mod navigation;
 pub mod outline;
 pub mod formcalc;
+pub mod formedit;
 pub mod pages;
 pub mod export;
 pub mod images;

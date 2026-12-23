@@ -602,6 +602,11 @@ async fn doc_page_images(doc: u32, page: i32, op: Option<pdfreader_engine::pagei
     engine.ask(Request::PageImages { doc, page, op }).await
 }
 
+#[tauri::command]
+async fn doc_form_edit(doc: u32, page: i32, op: Option<pdfreader_engine::formedit::FormOp>, select: Option<i32>, engine: State<'_, Engine>) -> Result<Value, String> {
+    engine.ask(Request::FormEdit { doc, page, op, select }).await
+}
+
 /// Caviarder : supprime réellement ce qui est sous les zones marquées.
 #[tauri::command]
 async fn doc_redact(doc: u32, areas: Vec<RedactArea>, fill: [u8; 3], engine: State<'_, Engine>) -> Result<Value, String> {
@@ -1146,6 +1151,7 @@ fn main() {
             doc_redact,
             doc_edit_link,
             doc_page_images,
+            doc_form_edit,
             doc_clean,
             doc_export_text,
             doc_text_edit,

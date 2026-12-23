@@ -268,6 +268,9 @@ pub fn main(lib_dir: PathBuf) {
             Request::PageImages { doc, page, op } => {
                 out.reply(id, page_images(pdfium, &mut docs, doc, page, op));
             }
+            Request::FormEdit { doc, page, op, select } => {
+                out.reply(id, form_edit(pdfium, &mut docs, doc, page, op, select));
+            }
             Request::ExtractPages { doc, pages, target } => {
                 let r = get(&docs, doc).and_then(|e| {
                     may_copy_out(&e.doc)?;
@@ -807,6 +810,61 @@ fn page_images(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32,
         info = Some(info_of(id, e));
     }
     Ok(PageImagesResult { images, selected, info, can_undo: !e.undo.is_empty(), can_redo: !e.redo.is_empty() })
+}
+
+/// Champs d'une page ; après une modification, champs touchés et document à jour. `props` : réglages
+/// du champ, quand un seul est choisi.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FormEditResult {
+    fields: Vec<eng::fill::Field>,
+    selected: Vec<i32>,
+    props: Option<eng::formedit::FieldProps>,
+    info: Option<DocInfo>,
+    can_undo: bool,
+    can_redo: bool,
+}
+
+/// Les champs sont écrits par lopdf dans une copie en clair, relue ensuite (annulable).
+fn form_edit(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, page: i32, op: Option<eng::formedit::FormOp>, select: Option<i32>) -> Result<FormEditResult, String> {
+    let e = docs.get_mut(&id).ok_or("document fermé")?;
+    let (mut selected, mut info) = (select.into_iter().collect::<Vec<_>>(), None);
+    if let Some(op) = op {
+        if !eng::permissions(&e.doc).modify {
+            return Err("modify_forbidden".into());
+        }
+        if eng::is_encrypted(&e.doc) {
+            return Err("encrypted".into());
+        }
+        let before = page_state(e);
+        let bytes = match &before {
+            Some(s) => std::borrow::Cow::Borrowed(&s.bytes),
+            None => std::borrow::Cow::Owned(e.doc.save_to_bytes().map_err(|err| format!("{err:?}"))?),
+        };
+        let frame = eng::Frame::of(&e.doc.pages().get(page).map_err(|err| format!("{err:?}"))?);
+        // Le document ouvert ne change qu'une fois tout réussi.
+        let (doc, touched) = eng::formedit::edit(pdfium, &bytes, page, &frame, &op).map_err(|err| err.to_string())?;
+        drop(bytes);
+        e.doc = doc;
+        e.fonts.clear();
+        e.full_save = true;
+        push_undo(e, before);
+        e.generation += 1;
+        selected = touched;
+        info = Some(info_of(id, e));
+    }
+    let props = match select {
+        Some(one) if info.is_none() => {
+            let bytes = e.doc.save_to_bytes().map_err(|err| format!("{err:?}"))?;
+            eng::formedit::props(&bytes, page, one).map_err(|err| err.to_string())?
+        }
+        _ => None,
+    };
+    let fields = {
+        let p = e.doc.pages().get(page).map_err(|err| format!("{err:?}"))?;
+        eng::fill::fields(&e.doc, &p, page)
+    };
+    Ok(FormEditResult { fields, selected, props, info, can_undo: !e.undo.is_empty(), can_redo: !e.redo.is_empty() })
 }
 
 fn push_undo(e: &mut Entry, before: Option<PageState>) {

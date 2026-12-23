@@ -131,6 +131,9 @@ pub enum Request {
     /// Images du contenu d'une page : liste (`op` absent), ajout, placement, remplacement, suppression
     /// (annulables avec les pages).
     PageImages { doc: u32, page: i32, op: Option<eng::pageimages::ImageOp> },
+    /// Champs de formulaire d'une page : création, réglages, ordre, suppression (annulables avec les
+    /// pages). Sans `op` : les réglages du champ `select`.
+    FormEdit { doc: u32, page: i32, op: Option<eng::formedit::FormOp>, select: Option<i32> },
     /// Écrit des pages dans un nouveau fichier.
     ExtractPages { doc: u32, pages: Vec<i32>, target: PathBuf },
     /// Découpe le document en fichiers de `per_file` pages dans `folder` ; renvoie les chemins écrits.
@@ -186,6 +189,7 @@ impl Request {
             | Redact { doc, .. }
             | EditLink { doc, .. }
             | PageImages { doc, .. }
+            | FormEdit { doc, .. }
             | PageText { doc, .. }
             | TextEdit { doc, .. }
             | ExtractPages { doc, .. }
@@ -219,6 +223,7 @@ impl Request {
             | Redact { .. }
             | EditLink { .. }
             | PageImages { .. }
+            | FormEdit { .. }
             | TextEdit { .. }
             | ExtractPages { .. }
             | SplitPages { .. }

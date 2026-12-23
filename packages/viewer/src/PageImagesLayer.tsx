@@ -10,7 +10,7 @@ import { rotationTransform } from "./layout";
 /** Côté minimal (points) d'une image redimensionnée. */
 const MIN = 8;
 
-type Handle = [-1 | 0 | 1, -1 | 0 | 1];
+export type Handle = [-1 | 0 | 1, -1 | 0 | 1];
 const CORNERS: Handle[] = [
   [-1, -1],
   [1, -1],
@@ -23,9 +23,10 @@ const SIDES: Handle[] = [
   [0, 1],
   [-1, 0],
 ];
+export const HANDLES: Handle[] = [...CORNERS, ...SIDES];
 
 /** Déplacement à l'écran → déplacement sur la page non tournée. */
-function unrotateDelta(dx: number, dy: number, rotation: Rotation): [number, number] {
+export function unrotateDelta(dx: number, dy: number, rotation: Rotation): [number, number] {
   if (rotation === 90) return [dy, -dx];
   if (rotation === 180) return [-dx, -dy];
   if (rotation === 270) return [-dy, dx];
@@ -46,7 +47,7 @@ export function dragRect([x, y, w, h]: Box, handle: Handle | null, dx: number, d
   return [hx < 0 ? x + w - nw : x, hy < 0 ? y + h - nh : y, nw, nh];
 }
 
-function cursorOf([hx, hy]: Handle, rotation: Rotation): string {
+export function cursorOf([hx, hy]: Handle, rotation: Rotation): string {
   const turned = rotation === 90 || rotation === 270;
   if (hx && hy) return (hx === hy) !== turned ? "nwse-resize" : "nesw-resize";
   return (hy === 0) !== turned ? "ew-resize" : "ns-resize";

@@ -449,6 +449,9 @@ export interface EngineClient {
   /** Images du contenu d'une page : liste (`op` nul), ou modification (annulable avec les pages ; la
    *  génération du document change). */
   pageImages(doc: number, page: number, op: ImageOp | null): Promise<PageImagesResult>;
+  /** Champs de formulaire d'une page : liste, réglages du champ `select`, ou modification (annulable
+   *  avec les pages ; la génération du document change). */
+  formEdit(doc: number, page: number, op: FormOp | null, select: number | null): Promise<FormEditResult>;
   /** Ajouter, modifier ou supprimer un lien (annulable avec les pages). */
   editLink(doc: number, op: LinkOp): Promise<{ info: DocInfo; canUndo: boolean; canRedo: boolean }>;
   /** Caviarder : supprime réellement ce qui est sous les zones, recouvertes de `fill`. */
@@ -615,6 +618,45 @@ export interface PageImagesResult {
   images: PageImage[];
   /** Rang de l'image touchée. */
   selected: number | null;
+  info: DocInfo | null;
+  canUndo: boolean;
+  canRedo: boolean;
+}
+
+export type FormFieldKind = "text" | "checkbox" | "radio" | "combo" | "list" | "signature";
+/** Réglages d'un champ de formulaire. */
+export interface FormFieldProps {
+  field: FormFieldKind;
+  name: string;
+  label: string;
+  required: boolean;
+  readOnly: boolean;
+  multiline: boolean;
+  password: boolean;
+  comb: boolean;
+  /** 0 : sans limite. */
+  maxLen: number;
+  /** 0 : automatique. */
+  fontSize: number;
+  /** 0 : gauche, 1 : centre, 2 : droite. */
+  align: number;
+  options: string[];
+  editable: boolean;
+  export: string;
+  border: boolean;
+}
+export type FormOp =
+  | { kind: "add"; field: FormFieldKind; rect: Box; base: string; choice: string }
+  | { kind: "place"; items: [number, Box][] }
+  | { kind: "update"; index: number; props: FormFieldProps }
+  | { kind: "duplicate"; index: number }
+  | { kind: "delete"; indexes: number[] }
+  | { kind: "order"; indexes: number[] };
+export interface FormEditResult {
+  fields: Field[];
+  /** Rangs des champs touchés. */
+  selected: number[];
+  props: FormFieldProps | null;
   info: DocInfo | null;
   canUndo: boolean;
   canRedo: boolean;
