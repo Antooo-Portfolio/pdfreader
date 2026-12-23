@@ -42,7 +42,7 @@ un nouvel onglet de la fenêtre existante.
 
 Validé dans l'application compilée en release, par le scénario automatique étendu
 (`PDFREADER_E2E`, partie `m2` de `packages/viewer/src/e2e.ts`) et par des tests du moteur
-(`cargo test -p pdfreader-engine --test reading`, sur un PDF fabriqué dans le test : liens, signets
+(`cargo test -p pdfreader-engine --test all reading::`, sur un PDF fabriqué dans le test : liens, signets
 imbriqués, recherche, droits ; plus les droits du fichier AES-256 du corpus).
 
 Résultats du scénario : signets lus ; recherche moteur de « contrat » dans 10 pages en 31 ms
@@ -83,7 +83,7 @@ page à la fois (fenêtre de 1100 px), dialogue de mot de passe (S04).
 
 Validé dans l'application compilée en release par le scénario automatique (partie `annotations`
 de `packages/viewer/src/e2e.ts`, 11 contrôles) et par un test du moteur
-(`cargo test -p pdfreader-engine --test annotations`).
+(`cargo test -p pdfreader-engine --test all annotations::`).
 
 Scénario : nom d'auteur changé puis utilisé ; souligné d'un mot sélectionné ; note (son éditeur
 s'ouvre) ; dessin ; souligné passé du rouge au bleu ; dessin effacé ; gestes simulés à la souris
@@ -122,7 +122,7 @@ et barre de propriétés vérifiés sur des images prises pendant le scénario (
 
 Validé dans l'application compilée en release par le scénario automatique (partie `fill` de
 `packages/viewer/src/e2e.ts`) et par deux tests du moteur (`cargo test -p pdfreader-engine
---test fill`).
+--test all fill::`).
 
 Scénario, sur le formulaire du corpus : bandeau « formulaire » affiché ; six champs lus ; « Nom »
 tapé dans le champ HTML puis validé en quittant le champ, case « J'accepte » cochée d'un clic,
@@ -159,7 +159,7 @@ outil Signer et boîte de création de la signature (S12).
 
 Validé dans l'application compilée en release par le scénario automatique (partie `settings` de
 `packages/viewer/src/e2e.ts`), par deux lancements qui simulent un plantage (étapes `crash` puis
-`recover`) et par les tests du moteur (`cargo test -p pdfreader-engine --test print`).
+`recover`) et par les tests du moteur (`cargo test -p pdfreader-engine --test all print::`).
 
 **Les tests de bout en bout n'écrivent plus dans la base de l'utilisateur** : avec PDFREADER_E2E,
 l'application prend un dossier de données à part, à côté du rapport (`e2e-data`). Vérifié :
@@ -269,7 +269,7 @@ désinstallation et réinstallation, dossier de données sauvegardé avant) :
   images de page et les tracés). Le mode de Windows lui-même n'a pas été activé (réglage système).
 - **Impression papier** : l'imprimante réseau était hors ligne (ne répond pas sur le réseau) ; rien
   n'a été envoyé, pour ne pas laisser un travail en attente. Test prêt :
-  `PDFREADER_TEST_PRINTER="<nom de l'imprimante>" cargo test -p pdfreader-engine --test print real_printer -- --ignored`.
+  `PDFREADER_TEST_PRINTER="<nom de l'imprimante>" cargo test -p pdfreader-engine --test all print::real_printer -- --ignored`.
 - **Clé de signature** copiée sur un second disque, hors du dépôt ; une copie hors de
   l'ordinateur reste à faire.
 
@@ -1174,3 +1174,29 @@ retirés absents du fichier (pypdf, pikepdf).
 | ID | date | état | manque | plus dur que prévu |
 | --- | --- | --- | --- | --- |
 | Contenu préservé (texte, caviardage, texte caché) | 2026-12-23 | fait | texte caché dans un groupe non retiré | PDFium ne dit pas d'où vient un objet : il a fallu numéroter les dessins |
+
+## Vérifications plus rapides (2026-12-23)
+
+`python tools/check.py` lance toute la vérification d'un lot : types, traductions, clippy, tests,
+construction de l'application, trois passages du scénario. Rien n'est retiré ; ce qui est indépendant
+tourne en même temps. `--tests [mot]` et `--e2e` n'en lancent qu'une partie, pendant le travail.
+
+| Étape, après un changement dans le moteur | avant | après |
+| --- | --- | --- |
+| compiler les tests | 42 s | 8 s |
+| lancer les tests | 38 s | 11 s |
+| construire l'application (vérification) | 67 s | 30 s |
+| trois passages du scénario | environ 3 min | 93 s |
+
+Vérification complète mesurée : 2 min 23, tout compris.
+
+- Tests du moteur : un seul programme (`tests/all.rs`) au lieu de 21 à assembler. Un fichier oublié dans
+  `all.rs` fait échouer `all_files_are_run`. Chaque test tourne dans son propre processus.
+- Profil `dev` : informations de débogage réduites aux lignes, bibliothèques optimisées. Une première
+  construction complète est plus longue (environ 4 min 30), une seule fois.
+- Application : construction incrémentale pour les vérifications seulement. `tools/release/build.py`
+  lancé seul garde les réglages des versions publiées, essayées une fois installées.
+- Scénario : trois passages en même temps, chacun avec ses données et son profil WebView2. Avec
+  `PDFREADER_E2E`, l'application n'impose donc plus la fenêtre unique ; en usage normal, rien ne change.
+- `engine_host_round_trip_crash_and_garbage` compare deux durées à 5 ms près : faussé par les tests
+  voisins, il tourne seul, à la fin. Seuil inchangé.

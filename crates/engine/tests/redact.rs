@@ -2,7 +2,7 @@
 //! disparaissent vraiment du fichier enregistré (pas seulement de l'écran) ; le reste de la page
 //! garde son aspect et son texte reste cherchable ; page pivotée ; contenu dans un formulaire.
 
-mod common;
+use crate::common;
 
 use lopdf::Object;
 use pdfium_render::prelude::*;

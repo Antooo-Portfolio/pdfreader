@@ -1,6 +1,6 @@
 //! Sur tout le corpus : une ligne raccourcie, un mot caviardé ; le reste de la page ne change pas.
 
-mod common;
+use crate::common;
 
 use pdfium_render::prelude::*;
 use pdfreader_engine as eng;

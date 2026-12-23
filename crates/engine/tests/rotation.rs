@@ -4,7 +4,7 @@
 //! a posés et dessinés là, texte de « Remplir et signer » et texte écrit dans la page droits à
 //! l'écran et retrouvés à leur place, destination de signet aller-retour.
 
-mod common;
+use crate::common;
 
 use pdfium_render::prelude::*;
 use pdfreader_engine as eng;

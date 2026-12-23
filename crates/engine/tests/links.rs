@@ -2,7 +2,7 @@
 //! supprimer ; rectangle juste sur une page pivotée ; adresses refusées (javascript:…) ; un
 //! lien n'est lu qu'une fois quand la page porte aussi des commentaires.
 
-mod common;
+use crate::common;
 
 use pdfium_render::prelude::*;
 use pdfreader_engine as eng;

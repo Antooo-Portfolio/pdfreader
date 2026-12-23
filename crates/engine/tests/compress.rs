@@ -2,7 +2,7 @@
 //! grande page) et réencodées en JPEG ; petite image sans perte laissée intacte ; mode sans perte
 //! qui ne touche pas aux images ; document toujours lisible ; document chiffré refusé.
 
-mod common;
+use crate::common;
 
 use image::{ImageEncoder, Rgb, RgbImage};
 use pdfreader_engine as eng;

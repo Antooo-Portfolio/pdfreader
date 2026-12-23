@@ -5,7 +5,7 @@
 use pdfreader_engine as eng;
 use pdfreader_engine::annotations as an;
 
-mod common;
+use crate::common;
 use common::pdfium;
 
 fn blank_pdf() -> Vec<u8> {
@@ -21,7 +21,7 @@ fn blank_pdf() -> Vec<u8> {
         out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
     }
     let xref = out.len();
-    out.extend_from_slice(format!("xref\n0 4\n0000000000 65535 f \n").as_bytes());
+    out.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
     for off in offsets {
         out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
     }

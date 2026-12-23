@@ -1,6 +1,6 @@
 //! Une image caviardée quitte le fichier, où que ses ressources soient rangées (héritées de l'arbre
 //! des pages, ou par référence).
-mod common;
+use crate::common;
 use lopdf::{Document, Object, Stream, dictionary};
 use pdfreader_engine as eng;
 

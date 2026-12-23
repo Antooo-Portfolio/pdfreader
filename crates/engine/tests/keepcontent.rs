@@ -2,7 +2,7 @@
 //! dégradés, motifs, images en ligne, masques et découpes du reste de la page restent identiques, et
 //! le texte voisin ne bouge pas.
 
-mod common;
+use crate::common;
 
 use lopdf::{Document, Object, Stream, dictionary};
 use pdfium_render::prelude::*;
