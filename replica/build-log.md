@@ -1252,3 +1252,17 @@ champs AcroForm, y compris ceux d'un autre logiciel.
 Vérifié : 7 tests du moteur (tous les types, réglages, valeurs accentuées, pages pivotées et recadrées,
 ordre, suppression, formulaire existant, refus) ; fichier relu par pypdf ; essai à la vraie souris ;
 vérification complète verte, scénario à 24 parties, trois passages.
+
+## Version 0.10.0 — préparation (2026-12-23)
+
+Branche `release-0.10.0` : version 0.10.0, notes dans `tools/release/notes/0.10.0.md` (champs de
+formulaire ; rang des champs après la suppression d'un commentaire ; barre d'outils sur deux lignes).
+Site : « Modifier » cite les champs de formulaire (fr, en).
+
+Construit : setup normal signé (10,2 Mo) et setup hors ligne (295 Mo). Vérifié : signature Ed25519 valide
+pour la clé publique de l'application (fichier et commentaire signés), latest.json en 0.10.0 avec la même
+signature ; aucun nom d'utilisateur dans l'exécutable ; mise à niveau silencieuse 0.9.0 → 0.10.0 en 1,9 s,
+données identiques, lecteur par défaut inchangé ; trois scénarios complets verts sur la 0.10.0 installée
+(24 parties) et un sur l'exécutable du setup hors ligne ; 0.9.0 officielle réinstallée (empreinte identique
+à la Release) pour essayer la vraie mise à jour après publication. Ces essais d'installation ont lieu dans
+la copie privée du paquet MSIX de Claude, pas dans le vrai profil Windows.
