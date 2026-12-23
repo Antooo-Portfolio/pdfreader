@@ -8,7 +8,7 @@
 //!
 //! Un champ est désigné par le rang de son widget dans /Annots, comme dans [`crate::fill::fields`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::fmt::Write as _;
 
 use anyhow::{Context, Result, bail};
@@ -16,6 +16,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream, StringFormat, dictio
 use serde::{Deserialize, Serialize};
 
 use crate::Frame;
+use crate::detect::Found;
 use crate::fill::FieldInput;
 use crate::surgery::dict_at;
 
@@ -38,7 +39,7 @@ const OURS: &[u8] = b"PDFReader-field-";
 /// Contour des champs créés (gris moyen, un point).
 const BORDER: [f32; 3] = [0.45, 0.45, 0.45];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FieldKind {
     Text,
@@ -952,6 +953,118 @@ fn add(doc: &mut Document, form: ObjectId, frame: &Frame, page: ObjectId, field:
     }
     doc.get_dictionary_mut(form)?.get_mut(b"Fields")?.as_array_mut()?.push(Object::Reference(top));
     Ok(id)
+}
+
+/// Premier nom libre pour un champ repéré : son libellé, puis « libellé 2 », « libellé 3 »…
+fn label_name(label: &str, taken: &HashSet<String>) -> String {
+    let clean: String = label.chars().map(|c| if c == '.' || c.is_control() { ' ' } else { c }).collect();
+    let base: String = clean.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect();
+    let base = base.trim_end();
+    if base.is_empty() {
+        return free_name("", |n| taken.contains(n));
+    }
+    std::iter::once(base.to_string()).chain((2..).map(|n| format!("{base} {n}"))).find(|n| !taken.contains(n)).unwrap_or_default()
+}
+
+/// Rangs des champs ajoutés, page par page.
+pub type AddedFields = Vec<(i32, Vec<i32>)>;
+
+/// Ajoute des champs repérés ([`crate::detect`]) sur plusieurs pages à la fois : sans contour, le
+/// dessin de la page en a déjà un. `bases` : nom des champs sans libellé, par type ; `choice` : valeur
+/// d'un bouton radio sans texte. Renvoie les rangs des champs ajoutés, page par page.
+pub fn add_found(plain: &[u8], pages: &[(i32, Frame, Vec<Found>)], bases: &HashMap<FieldKind, String>, choice: &str) -> Result<(Vec<u8>, AddedFields)> {
+    let mut doc = Document::load_mem(plain).context("lecture du document")?;
+    if doc.is_encrypted() {
+        bail!("encrypted");
+    }
+    let form = form(&mut doc)?;
+    let ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
+    let mut taken: HashSet<String> = names(&doc).into_keys().collect();
+    let mut top: Vec<Object> = Vec::new();
+    let mut out = Vec::new();
+    for (page, frame, found) in pages {
+        let pid = *usize::try_from(*page).ok().and_then(|p| ids.get(p)).context("bad_page")?;
+        let (mut list, holder) = annots(&doc, pid);
+        let mut groups: HashMap<usize, (ObjectId, HashSet<String>)> = HashMap::new();
+        let mut added = Vec::new();
+        for f in found {
+            let base = bases.get(&f.field).map_or("Champ", String::as_str);
+            let title = if f.field == FieldKind::Radio { &f.question } else { &f.label };
+            let mut fresh = || {
+                let name = if title.trim().is_empty() { free_name(base, |n| taken.contains(n)) } else { label_name(title, &taken) };
+                taken.insert(name.clone());
+                text_string(&name)
+            };
+            let mut w = new_widget(pid, place(frame, f.rect)?, frame.rot);
+            let mut mk = dict_at(&doc, w.get(b"MK").ok()).unwrap_or_default();
+            mk.remove(b"BC");
+            w.remove(b"BS");
+            if !f.label.is_empty() {
+                w.set("TU", text_string(&f.label));
+            }
+            match f.field {
+                FieldKind::Checkbox | FieldKind::Radio => {
+                    let radio = f.field == FieldKind::Radio;
+                    mk.set("CA", Object::string_literal(if radio { "l" } else { "4" }));
+                    w.set("DA", Object::string_literal("/ZaDb 0 Tf 0 g"));
+                    let mut on = b"Oui".to_vec();
+                    if radio {
+                        let key = f.group.unwrap_or(usize::MAX);
+                        let (group, used) = match groups.entry(key) {
+                            Entry::Occupied(e) => e.into_mut(),
+                            Entry::Vacant(e) => {
+                                let id = doc.add_object(dictionary! { "FT" => "Btn", "Ff" => RADIO | NO_TOGGLE_OFF, "T" => fresh(), "V" => "Off", "Kids" => Vec::<Object>::new() });
+                                top.push(Object::Reference(id));
+                                e.insert((id, HashSet::new()))
+                            }
+                        };
+                        // Valeur : le texte du bouton s'il peut s'écrire comme un nom d'état.
+                        let text = if state_name(&f.label).is_ok() { label_name(&f.label, used) } else { free_name(choice, |n| used.contains(n)) };
+                        on = state_name(&text)?;
+                        used.insert(text);
+                        w.set("Parent", Object::Reference(*group));
+                    } else {
+                        w.set("FT", "Btn");
+                        w.set("T", fresh());
+                    }
+                    w.set("MK", mk);
+                    let parent = w.get(b"Parent").and_then(|p| p.as_reference()).ok();
+                    let id = doc.add_object(w);
+                    match parent {
+                        Some(p) => doc.get_dictionary_mut(p)?.get_mut(b"Kids")?.as_array_mut()?.push(Object::Reference(id)),
+                        None => top.push(Object::Reference(id)),
+                    }
+                    draw_button(&mut doc, id, f.field, &on)?;
+                    added.push(id);
+                }
+                _ => {
+                    let signature = f.field == FieldKind::Signature;
+                    w.set("FT", if signature { "Sig" } else { "Tx" });
+                    w.set("T", fresh());
+                    w.set("MK", mk);
+                    if !signature {
+                        w.set("DA", Object::string_literal("/Helv 0 Tf 0 g"));
+                        if f.comb > 0 {
+                            w.set("MaxLen", f.comb as i64);
+                        }
+                        w.set("Ff", if f.comb > 0 { COMB } else if f.multiline { MULTILINE } else { 0 });
+                    }
+                    let id = doc.add_object(w);
+                    redraw(&mut doc, id)?;
+                    top.push(Object::Reference(id));
+                    added.push(id);
+                }
+            }
+        }
+        let start = list.len() as i32;
+        out.push((*page, (start..start + added.len() as i32).collect()));
+        list.extend(added.into_iter().map(Object::Reference));
+        set_annots(&mut doc, pid, list, holder)?;
+    }
+    doc.get_dictionary_mut(form)?.get_mut(b"Fields")?.as_array_mut()?.extend(top);
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).context("écriture du document")?;
+    Ok((bytes, out))
 }
 
 /// Applique `op` à la page `page` d'un PDF en clair.

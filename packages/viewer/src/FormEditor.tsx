@@ -3,7 +3,7 @@
  *  la page : tant qu'une action qui change les rangs est en cours, les autres attendent. */
 import { Button, Checkbox, Dialog, IconButton, Menu, MenuItem, MenuSection, MenuTrigger, msg, NumberField, Select, t, TextField, ToolbarSeparator } from "@pdfreader/ui";
 import { clsx } from "clsx";
-import { AlignStartVertical, CircleDot, CopyPlus, List, Signature, SlidersHorizontal, SquareCheck, SquareChevronDown, TextCursorInput, Trash2, Undo2 } from "lucide-react";
+import { AlignStartVertical, CircleDot, CopyPlus, List, Signature, SlidersHorizontal, ScanSearch, SquareCheck, SquareChevronDown, TextCursorInput, Trash2, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Box, DocInfo, EngineClient, Field, FormFieldKind, FormFieldProps, FormOp, Rotation } from "./engine";
 import { rotateBox, rotationTransform, unrotatePoint } from "./layout";
@@ -110,10 +110,12 @@ export function useFormEditor(p: {
   info: DocInfo;
   active: boolean;
   rotation: Rotation;
-  notify: (tone: "success" | "error", message: string, undoable: boolean) => void;
+  notify: (tone: "success" | "error" | "info", message: string, undoable: boolean) => void;
   onChanged: (info: DocInfo) => void;
   onHistory: (canUndo: boolean, canRedo: boolean) => void;
   undo: () => Promise<void>;
+  /** Montre une page (détection dans tout le document). */
+  goTo: (page: number) => void;
 }) {
   const latest = useRef(p);
   latest.current = p;
@@ -242,6 +244,56 @@ export function useFormEditor(p: {
     setDraw(null);
     return run(page, { kind: "add", field: kind, rect, base: t(BASES[kind]), choice: t("Option") });
   };
+  /** Repère les espaces à remplir de la page (`null` : tout le document) et en fait des champs. */
+  const detect = (page: number | null): Promise<void> => {
+    flush();
+    if (reshaping.current) return Promise.resolve();
+    setDraw(null);
+    reshaping.current++;
+    setBusy((n) => n + 1);
+    const job = queue.current.then(async () => {
+      const { notify, onChanged, onHistory, goTo } = latest.current;
+      try {
+        const bases = Object.fromEntries(Object.entries(BASES).map(([k, v]) => [k, t(v)])) as Record<FormFieldKind, string>;
+        const r = await engine.formDetect(info.id, page, bases, t("Option"));
+        if (!r.info) {
+          notify(
+            "info",
+            r.scan
+              ? t("Cette page est une image : ses lignes et ses cases ne peuvent pas être lues. Tracez les champs à la main.")
+              : page === null
+                ? t("Aucun nouvel espace à remplir repéré dans ce document.")
+                : t("Aucun nouvel espace à remplir repéré dans cette page."),
+            false,
+          );
+          return;
+        }
+        gen.current = r.info.generation;
+        onChanged(r.info);
+        setPages(new Map([[r.page, r.fields]]));
+        setSel({ page: r.page, indexes: r.selected });
+        onHistory(r.canUndo, r.canRedo);
+        if (page === null) goTo(r.page);
+        notify(
+          "success",
+          r.count === 1
+            ? t("1 champ créé. Vérifiez-le avant d'enregistrer.")
+            : r.pages > 1
+              ? t("{count} champs créés dans {pages} pages. Vérifiez-les avant d'enregistrer.", { count: r.count, pages: r.pages })
+              : t("{count} champs créés. Vérifiez-les avant d'enregistrer.", { count: r.count }),
+          r.canUndo,
+        );
+      } catch (e) {
+        notify("error", reason(String(e)), false);
+        reset();
+      } finally {
+        reshaping.current--;
+        setBusy((n) => n - 1);
+      }
+    });
+    queue.current = job;
+    return job;
+  };
   const duplicate = () => {
     flush();
     const s = selRef.current;
@@ -347,13 +399,13 @@ export function useFormEditor(p: {
     return true;
   };
 
-  return { pages, sel, draw, setDraw, busy, dialog, closeDialog: () => setDialog(null), submitProps, load, reset, select, create, place, duplicate, remove, align, order, openProps, undo, onKey, selected: chosen() };
+  return { pages, sel, draw, setDraw, busy, dialog, closeDialog: () => setDialog(null), submitProps, load, reset, select, create, detect, place, duplicate, remove, align, order, openProps, undo, onKey, selected: chosen() };
 }
 
 export type FormEditor = ReturnType<typeof useFormEditor>;
 
 /** Commandes de l'outil, dans la barre de réglages. */
-export function FormBar({ ed, canUndo, onAddCentered }: { ed: FormEditor; canUndo: boolean; onAddCentered: (kind: FormFieldKind) => void }) {
+export function FormBar({ ed, canUndo, page, pages, onAddCentered }: { ed: FormEditor; canUndo: boolean; page: number; pages: number; onAddCentered: (kind: FormFieldKind) => void }) {
   const n = ed.selected.length;
   const one = n === 1 ? ed.selected[0]! : null;
   const hint = ed.draw
@@ -362,7 +414,7 @@ export function FormBar({ ed, canUndo, onAddCentered }: { ed: FormEditor; canUnd
       ? t("« Ajouter un choix » crée un autre bouton du même groupe.")
       : n
         ? t("Glissez le champ ou ses poignées ; double-clic pour le régler.")
-        : t("Choisissez un type de champ, ou cliquez sur un champ existant.");
+        : t("Choisissez un type de champ, ou laissez « Détecter » repérer les lignes et les cases à remplir.");
   return (
     <div className="flex min-w-0 items-center gap-1" data-form-bar aria-busy={ed.busy > 0}>
       {FORM_KINDS.map((k) => (
@@ -381,6 +433,25 @@ export function FormBar({ ed, canUndo, onAddCentered }: { ed: FormEditor; canUnd
         />
       ))}
       <ToolbarSeparator />
+      {pages > 1 ? (
+        <MenuTrigger>
+          <Button size="sm" variant="ghost" icon={<ScanSearch size={16} />} isDisabled={ed.busy > 0}>
+            {t("Détecter")}
+          </Button>
+          <Menu aria-label={t("Détecter")}>
+            <MenuItem id="page" onAction={() => void ed.detect(page)}>
+              {t("Dans cette page")}
+            </MenuItem>
+            <MenuItem id="all" onAction={() => void ed.detect(null)}>
+              {t("Dans tout le document")}
+            </MenuItem>
+          </Menu>
+        </MenuTrigger>
+      ) : (
+        <Button size="sm" variant="ghost" icon={<ScanSearch size={16} />} onPress={() => void ed.detect(page)} isDisabled={ed.busy > 0}>
+          {t("Détecter")}
+        </Button>
+      )}
       <Button size="sm" variant="ghost" icon={<SlidersHorizontal size={16} />} onPress={() => void ed.openProps()} isDisabled={!one}>
         {t("Régler…")}
       </Button>

@@ -607,6 +607,18 @@ async fn doc_form_edit(doc: u32, page: i32, op: Option<pdfreader_engine::formedi
     engine.ask(Request::FormEdit { doc, page, op, select }).await
 }
 
+/// Détecter les champs d'une page ou du document, et les créer.
+#[tauri::command]
+async fn doc_form_detect(
+    doc: u32,
+    page: Option<i32>,
+    bases: std::collections::HashMap<pdfreader_engine::formedit::FieldKind, String>,
+    choice: String,
+    engine: State<'_, Engine>,
+) -> Result<Value, String> {
+    engine.ask(Request::FormDetect { doc, page, bases, choice }).await
+}
+
 /// Caviarder : supprime réellement ce qui est sous les zones marquées.
 #[tauri::command]
 async fn doc_redact(doc: u32, areas: Vec<RedactArea>, fill: [u8; 3], engine: State<'_, Engine>) -> Result<Value, String> {
@@ -1152,6 +1164,7 @@ fn main() {
             doc_edit_link,
             doc_page_images,
             doc_form_edit,
+            doc_form_detect,
             doc_clean,
             doc_export_text,
             doc_text_edit,

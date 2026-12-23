@@ -1275,3 +1275,27 @@ redirige. Branche fusionnée dans main, site à jour (fr, en). Vraie mise à jou
 privée du paquet MSIX : la 0.9.0 officielle, avec un dossier de données neuf, propose la 0.10.0, l'installe
 et relance l'application (moteur séparé lancé). Constaté aussi par l'utilisateur dans son vrai Windows :
 la 0.9.0 installée a proposé la mise à jour et l'a faite.
+
+## Phase 2 — détection des champs (2026-12-23)
+
+Branche `phase2-detect-fields`. « Détecter », dans l'outil « Champs de formulaire », repère les espaces à
+remplir de la page ou de tout le document et en fait des champs, en une seule annulation.
+
+- Moteur : `detect.rs`. Traits et rectangles du dessin (objets réutilisables compris) réunis en lignes et en
+  cadres, plus les caractères (« ____ », points, ☐, ○, « [ ] », « |_|_| ») ; chaque champ prend le nom et la
+  description du texte voisin. Création par `formedit::add_found` : sans contour, la page en a déjà un.
+- Règle : dans le doute, rien. Écartés : texte souligné, filets, sommaires, tableaux de données, graphiques,
+  encadrés, notes de bas de page.
+- Trouvé par les tests : un plan très serré donnait des centaines de milliers de cadres et bloquait le
+  moteur ; limites ajoutées (moins de 50 ms sur ce cas).
+- Trouvé à la relecture : un formulaire dont chaque case porte son petit libellé passait pour un tableau de
+  données ; corrigé.
+- Corrigé au passage : chaque notification relançait le compte à rebours des autres, qui s'empilaient.
+- Limites : une page numérisée n'est pas lue (message clair) ; pas de listes, de formats ni de calculs
+  devinés ; plusieurs lignes de réponse donnent un champ par ligne ; dans une date « __/__/____ »,
+  le texte saisi passe sur les barres imprimées.
+
+Vérifié : 12 tests du moteur (lignes, cadres, tableaux, groupes, pages ordinaires, pages pivotées et
+recadrées, dessins serrés, remplissage et relecture) ; rendu de quatre formulaires remplis regardé ;
+vérification complète verte, scénario à 25 parties, trois passages. Pas d'essai à la vraie souris : PDFReader
+était ouvert chez l'utilisateur.

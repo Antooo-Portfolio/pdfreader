@@ -134,6 +134,9 @@ pub enum Request {
     /// Champs de formulaire d'une page : création, réglages, ordre, suppression (annulables avec les
     /// pages). Sans `op` : les réglages du champ `select`.
     FormEdit { doc: u32, page: i32, op: Option<eng::formedit::FormOp>, select: Option<i32> },
+    /// Repérer les espaces à remplir de la page (`page` absent : tout le document) et en faire des
+    /// champs (annulable avec les pages). `bases` : nom des champs sans libellé, par type.
+    FormDetect { doc: u32, page: Option<i32>, bases: std::collections::HashMap<eng::formedit::FieldKind, String>, choice: String },
     /// Écrit des pages dans un nouveau fichier.
     ExtractPages { doc: u32, pages: Vec<i32>, target: PathBuf },
     /// Découpe le document en fichiers de `per_file` pages dans `folder` ; renvoie les chemins écrits.
@@ -190,6 +193,7 @@ impl Request {
             | EditLink { doc, .. }
             | PageImages { doc, .. }
             | FormEdit { doc, .. }
+            | FormDetect { doc, .. }
             | PageText { doc, .. }
             | TextEdit { doc, .. }
             | ExtractPages { doc, .. }
@@ -224,6 +228,7 @@ impl Request {
             | EditLink { .. }
             | PageImages { .. }
             | FormEdit { .. }
+            | FormDetect { .. }
             | TextEdit { .. }
             | ExtractPages { .. }
             | SplitPages { .. }

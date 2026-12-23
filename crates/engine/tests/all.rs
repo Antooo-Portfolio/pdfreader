@@ -6,6 +6,7 @@ mod common;
 mod annotations;
 mod clean;
 mod compress;
+mod detect;
 mod export;
 mod fill;
 mod formedit;
