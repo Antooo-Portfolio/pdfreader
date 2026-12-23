@@ -1273,5 +1273,5 @@ Release v0.10.0 publiée (setup, signature, setup hors ligne, latest.json ; empr
 aux fichiers construits) ; le flux de mise à jour sert la 0.10.0, y compris par l'ancienne adresse qui
 redirige. Branche fusionnée dans main, site à jour (fr, en). Vraie mise à jour vérifiée dans la copie
 privée du paquet MSIX : la 0.9.0 officielle, avec un dossier de données neuf, propose la 0.10.0, l'installe
-et relance l'application (moteur séparé lancé). Reste à constater la même chose dans le vrai Windows, où la
-0.9.0 est installée.
+et relance l'application (moteur séparé lancé). Constaté aussi par l'utilisateur dans son vrai Windows :
+la 0.9.0 installée a proposé la mise à jour et l'a faite.
