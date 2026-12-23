@@ -945,6 +945,16 @@ EN = {
     "{kind} « {name} », champ {n} sur {count}": "{kind} “{name}”, field {n} of {count}",
     "« Ajouter un choix » crée un autre bouton du même groupe.": "“Add a choice” creates another button in the same group.",
     "Champ de texte": "Text field",
+    "1 champ créé. Vérifiez-le avant d'enregistrer.": "1 field created. Check it before saving.",
+    "Aucun nouvel espace à remplir repéré dans ce document.": "No new space to fill in was found in this document.",
+    "Aucun nouvel espace à remplir repéré dans cette page.": "No new space to fill in was found on this page.",
+    "Cette page est une image : ses lignes et ses cases ne peuvent pas être lues. Tracez les champs à la main.": "This page is an image: its lines and boxes can't be read. Draw the fields by hand.",
+    "Choisissez un type de champ, ou laissez « Détecter » repérer les lignes et les cases à remplir.": "Choose a field type, or let “Detect” find the lines and boxes to fill in.",
+    "Dans cette page": "On this page",
+    "Dans tout le document": "In the whole document",
+    "Détecter": "Detect",
+    "{count} champs créés dans {pages} pages. Vérifiez-les avant d'enregistrer.": "{count} fields created on {pages} pages. Check them before saving.",
+    "{count} champs créés. Vérifiez-les avant d'enregistrer.": "{count} fields created. Check them before saving.",
 }
 
 

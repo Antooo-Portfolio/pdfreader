@@ -293,6 +293,43 @@ def embedded_font(path):
     c.save()
 
 
+def flat_form(path):
+    """Formulaire à imprimer, sans aucun champ : une page de texte, une de lignes et de cases, une de cadres."""
+    w, h = A4
+    c = canvas.Canvas(str(path), pagesize=A4)
+    c.setFont("Helvetica-Bold", 14)
+    c.drawString(50, h - 60, "Notice")
+    c.line(50, h - 62, 98, h - 62)
+    c.setFont("Helvetica", 11)
+    c.drawString(50, h - 90, "Remplissez les deux pages suivantes, puis renvoyez-les.")
+    c.line(50, 60, w - 50, 60)
+    c.showPage()
+    c.setFont("Helvetica", 11)
+    c.drawString(50, h - 100, "Nom :")
+    c.line(85, h - 102, 280, h - 102)
+    c.drawString(300, h - 100, "Ville ..............................")
+    c.drawString(50, h - 130, "Remise en main propre :")
+    for i, t in enumerate(("Oui", "Non")):
+        c.rect(190 + i * 60, h - 131, 10, 10)
+        c.drawString(205 + i * 60, h - 130, t)
+    c.drawString(50, h - 160, "Paiement :")
+    for i, t in enumerate(("Carte", "Chèque")):
+        c.circle(125 + i * 80, h - 156, 5)
+        c.drawString(135 + i * 80, h - 160, t)
+    c.drawString(50, h - 200, "Code client")
+    for i in range(8):
+        c.rect(130 + i * 15, h - 204, 15, 17)
+    c.line(330, h - 260, 520, h - 260)
+    c.drawCentredString(425, h - 272, "Signature")
+    c.showPage()
+    c.setFont("Helvetica", 11)
+    c.drawString(50, h - 80, "Employeur")
+    c.rect(50, h - 108, 240, 22)
+    c.drawString(50, h - 140, "Motif de la demande :")
+    c.rect(50, h - 230, 490, 82)
+    c.save()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--big-gb", type=float, default=2.0)
@@ -313,6 +350,7 @@ def main():
     with_attachments(j("01-texte-10p.pdf"), j("12-pieces-jointes.pdf"), j("07-tailles-mixtes-rotation.pdf"))
     form_calc(j("13-formulaire-calculs.pdf"))
     embedded_font(j("14-police-integree.pdf"))
+    flat_form(j("15-formulaire-a-plat.pdf"))
     if not a.skip_big:
         big_with_attachment(j("11-gros-fichier.pdf"), a.big_gb)
     for n in sorted(os.listdir(OUT)):

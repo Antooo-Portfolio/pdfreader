@@ -452,6 +452,10 @@ export interface EngineClient {
   /** Champs de formulaire d'une page : liste, réglages du champ `select`, ou modification (annulable
    *  avec les pages ; la génération du document change). */
   formEdit(doc: number, page: number, op: FormOp | null, select: number | null): Promise<FormEditResult>;
+  /** Repérer les espaces à remplir d'une page (`page` nul : tout le document) et en faire des champs
+   *  (une seule annulation). `bases` : nom des champs sans libellé ; `choice` : valeur d'un bouton
+   *  radio sans texte. */
+  formDetect(doc: number, page: number | null, bases: Record<FormFieldKind, string>, choice: string): Promise<FormDetectResult>;
   /** Ajouter, modifier ou supprimer un lien (annulable avec les pages). */
   editLink(doc: number, op: LinkOp): Promise<{ info: DocInfo; canUndo: boolean; canRedo: boolean }>;
   /** Caviarder : supprime réellement ce qui est sous les zones, recouvertes de `fill`. */
@@ -657,6 +661,21 @@ export interface FormEditResult {
   /** Rangs des champs touchés. */
   selected: number[];
   props: FormFieldProps | null;
+  info: DocInfo | null;
+  canUndo: boolean;
+  canRedo: boolean;
+}
+
+/** Champs créés par la détection ; `fields` et `selected` : première page où il y en a. */
+export interface FormDetectResult {
+  count: number;
+  /** Nombre de pages qui ont reçu des champs. */
+  pages: number;
+  page: number;
+  fields: Field[];
+  selected: number[];
+  /** Rien trouvé : pages numérisées (images). */
+  scan: boolean;
   info: DocInfo | null;
   canUndo: boolean;
   canRedo: boolean;

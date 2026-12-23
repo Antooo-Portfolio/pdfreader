@@ -88,6 +88,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2links = await runPhase2Links(engine, actions, path);
     steps.phase2pageimages = await runPhase2PageImages(engine, actions, path);
     steps.phase2forms = await runPhase2Forms(engine, actions, path);
+    steps.phase2detect = await runPhase2Detect(engine, actions, path);
     steps.ok =
       m1 &&
       (steps.m2 as { ok: boolean }).ok &&
@@ -113,7 +114,8 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2clean as { ok: boolean }).ok &&
       (steps.phase2links as { ok: boolean }).ok &&
       (steps.phase2pageimages as { ok: boolean }).ok &&
-      (steps.phase2forms as { ok: boolean }).ok;
+      (steps.phase2forms as { ok: boolean }).ok &&
+      (steps.phase2detect as { ok: boolean }).ok;
   } catch (e) {
     steps.error = String(e);
     steps.ok = false;
@@ -2795,5 +2797,80 @@ async function runPhase2Forms(engine: EngineClient, actions: AppActions, path: s
   }
   r.checks = checks;
   r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 11;
+  return r;
+}
+
+/** Phase 2, « Détecter les champs » : une page, tout le document, annulation, relance, page numérisée. */
+async function runPhase2Detect(engine: EngineClient, actions: AppActions, path: string) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  let step = "début";
+  try {
+    const visible = <E extends HTMLElement>(css: string) => Array.from(document.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]"));
+    const bar = () => visible("[data-form-bar]")[0];
+    const settled = () => waitFor(() => (bar()?.getAttribute("aria-busy") === "false" ? true : null), 15000);
+    const button = (label: string) => waitFor(() => Array.from(bar()?.querySelectorAll<HTMLButtonElement>("button") ?? []).find((b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === label && !b.disabled), 6000);
+    const said = (re: RegExp) => waitFor(() => (re.test(document.body.textContent ?? "") ? true : null), 8000).catch(() => false);
+    const open = async (file: string) => {
+      const doc = await actions.openPath(dir + file);
+      if (!doc) throw new Error(`${file} introuvable`);
+      await waitFor(() => (actions.activeId() === doc.id ? true : null));
+      await waitFor(() => visible('[data-page-index="0"]').find((el) => el.querySelector("img")), 8000);
+      const tool = await waitFor(() => visible<HTMLButtonElement>('button[aria-label="Champs de formulaire"]').find((b) => !b.disabled), 4000);
+      // L'outil est commun à tous les onglets : un second appui le quitterait.
+      if (!bar()) tool.click();
+      await waitFor(bar, 4000);
+      return doc;
+    };
+    const detect = async (where: string) => {
+      (await button("Détecter")).click();
+      (await waitFor(() => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((m) => m.textContent?.trim() === where), 4000)).click();
+      await sleep(40);
+      await settled();
+    };
+
+    step = "page sans rien à remplir";
+    const work = dir + "formulaire-detecte.pdf";
+    await engine.combine([dir + "15-formulaire-a-plat.pdf"], work, { size: { kind: "a4" }, margin: 0 });
+    const doc = await open("formulaire-detecte.pdf");
+    const count = async () => Promise.all([0, 1, 2].map(async (p) => (await engine.formEdit(doc.id, p, null, null)).fields.length));
+    await detect("Dans cette page");
+    checks.nothing = (await said(/Aucun nouvel espace à remplir repéré dans cette page/)) === true && (await count()).every((n) => n === 0);
+
+    step = "tout le document";
+    await detect("Dans tout le document");
+    r.counts = await count();
+    const f = (await engine.formEdit(doc.id, 1, null, null)).fields;
+    r.names = f.map((x) => `${x.kind} ${x.name}`);
+    checks.all = String(r.counts) === "0,8,2" && f[0]!.name === "Nom" && f[7]!.kind === "signature";
+    checks.message = (await said(/10 champs créés dans 2 pages/)) === true;
+    // La vue va à la première page qui a des champs, et ils y sont tous choisis.
+    checks.shown = !!(await waitFor(() => (visible('[data-page-index="1"] [data-form-field][aria-pressed="true"]').length === 8 ? true : null), 6000).catch(() => null));
+
+    step = "relancer puis annuler";
+    await detect("Dans tout le document");
+    checks.twice = String(await count()) === "0,8,2" && (await said(/Aucun nouvel espace à remplir repéré dans ce document/)) === true;
+    (await button("Annuler")).click();
+    await sleep(60);
+    await settled();
+    for (let i = 0; i < 40 && String(await count()) !== "0,0,0"; i++) await sleep(100);
+    checks.undone = String(await count()) === "0,0,0";
+
+    step = "page numérisée";
+    await open("06-scan-sans-texte.pdf");
+    const before = await button("Détecter");
+    before.click();
+    const item = await waitFor(() => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((m) => m.textContent?.trim() === "Dans cette page"), 700).catch(() => null);
+    item?.click();
+    await sleep(40);
+    await settled();
+    checks.scan = (await said(/Cette page est une image/)) === true;
+  } catch (e) {
+    r.error = `${step} : ${String(e)}`;
+    checks.noError = false;
+  }
+  r.checks = checks;
+  r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 7;
   return r;
 }

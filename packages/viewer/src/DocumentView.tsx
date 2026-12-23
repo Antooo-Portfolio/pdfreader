@@ -1645,6 +1645,7 @@ export function DocumentView({
       setTextUndo(canUndo);
     },
     undo: () => undoTextRef.current(),
+    goTo: (p) => goTo(p + 1),
   });
   formEdRef.current = formEd;
   const loadFormFields = formEd.load;
@@ -2645,7 +2646,7 @@ export function DocumentView({
             showOpacity={false}
             showWidth={false}
             onChange={() => undefined}
-            extra={<FormBar ed={formEd} canUndo={textUndo} onAddCentered={addFieldCentered} />}
+            extra={<FormBar ed={formEd} canUndo={textUndo} page={page - 1} pages={info.pageCount} onAddCentered={addFieldCentered} />}
           />
         )
       ) : styleTool === "link" ? (

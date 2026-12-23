@@ -93,11 +93,15 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
 function Toast({ item, onClose }: { item: ToastItem; onClose: () => void }) {
   const [paused, setPaused] = useState(false);
+  // Une autre notification ne doit pas relancer le compte à rebours de celle-ci.
+  const close = useRef(onClose);
+  close.current = onClose;
+  const delay = item.action ? 10000 : 6000;
   useEffect(() => {
     if (paused) return;
-    const timer = setTimeout(onClose, item.action ? 10000 : 6000);
+    const timer = setTimeout(() => close.current(), delay);
     return () => clearTimeout(timer);
-  }, [paused, onClose, item.action]);
+  }, [paused, delay]);
   const Icon = item.tone === "error" ? XCircle : item.tone === "success" ? CheckCircle2 : Info;
   return (
     <div

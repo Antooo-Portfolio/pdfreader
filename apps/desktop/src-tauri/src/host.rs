@@ -271,6 +271,9 @@ pub fn main(lib_dir: PathBuf) {
             Request::FormEdit { doc, page, op, select } => {
                 out.reply(id, form_edit(pdfium, &mut docs, doc, page, op, select));
             }
+            Request::FormDetect { doc, page, bases, choice } => {
+                out.reply(id, form_detect(pdfium, &mut docs, doc, page, &bases, &choice));
+            }
             Request::ExtractPages { doc, pages, target } => {
                 let r = get(&docs, doc).and_then(|e| {
                     may_copy_out(&e.doc)?;
@@ -865,6 +868,77 @@ fn form_edit(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, p
         eng::fill::fields(&e.doc, &p, page)
     };
     Ok(FormEditResult { fields, selected, props, info, can_undo: !e.undo.is_empty(), can_redo: !e.redo.is_empty() })
+}
+
+/// Champs créés par la détection : leur nombre, et ceux de la première page où il y en a. `scan` :
+/// rien trouvé, dans des pages numérisées.
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FormDetectResult {
+    count: usize,
+    /// Pages qui ont reçu des champs.
+    pages: usize,
+    page: i32,
+    fields: Vec<eng::fill::Field>,
+    selected: Vec<i32>,
+    scan: bool,
+    info: Option<DocInfo>,
+    can_undo: bool,
+    can_redo: bool,
+}
+
+fn form_detect(
+    pdfium: &'static Pdfium,
+    docs: &mut HashMap<u32, Entry>,
+    id: u32,
+    page: Option<i32>,
+    bases: &HashMap<eng::formedit::FieldKind, String>,
+    choice: &str,
+) -> Result<FormDetectResult, String> {
+    let e = docs.get_mut(&id).ok_or("document fermé")?;
+    if !eng::permissions(&e.doc).modify {
+        return Err("modify_forbidden".into());
+    }
+    if eng::is_encrypted(&e.doc) {
+        return Err("encrypted".into());
+    }
+    let mut found = Vec::new();
+    let mut scan = true;
+    for i in page.map_or(0..e.doc.pages().len(), |p| p..p + 1) {
+        let p = e.doc.pages().get(i).map_err(|err| format!("{err:?}"))?;
+        // Les champs déjà présents gardent leur place.
+        let busy: Vec<[f32; 4]> = eng::fill::fields(&e.doc, &p, i).iter().map(|f| f.rect).collect();
+        let list = eng::detect::detect(&p, &busy);
+        scan = scan && eng::detect::is_scan(&p);
+        if !list.is_empty() {
+            found.push((i, eng::Frame::of(&p), list));
+        }
+    }
+    let mut r = FormDetectResult { page: page.unwrap_or(0), scan: scan && found.is_empty(), pages: found.len(), ..Default::default() };
+    if !found.is_empty() {
+        let before = page_state(e);
+        let bytes = match &before {
+            Some(s) => std::borrow::Cow::Borrowed(&s.bytes),
+            None => std::borrow::Cow::Owned(e.doc.save_to_bytes().map_err(|err| format!("{err:?}"))?),
+        };
+        let (new, added) = eng::formedit::add_found(&bytes, &found, bases, choice).map_err(|err| err.to_string())?;
+        let doc = pdfium.load_pdf_from_byte_vec(new, None).map_err(|err| format!("{err:?}"))?;
+        drop(bytes);
+        e.doc = doc;
+        e.fonts.clear();
+        e.full_save = true;
+        push_undo(e, before);
+        e.generation += 1;
+        r.count = added.iter().map(|(_, l)| l.len()).sum();
+        if let Some((p, l)) = added.into_iter().next() {
+            (r.page, r.selected) = (p, l);
+        }
+        r.info = Some(info_of(id, e));
+    }
+    let p = e.doc.pages().get(r.page).map_err(|err| format!("{err:?}"))?;
+    r.fields = eng::fill::fields(&e.doc, &p, r.page);
+    (r.can_undo, r.can_redo) = (!e.undo.is_empty(), !e.redo.is_empty());
+    Ok(r)
 }
 
 fn push_undo(e: &mut Entry, before: Option<PageState>) {
