@@ -1312,3 +1312,11 @@ données identiques, lecteur par défaut inchangé ; trois scénarios complets v
 (25 parties) et un sur l'exécutable du setup hors ligne ; 0.10.0 officielle réinstallée (empreinte identique
 à la Release) pour essayer la vraie mise à jour après publication. Essais d'installation dans la copie
 privée du paquet MSIX de Claude, pas dans le vrai profil Windows.
+
+## Version 0.11.0 — publiée (2026-12-23)
+
+Release v0.11.0 publiée (setup, signature, setup hors ligne, latest.json ; empreintes en ligne identiques
+aux fichiers construits) ; le flux de mise à jour sert la 0.11.0, y compris par l'ancienne adresse qui
+redirige. Branche fusionnée dans main, site à jour (fr, en). Vraie mise à jour vérifiée dans la copie
+privée du paquet MSIX : la 0.10.0 officielle, avec un dossier de données neuf, propose la 0.11.0, l'installe
+et relance l'application (moteur séparé lancé).
