@@ -284,12 +284,23 @@ async function runAnnotations(actions: AppActions, doc: DocInfo, path: string, p
     }
     gestures.drawn = !!drawn && (await a.annots(0)).length === n0 + 1;
     key("v");
-    // La barre de réglages du dessin disparaît et la page remonte : cliquer avant tomberait à côté.
-    await waitFor(() => (page0.querySelector(".touch-none") ? null : true));
-    await sleep(50);
-    const pr = page0.getBoundingClientRect();
-    page0.querySelector(".pdf-text-layer")?.dispatchEvent(new MouseEvent("click", { clientX: pr.left + pr.width * 0.35, clientY: pr.top + pr.height * 0.85, bubbles: true }));
+    // La couche de texte, absente pendant le dessin, revient un peu après l'outil de sélection : le
+    // clic simulé lui est destiné (un vrai clic tomberait sur la page).
+    await waitFor(() => (page0.querySelector(".touch-none") ? null : page0.querySelector(".pdf-text-layer")));
+    const press = () => {
+      const pr = page0.getBoundingClientRect();
+      const target = page0.querySelector(".pdf-text-layer");
+      target?.dispatchEvent(new MouseEvent("click", { clientX: pr.left + pr.width * 0.35, clientY: pr.top + pr.height * 0.85, bubbles: true }));
+      const s = window.getSelection();
+      return { layer: !!target, attached: page0.isConnected, same: page0 === document.querySelector('[data-page-index="0"]'), hidden: !!page0.closest("[hidden]"), selection: s && !s.isCollapsed ? s.toString().slice(0, 40) : "", pressed: document.querySelector('[role="toolbar"] [aria-pressed="true"], [role="toolbar"] [aria-checked="true"]')?.getAttribute("aria-label"), at: [pr.left, pr.top, pr.width, pr.height].map(Math.round), layerAtDraw: [lr.left, lr.top, lr.width, lr.height].map(Math.round), stroke: [drawn?.strokes[0]?.[0], drawn?.strokes[0]?.at(-1)], size: doc.pages[0] };
+    };
+    const how = press();
     gestures.selected = !!(await waitFor(() => document.querySelector("[data-selected-annot]"), 3000).catch(() => null));
+    // Échec : de quoi en comprendre la cause, et si un second clic aurait réussi.
+    if (!gestures.selected) {
+      r.click = { first: how, second: press() };
+      (r.click as Record<string, unknown>).secondWorks = !!(await waitFor(() => document.querySelector("[data-selected-annot]"), 1500).catch(() => null));
+    }
     gestures.selectedBar = !!document.querySelector('[role="toolbar"][aria-label="Sélection : Dessin"]');
     if (pauseMs) await sleep(pauseMs);
     key("Delete");
@@ -1895,7 +1906,13 @@ async function runPhase2TextEdit(engine: EngineClient, actions: AppActions, path
 export async function runStage(stage: string, engine: EngineClient, actions: AppActions, first: DocInfo | null) {
   const r: Record<string, unknown> = { stage };
   try {
-    if (stage === "crash") {
+    if (stage === "annotations") {
+      // Seulement les commentaires, pour répéter vite cette partie (check.py --stage).
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.annotations = (await runAnnotations(actions, first, path)).report;
+      r.ok = (r.annotations as { ok: boolean }).ok;
+    } else if (stage === "crash") {
       if (!first) throw new Error("aucun fichier passé en argument");
       const a = await waitFor(() => actions.doc());
       r.mark = await a.addMark(0, 300, 300);
