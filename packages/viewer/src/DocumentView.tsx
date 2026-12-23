@@ -88,6 +88,7 @@ import { OrganizeView } from "./OrganizeView";
 import { ProtectDialog } from "./ProtectDialog";
 import { PageView } from "./PageView";
 import { AttachmentsPanel, BookmarksPanel, ThumbnailsPanel } from "./Panels";
+import type { OpenFile } from "./CompareDialog";
 import { SearchPanel } from "./SearchPanel";
 import { signaturesSummary, SignaturesPanel, useSignatures } from "./SignaturesPanel";
 import { toItems } from "./bookmarks";
@@ -127,6 +128,8 @@ interface Props {
   protectedView: boolean;
   /** Ouvre un fichier dans un nouvel onglet (pièce jointe PDF). */
   onOpenPath: (path: string) => void;
+  /** Tous les documents ouverts. */
+  openFiles: OpenFile[];
   /** Comparer ce document avec une autre version. */
   onCompare: () => void;
   /** Outils retirés de la barre (préférence) et leur modification. */
@@ -324,6 +327,7 @@ export function DocumentView({
   onProperties,
   protectedView,
   onOpenPath,
+  openFiles,
   onCompare,
   hiddenTools,
   onHiddenToolsChange,
@@ -2335,6 +2339,7 @@ export function DocumentView({
           doc={doc}
           dpr={dpr}
           history={pageHistory}
+          openFiles={openFiles}
           onHistory={setPageHistory}
           onChanged={onPagesChanged}
           onOpenPath={onOpenPath}

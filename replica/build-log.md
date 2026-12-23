@@ -1461,3 +1461,25 @@ aux fichiers construits) ; le flux de mise à jour sert la 0.13.0, y compris par
 redirige. Branche fusionnée dans main, site à jour (fr, en). Vraie mise à jour vérifiée dans la copie
 privée du paquet MSIX : la 0.12.0 officielle, avec un dossier de données neuf, propose la 0.13.0, l'installe
 et relance l'application (moteur séparé lancé).
+
+## Phase 2 — remplacer des pages (2026-12-23)
+
+Branche `phase2-replace`. Dans « Organiser les pages », « Remplacer les pages » : les pages choisies prennent
+le contenu de pages d'un autre PDF (document ouvert ou fichier), ou d'une image.
+
+- Comme dans Acrobat, la page reste la même et seul ce qu'elle montre change (`replace.rs`) : signets, liens
+  qui y mènent, liens et champs qu'elle porte restent en place. Elle prend la taille, le sens et les
+  commentaires de la nouvelle page ; ses anciens commentaires restent, sauf si on décoche la case.
+- Nombres différents acceptés : les nouvelles pages en plus sont ajoutées à la suite, les anciennes en trop
+  sont supprimées ; la boîte le dit avant, avec un aperçu avant / après des trois premières.
+- Rien de l'ancienne page ne reste dans le document, ni dans son contenu ni dans les textes de remplacement
+  d'un document balisé (arbre de structure).
+- Annulable. Refusé pour un document chiffré, un fichier source à mot de passe, ou dont l'auteur l'interdit.
+- Limites : les liens et les champs de la page source ne sont pas repris ; les anciens liens, champs et
+  commentaires gardent leur position même si la nouvelle page a une autre taille ; dans un document balisé, la
+  nouvelle page n'a pas de balises.
+
+Vérifié : 3 tests du moteur (document balisé à rotation et rognage hérités, nombres différents, rendu identique
+à la page source pour 5 fichiers du corpus). Nouvelle partie du scénario (29e). Rendu regardé. La sélection
+d'une seule page s'écrit maintenant au singulier. Non essayé : choisir le fichier par la fenêtre de Windows
+(non pilotable), la vraie souris.

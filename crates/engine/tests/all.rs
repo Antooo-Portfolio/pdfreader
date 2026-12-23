@@ -23,6 +23,7 @@ mod print;
 mod reading;
 mod redact;
 mod redactleak;
+mod replace;
 mod rotation;
 mod security;
 mod sign;

@@ -92,6 +92,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2compare = await runPhase2Compare(actions, path);
     steps.phase2sign = await runPhase2Sign(engine, actions, path);
     steps.phase2verify = await runPhase2Verify(engine, actions, path);
+    steps.phase2replace = await runPhase2Replace(engine, actions, path);
     steps.ok =
       m1 &&
       (steps.m2 as { ok: boolean }).ok &&
@@ -121,7 +122,8 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2detect as { ok: boolean }).ok &&
       (steps.phase2compare as { ok: boolean }).ok &&
       (steps.phase2sign as { ok: boolean }).ok &&
-      (steps.phase2verify as { ok: boolean }).ok;
+      (steps.phase2verify as { ok: boolean }).ok &&
+      (steps.phase2replace as { ok: boolean }).ok;
   } catch (e) {
     steps.error = String(e);
     steps.ok = false;
@@ -3008,6 +3010,125 @@ async function runPhase2Sign(engine: EngineClient, actions: AppActions, path: st
   }
   r.checks = checks;
   r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 12;
+  return r;
+}
+
+/** Remplacer des pages : boîte ouverte depuis l'organisation, aperçus, nombres différents, annuler,
+ *  enregistrer et relire ; commentaire gardé, document protégé refusé. */
+async function runPhase2Replace(engine: EngineClient, actions: AppActions, path: string) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  let step = "début";
+  try {
+    const visible = <E extends HTMLElement>(css: string, root: ParentNode = document) => Array.from(root.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]") && !e.closest(".hidden"));
+    const click = async (label: string, root = "body") =>
+      (await waitFor(() => visible<HTMLButtonElement>(`${root} button`).find((b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === label && !b.disabled), 6000)).click();
+    const labels = async (id: number, count: number) => {
+      const out: string[] = [];
+      for (let p = 0; p < count; p++) out.push(/—page(\d+)/.exec((await engine.textLayer(id, p)).flat().map((w) => w.t).join("").replace(/\s/g, ""))?.[1] ?? "-");
+      return out.join();
+    };
+
+    step = "documents";
+    const work = dir + "a-remplacer.pdf";
+    await engine.combine([dir + "01-texte-10p.pdf"], work, { size: { kind: "a4" }, margin: 0 });
+    const other = await actions.openPath(dir + "16-contrat-v1.pdf");
+    const doc = await actions.openPath(work);
+    if (!other || !doc) throw new Error("documents introuvables");
+    await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
+    await engine.addNote(doc.id, 1, 60, 300, "À garder", [255, 225, 77]);
+    const info = () => actions.openDocs().find((d) => d.id === doc.id);
+
+    step = "page choisie";
+    await click("Organiser les pages");
+    const grid = (await waitFor(() => visible("[data-organize] [role='grid']")[0], 6000)) as HTMLElement;
+    const rows = () => Array.from(grid.querySelectorAll<HTMLElement>("[role='row']"));
+    await waitFor(() => (rows().length === 10 ? true : null), 4000);
+    const cell = rows()[1]!;
+    const box = cell.getBoundingClientRect();
+    const at: PointerEventInit = { bubbles: true, cancelable: true, composed: true, pointerType: "mouse", pointerId: 1, isPrimary: true, button: 0, buttons: 1, clientX: box.left + box.width / 2, clientY: box.top + box.height / 3 };
+    cell.dispatchEvent(new PointerEvent("pointerdown", at));
+    cell.dispatchEvent(new MouseEvent("mousedown", at));
+    cell.dispatchEvent(new PointerEvent("pointerup", { ...at, buttons: 0 }));
+    cell.dispatchEvent(new MouseEvent("mouseup", { ...at, buttons: 0 }));
+    cell.dispatchEvent(new MouseEvent("click", { ...at, buttons: 0, detail: 1 }));
+
+    step = "boîte";
+    await click("Remplacer les pages");
+    const dialog = await waitFor(() => visible("[data-replace-dialog]")[0], 4000);
+    const fields = () => visible<HTMLInputElement>("input:not([type='checkbox'])", dialog);
+    const primary = () => visible<HTMLButtonElement>("[role='dialog'] button").find((b) => b.textContent?.trim() === "Remplacer");
+    checks.start = fields()[0]?.value === "2" && primary()?.disabled === true;
+    await click("Choisir…", "[role='dialog']");
+    (await waitFor(() => visible("[role='menuitem']").find((m) => m.textContent?.includes("16-contrat-v1")), 3000)).click();
+    await waitFor(() => (fields()[1]?.value === "1" ? true : null), 6000);
+    const pictures = await waitFor(() => {
+      const l = visible<HTMLImageElement>("[data-replace-pairs] img", dialog);
+      return l.length === 2 && l.every((i) => i.complete && i.naturalWidth > 0) ? l : null;
+    }, 6000);
+    checks.previews = pictures.length === 2;
+    const type = (el: HTMLInputElement, v: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, v);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    type(fields()[1]!, "1-9");
+    checks.refused = !!(await waitFor(() => (primary()?.disabled ? true : null), 3000));
+    type(fields()[1]!, "1-2");
+    checks.more = !!(await waitFor(() => (dialog.textContent?.includes("plus nombreuses : 1") ? true : null), 3000));
+    type(fields()[0]!, "2-5");
+    checks.less = !!(await waitFor(() => (dialog.textContent?.includes("moins nombreuses : 4-5") ? true : null), 3000));
+    await sleep(800); // laisse le temps de capturer l'écran
+    type(fields()[0]!, "2");
+    await waitFor(() => (dialog.textContent?.includes("plus nombreuses : 1") ? true : null), 3000);
+
+    step = "remplacement";
+    await click("Remplacer", "[role='dialog']");
+    await waitFor(() => (rows().length === 11 && !visible("[data-replace-dialog]").length ? true : null), 8000);
+    r.status = visible("[data-organize-status]")[0]?.textContent;
+    checks.selected = /^2 /.test(String(r.status));
+    checks.order = (await labels(doc.id, 11)) === "1,-,-,3,4,5,6,7,8,9,10";
+    await sleep(600);
+    step = "annuler, rétablir";
+    await click("Annuler", "[data-organize]");
+    await waitFor(() => (rows().length === 10 ? true : null), 6000);
+    checks.undone = (await labels(doc.id, 10)) === "1,2,3,4,5,6,7,8,9,10";
+    await click("Rétablir", "[data-organize]");
+    await waitFor(() => (rows().length === 11 ? true : null), 6000);
+
+    step = "relecture";
+    await click("Terminer", "[data-organize]");
+    checks.saved = !!info()?.dirty && (await actions.save(doc.id));
+    await actions.closeDoc(doc.id);
+    await waitFor(() => (info() ? null : true), 4000);
+    // Le document ouvert qui a servi de source l'est toujours.
+    checks.source = (await engine.textLayer(other.id, 0)).length > 0;
+    const back = await actions.openPath(work);
+    if (!back) throw new Error("relecture impossible");
+    const sizes = [back.pages[1], other.pages[0]].map((s) => s?.map(Math.round).join("×"));
+    const notes = (await engine.annotations(back.id, 1)).annots.map((a) => a.contents);
+    r.back = { count: back.pageCount, sizes, notes };
+    checks.back = back.pageCount === 11 && sizes[0] === sizes[1] && notes.includes("À garder") && (await labels(back.id, 11)) === "1,-,-,3,4,5,6,7,8,9,10";
+
+    step = "image";
+    const picture = (await engine.exportImage(other.id, 0, { format: "png", dpi: 72, quality: 90, annotations: false }, dir + "remplace.png", false)).path;
+    const drawn = await engine.pages(back.id, { kind: "replace", pages: [10], path: picture, from: [0], keepComments: true });
+    checks.image = drawn.info.pageCount === 11 && drawn.info.pages[10]?.map(Math.round).join() === back.pages[10]?.map(Math.round).join() && (await labels(back.id, 11)).endsWith(",9,-");
+    await actions.closeDoc(back.id);
+    await actions.closeDoc(other.id);
+
+    step = "document protégé";
+    const locked = await engine.open(dir + "09-chiffre-aes256.pdf", "test1234");
+    checks.locked = await engine.pages(locked.id, { kind: "replace", pages: [0], path: dir + "16-contrat-v1.pdf", from: [0], keepComments: true }).then(
+      () => false,
+      (e) => String(e).includes("replace_encrypted"),
+    );
+    engine.close(locked.id);
+  } catch (e) {
+    r.error = `${step} : ${String(e)}`;
+  }
+  r.checks = checks;
+  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 13;
   return r;
 }
 

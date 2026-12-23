@@ -244,6 +244,7 @@ pub mod stamps;
 pub mod frame;
 pub mod ocr;
 pub mod redact;
+pub mod replace;
 pub mod clean;
 pub mod links;
 pub mod content;

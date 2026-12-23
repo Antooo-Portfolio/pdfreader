@@ -1096,6 +1096,18 @@ fn restore(pdfium: &'static Pdfium, e: &mut Entry, s: PageState) -> Result<(), S
     Ok(())
 }
 
+/// Autre PDF dont on prend des pages.
+fn open_source(pdfium: &'static Pdfium, path: &Path, password: Option<&str>) -> Result<PdfDocument<'static>, String> {
+    let src = eng::open_typed(pdfium, path, password).map_err(|err| match err {
+        eng::OpenError::PasswordRequired | eng::OpenError::WrongPassword => "source_password".to_string(),
+        other => format!("source_unreadable: {other}"),
+    })?;
+    if !eng::permissions(&src).assemble {
+        return Err("source_forbidden".into());
+    }
+    Ok(src)
+}
+
 fn page_op(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, op: PageOp) -> Result<PagesResult, String> {
     use eng::pages;
     let e = docs.get_mut(&id).ok_or("document fermé")?;
@@ -1135,14 +1147,26 @@ fn page_op(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, op:
                     eng::images::add_image_page(&e.doc, at, &path, &opts).map(|_| (0..n).map(|p| Some(if p >= at { p + 1 } else { p })).collect())
                 }
                 PageOp::InsertFile { at, path, password, pages: wanted } => {
-                    let src = eng::open_typed(pdfium, &path, password.as_deref()).map_err(|err| match err {
-                        eng::OpenError::PasswordRequired | eng::OpenError::WrongPassword => "source_password".to_string(),
-                        other => format!("source_unreadable: {other}"),
-                    })?;
-                    if !eng::permissions(&src).assemble {
-                        return Err("assemble_forbidden".into());
-                    }
+                    let src = open_source(pdfium, &path, password.as_deref())?;
                     pages::insert_from(&e.doc, &src, wanted.as_deref(), at).map(|(m, _)| m)
+                }
+                PageOp::Replace { pages: old, path, from, keep_comments } => {
+                    let src = if eng::images::is_image_path(&path) {
+                        // Image : une page de la taille de celle qu'elle remplace.
+                        let first = old.iter().min().copied().unwrap_or(0);
+                        let (width, height) = e.doc.pages().get(first).map(|p| (p.width().value, p.height().value)).unwrap_or((595.28, 841.89));
+                        let one = pdfium.create_new_pdf().map_err(|err| format!("{err:?}"))?;
+                        eng::images::add_image_page(&one, 0, &path, &eng::images::ImagePageOptions { size: eng::images::PageSize::Fixed { width, height }, margin: 0.0 }).map_err(|err| err.to_string())?;
+                        one
+                    } else {
+                        open_source(pdfium, &path, None)?
+                    };
+                    eng::replace::replace(pdfium, &e.doc, &src, &old, &from, keep_comments).map(|(doc, m)| {
+                        e.doc = doc;
+                        e.fonts.clear();
+                        e.full_save = true;
+                        m
+                    })
                 }
                 PageOp::Undo | PageOp::Redo => unreachable!(),
             };

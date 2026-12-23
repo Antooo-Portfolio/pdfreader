@@ -353,6 +353,14 @@ pub enum PageOp {
     /// Pages d'un autre PDF (toutes si `pages` est absent), ou une image (page de la taille des
     /// pages voisines).
     InsertFile { at: i32, path: PathBuf, password: Option<String>, pages: Option<Vec<i32>> },
+    /// Les pages `pages` prennent le contenu des pages `from` d'un autre PDF, ou d'une image.
+    Replace {
+        pages: Vec<i32>,
+        path: PathBuf,
+        from: Vec<i32>,
+        #[serde(rename = "keepComments")]
+        keep_comments: bool,
+    },
     Undo,
     Redo,
 }

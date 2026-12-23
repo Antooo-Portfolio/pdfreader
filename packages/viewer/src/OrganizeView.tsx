@@ -26,6 +26,7 @@ import {
   FilePlus2,
   ImageDown,
   Redo2,
+  Replace,
   RotateCcw,
   RotateCw,
   Scissors,
@@ -35,6 +36,8 @@ import {
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { Key, Selection } from "react-aria-components";
 import { type DocInfo, type EngineClient, type PageOp, TILE } from "./engine";
+import type { OpenFile } from "./CompareDialog";
+import { ReplaceDialog } from "./ReplaceDialog";
 import type { OpenDoc } from "./state";
 
 /** Largeur des vignettes de la grille (px CSS). */
@@ -53,6 +56,12 @@ export function pagesError(e: unknown): string {
   if (m.includes("source_password"))
     return t(
       "Ce fichier est protégé par un mot de passe : ses pages ne peuvent pas être insérées.",
+    );
+  if (m.includes("source_forbidden"))
+    return t("L'auteur de ce fichier interdit d'en réutiliser les pages.");
+  if (m.includes("replace_encrypted"))
+    return t(
+      "Ce document est protégé par un mot de passe : retirez d'abord la protection (Protéger), puis remplacez ses pages.",
     );
   if (m.includes("encrypted"))
     return t(
@@ -83,6 +92,7 @@ export function OrganizeView({
   doc,
   dpr,
   history,
+  openFiles,
   onHistory,
   onChanged,
   onOpenPath,
@@ -94,6 +104,8 @@ export function OrganizeView({
   dpr: number;
   /** Peut-on annuler / rétablir (selon la dernière opération) ? */
   history: { canUndo: boolean; canRedo: boolean };
+  /** Documents ouverts, proposés pour remplacer des pages. */
+  openFiles: OpenFile[];
   onHistory: (h: { canUndo: boolean; canRedo: boolean }) => void;
   onChanged: (info: DocInfo) => void;
   onOpenPath: (path: string) => void;
@@ -108,6 +120,7 @@ export function OrganizeView({
   const [busy, setBusy] = useState(false);
   const [splitOpen, setSplitOpen] = useState(false);
   const [perFile, setPerFile] = useState(1);
+  const [replacing, setReplacing] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const scrollBox = useRef<HTMLDivElement>(null);
   /** Glisser en cours : pages déplacées, position d'arrivée (avant la page `before`), trait d'insertion. */
@@ -139,7 +152,7 @@ export function OrganizeView({
       op: PageOp,
       select?: (map: (number | null)[] | null, count: number) => number[],
     ) => {
-      if (busy) return;
+      if (busy) return false;
       setBusy(true);
       try {
         const r = await engine.pages(info.id, op);
@@ -153,8 +166,10 @@ export function OrganizeView({
                 .filter((i): i is number => i !== null)
             : [];
         setSelected(new Set(next.map(keyOf)));
+        return true;
       } catch (e) {
         toast({ tone: "error", message: pagesError(e) });
+        return false;
       } finally {
         setBusy(false);
       }
@@ -398,7 +413,7 @@ export function OrganizeView({
     )
       redo();
     else if (!e.ctrlKey && (k === "Delete" || k === "Backspace")) remove();
-    else if (!e.ctrlKey && k === "Escape" && !splitOpen) onClose();
+    else if (!e.ctrlKey && k === "Escape" && !splitOpen && !replacing) onClose();
     else handled = false;
     if (handled) e.preventDefault();
     // Les raccourcis de la lecture (et les touches seules des outils) ne s'appliquent pas ici ;
@@ -490,6 +505,12 @@ export function OrganizeView({
             </MenuItem>
           </Menu>
         </MenuTrigger>
+        <IconButton
+          label={t("Remplacer les pages")}
+          icon={<Replace size={18} />}
+          onPress={() => setReplacing(true)}
+          isDisabled={!chosen.length || busy}
+        />
         <ToolbarSeparator />
         <IconButton
           label={t("Extraire les pages dans un nouveau fichier")}
@@ -526,7 +547,9 @@ export function OrganizeView({
           role="status"
           data-organize-status
         >
-          {chosen.length
+          {chosen.length === 1
+            ? t("1 page sélectionnée sur {total}", { total: info.pageCount })
+            : chosen.length
             ? t("{count} pages sélectionnées sur {total}", {
                 count: chosen.length,
                 total: info.pageCount,
@@ -638,6 +661,28 @@ export function OrganizeView({
         </GridList>
       </div>
 
+      {replacing && (
+        <ReplaceDialog
+          engine={engine}
+          info={info}
+          versions={doc.pageVersions}
+          dpr={dpr}
+          chosen={chosen}
+          openFiles={openFiles.filter((f) => f.path !== info.path)}
+          onReplace={(op) =>
+            apply(op, (map, count) =>
+              // Les pages remplacées et celles ajoutées à la suite restent choisies.
+              [
+                ...op.pages
+                  .map((i) => map?.[i] ?? null)
+                  .filter((i): i is number => i !== null),
+                ...inserted(map, count),
+              ],
+            )
+          }
+          onClose={() => setReplacing(false)}
+        />
+      )}
       {splitOpen && (
         <Dialog
           title={t("Diviser le document")}
