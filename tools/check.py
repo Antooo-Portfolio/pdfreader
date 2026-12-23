@@ -131,7 +131,12 @@ def tests(programs, alone, word=""):
 def scenario(n, exe):
     """Un passage du scénario, dans son dossier, avec ses données et son profil WebView2."""
     d = os.path.join(WORK, f"passage-{n}")
-    shutil.rmtree(d, ignore_errors=True)
+    # Juste après un autre passage, WebView2 peut tenir encore quelques fichiers.
+    for _ in range(40):
+        shutil.rmtree(d, ignore_errors=True)
+        if not os.path.exists(d):
+            break
+        time.sleep(0.5)
     os.makedirs(d)
     for f in os.listdir(CORPUS):
         if f.endswith(".pdf") and not f.startswith("11-gros"):
