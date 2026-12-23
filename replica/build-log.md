@@ -1200,3 +1200,17 @@ Vérification complète mesurée : 2 min 23, tout compris.
   `PDFREADER_E2E`, l'application n'impose donc plus la fenêtre unique ; en usage normal, rien ne change.
 - `engine_host_round_trip_crash_and_garbage` compare deux durées à 5 ms près : faussé par les tests
   voisins, il tourne seul, à la fin. Seuil inchangé.
+
+## Version 0.9.0 — préparation (2026-12-23)
+
+Branche `release-0.9.0` : version 0.9.0, notes dans `tools/release/notes/0.9.0.md` (images de la page ;
+contenu préservé ; correction du caviardage des PDF balisés, avec le conseil de refaire depuis
+l'original les documents caviardés en 0.8.0). Site : « Modifier » cite les images (fr, en).
+
+Construit : setup normal signé (10,1 Mo) et setup hors ligne (295 Mo). Vérifié : signature Ed25519 du
+setup valide pour la clé publique de l'application (fichier et commentaire signés), latest.json en 0.9.0
+avec la même signature ; aucun nom d'utilisateur dans l'exécutable (seul reste le dossier de compilation
+de QuickJS, comme en 0.8.0) ; mise à niveau silencieuse 0.8.0 → 0.9.0 en 1,6 s, données identiques,
+lecteur par défaut inchangé ; tests du moteur verts ; trois scénarios complets verts sur la 0.9.0
+installée (23 parties) et un sur l'exécutable du setup hors ligne, recompilé à part ; 0.8.0 officielle
+réinstallée (empreinte identique à la Release) pour essayer la vraie mise à jour après publication.
