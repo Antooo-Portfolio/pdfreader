@@ -108,13 +108,13 @@ impl Drop for Cert {
 }
 
 impl Cert {
-    fn copy_of(c: *const CERT_CONTEXT) -> Cert {
+    pub(crate) fn copy_of(c: *const CERT_CONTEXT) -> Cert {
         Cert(unsafe { CertDuplicateCertificateContext(Some(c)) })
     }
     pub(crate) fn der(&self) -> &[u8] {
         unsafe { std::slice::from_raw_parts((*self.0).pbCertEncoded, (*self.0).cbCertEncoded as usize) }
     }
-    fn info(&self) -> &CERT_INFO {
+    pub(crate) fn info(&self) -> &CERT_INFO {
         unsafe { &*(*self.0).pCertInfo }
     }
     fn property(&self, id: u32) -> Option<Vec<u8>> {

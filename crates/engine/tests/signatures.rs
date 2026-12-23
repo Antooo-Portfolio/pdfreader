@@ -282,14 +282,20 @@ fn resign(plain: &[u8], refs: Vec<Object>, signer: &eng::certs::Signer) -> Vec<u
 fn other_software_signatures() {
     let get = |name: &str| only(&std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/data/signed/{name}.pdf"))).unwrap());
     let day = |s: &str| pdf_date(s).unwrap();
+    // Tous les fichiers sont essayés avant de conclure : le résultat peut dépendre de la version de Windows.
+    let mut wrong = Vec::new();
     for (name, who, hash) in [("rsa-sha512", "Camille Essai", "SHA-512"), ("ec-horodate", "Dominique Essai", "SHA-256"), ("rsa-pss", "Camille Essai", "SHA-256"), ("ancien-sha1", "Camille Essai", "SHA-1")] {
         let r = get(name);
-        assert_eq!((r.verdict, r.current, r.hash.as_str()), (Verdict::Valid, true, hash), "{name} : {r:?}");
+        if (r.verdict, r.current, r.hash.as_str()) != (Verdict::Valid, true, hash) {
+            wrong.push(format!("{name} : {r:?}"));
+            continue;
+        }
         let s = r.signer.unwrap();
         assert_eq!((s.name.as_str(), s.issuer.as_str(), s.trust, s.expired), (who, "Autorite fictive PDFReader", Trust::UnknownIssuer, false), "{name}");
         assert!(r.date.is_some_and(|d| (d - day("D:20261224")).abs() < 400 * 86_400_000), "{name} : date du signataire");
         assert_eq!(r.stamp.map(|s| (s.by, s.trusted)), (name == "ec-horodate").then(|| ("Horodatage fictif".to_string(), false)), "{name}");
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
     let old = get("perime");
     assert_eq!((old.verdict, old.date), (Verdict::Valid, Some(day("D:20200615120000Z"))));
     assert!(old.signer.unwrap().expired);
@@ -304,6 +310,20 @@ fn other_software_signatures() {
         let i = b.windows(7).position(|w| w == b"Contrat").unwrap();
         b[i] = b'X';
         assert_eq!(only(&b).verdict, Verdict::Broken, "{name}");
+    }
+
+    // RSA-PSS est contrôlé ici, pas par la fonction de Windows : signature, date et réglage changés.
+    let pss = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/signed/rsa-pss.pdf")).unwrap();
+    let start = pss.windows(10).rposition(|w| w == b"/Contents<").unwrap() + 10;
+    let cms: Vec<u8> = (start..).step_by(2).map_while(|i| u8::from_str_radix(std::str::from_utf8(pss.get(i..i + 2)?).ok()?, 16).ok()).collect();
+    let len = 4 + u16::from_be_bytes([cms[2], cms[3]]) as usize;
+    let find = |what: &[u8]| cms[..len].windows(what.len()).rposition(|w| w == what).unwrap();
+    // Dernier octet de la signature ; année de la date signée ; sel annoncé (20 en hexadécimal).
+    for (what, at) in [("signature", len - 1), ("date", find(&[0x17, 0x0D]) + 3), ("sel", find(&[0x02, 0x01, 0x20]) + 2)] {
+        let mut b = pss.clone();
+        let changed = format!("{:02x}", cms[at] ^ 1);
+        b[start + at * 2..start + at * 2 + 2].copy_from_slice(changed.as_bytes());
+        assert_eq!(only(&b).verdict, Verdict::Broken, "rsa-pss : {what}");
     }
 }
 
