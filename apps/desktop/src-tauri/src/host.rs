@@ -274,6 +274,14 @@ pub fn main(lib_dir: PathBuf) {
             Request::FormDetect { doc, page, bases, choice } => {
                 out.reply(id, form_detect(pdfium, &mut docs, doc, page, &bases, &choice));
             }
+            Request::Compare { doc, other } => {
+                let r = get(&docs, doc).and_then(|a| get(&docs, other).and_then(|b| eng::compare::texts(&a.doc, &b.doc).map_err(|e| e.to_string())));
+                out.reply(id, r);
+            }
+            Request::CompareLook { doc, other, old, new } => {
+                let r = get(&docs, doc).and_then(|a| get(&docs, other).and_then(|b| eng::compare::look(&a.doc, &b.doc, old, new).map_err(|e| e.to_string())));
+                out.reply(id, r);
+            }
             Request::ExtractPages { doc, pages, target } => {
                 let r = get(&docs, doc).and_then(|e| {
                     may_copy_out(&e.doc)?;

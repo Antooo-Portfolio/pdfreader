@@ -343,6 +343,52 @@ export interface SaveResult {
 /** Rectangle en points PDF : gauche, bas, droite, haut (origine en bas à gauche). */
 export type PdfRect = [number, number, number, number];
 
+/** Différence entre deux versions d'un document. `format` : mêmes mots, autre police ou taille ;
+ *  `look` : dessin, image ou couleur. */
+export type ChangeKind = "added" | "removed" | "replaced" | "moved" | "pageAdded" | "pageRemoved" | "format" | "look";
+
+export interface ChangePlace {
+  page: number;
+  /** En points, depuis le haut à gauche de la page affichée. */
+  rects: Box[];
+}
+
+export interface DocChange {
+  kind: ChangeKind;
+  old: ChangePlace[];
+  new: ChangePlace[];
+  oldText: string;
+  newText: string;
+  /** Endroit correspondant dans chaque version : page et hauteur. */
+  oldAt: [number, number];
+  newAt: [number, number];
+  /** En-tête ou pied de page. */
+  repeated: boolean;
+}
+
+export interface CompareTexts {
+  changes: DocChange[];
+  pairs: [number | null, number | null][];
+  /** Repères de défilement : page et hauteur de l'ancienne version, page et hauteur de la nouvelle. */
+  anchors: [number, number, number, number][];
+  oldWords: number;
+  newWords: number;
+  sameWords: number;
+}
+
+export interface ComparePicture {
+  id: string;
+  page: number;
+  rect: Box;
+}
+
+export interface CompareLooks {
+  changes: DocChange[];
+  checked: boolean;
+  oldPictures: ComparePicture[];
+  newPictures: ComparePicture[];
+}
+
 export interface EngineClient {
   launchFiles(): Promise<string[]>;
   /** Rejette avec un OpenError typé. */
@@ -456,6 +502,10 @@ export interface EngineClient {
    *  (une seule annulation). `bases` : nom des champs sans libellé ; `choice` : valeur d'un bouton
    *  radio sans texte. */
   formDetect(doc: number, page: number | null, bases: Record<FormFieldKind, string>, choice: string): Promise<FormDetectResult>;
+  /** Compare le texte de deux documents ouverts ; aucun des deux n'est modifié. */
+  compare(old: number, other: number): Promise<CompareTexts>;
+  /** Compare l'aspect de deux pages ; une seule : relève ses images. */
+  compareLook(old: number, other: number, oldPage: number | null, newPage: number | null): Promise<CompareLooks>;
   /** Ajouter, modifier ou supprimer un lien (annulable avec les pages). */
   editLink(doc: number, op: LinkOp): Promise<{ info: DocInfo; canUndo: boolean; canRedo: boolean }>;
   /** Caviarder : supprime réellement ce qui est sous les zones, recouvertes de `fill`. */

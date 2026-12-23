@@ -1,6 +1,6 @@
 import { t, Button, Checkbox, Dialog, GridList, GridListItem, IconButton, Kbd, EmptyState, Select, ToolButton, ToolGroup, SearchField, Spinner, locale, useToast } from "@pdfreader/ui";
 import { clsx } from "clsx";
-import { ArrowDown, ArrowUp, Combine, FileImage, FileText, FolderOpen, Image as ImageIcon, LayoutGrid, List, Star, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Columns2, Combine, FileImage, FileText, FolderOpen, Image as ImageIcon, LayoutGrid, List, Star, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Tab, TabList, Tabs } from "react-aria-components";
 import { type EngineClient, type ImagePageOptions, isImagePath, type RecentFile } from "./engine";
@@ -19,7 +19,7 @@ type View = "list" | "grid";
 type Filter = "recent" | "starred";
 
 /** S01 Accueil : fichiers récents et favoris, recherche, liste ou vignettes. */
-export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick }: { engine: EngineClient; isActive: boolean; refreshKey: number; onOpenPath: (path: string) => void; onPick: () => void }) {
+export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick, onCompare }: { engine: EngineClient; isActive: boolean; refreshKey: number; onOpenPath: (path: string) => void; onPick: () => void; onCompare: () => void }) {
   const [recents, setRecents] = useState<RecentFile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("recent");
@@ -96,6 +96,9 @@ export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick }: {
               }}
             >
               {t("Combiner des fichiers…")}
+            </Button>
+            <Button icon={<Columns2 size={16} />} onPress={onCompare}>
+              {t("Comparer deux fichiers…")}
             </Button>
             <Button variant="primary" icon={<FolderOpen size={16} />} onPress={onPick}>
               {t("Ouvrir un fichier")}

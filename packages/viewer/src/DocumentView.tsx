@@ -15,6 +15,7 @@ import {
   Stamp as StampIcon,
   BookOpenText,
   Check,
+  Columns2,
   BookOpen,
   Bold,
   FilePenLine,
@@ -123,6 +124,8 @@ interface Props {
   protectedView: boolean;
   /** Ouvre un fichier dans un nouvel onglet (pièce jointe PDF). */
   onOpenPath: (path: string) => void;
+  /** Comparer ce document avec une autre version. */
+  onCompare: () => void;
   /** Outils retirés de la barre (préférence) et leur modification. */
   hiddenTools: string[];
   onHiddenToolsChange: (tools: string[]) => void;
@@ -317,6 +320,7 @@ export function DocumentView({
   onProperties,
   protectedView,
   onOpenPath,
+  onCompare,
   hiddenTools,
   onHiddenToolsChange,
   formScripts,
@@ -2519,6 +2523,7 @@ export function DocumentView({
             onPress={() => setProtecting(true)}
             isDisabled={protectedOn}
           />
+          <IconButton label={t("Comparer avec un autre fichier")} icon={<Columns2 size={18} />} onPress={onCompare} />
           <IconButton label={t("Imprimer")} shortcut="Ctrl+P" icon={<Printer size={18} />} onPress={onPrint} />
           <IconButton label={t("Rechercher")} shortcut="Ctrl+F" icon={<Search size={18} />} onPress={openFind} />
           <IconButton label={t("Propriétés du document")} shortcut="Ctrl+D" icon={<Info size={18} />} onPress={onProperties} />

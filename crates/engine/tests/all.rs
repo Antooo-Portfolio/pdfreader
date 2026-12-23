@@ -5,6 +5,7 @@ mod common;
 
 mod annotations;
 mod clean;
+mod compare;
 mod compress;
 mod detect;
 mod export;
