@@ -1118,7 +1118,7 @@ en ne réécrivant que le passage concerné, par lopdf, puis le document est rel
 
 Pourquoi ne pas passer par PDFium : quand il réécrit un contenu dont un objet existant a changé, il
 garde les rognages mais perd les dégradés (`sh`) et les images en ligne (vérifié par un essai).
-Conséquence connue pour des outils déjà livrés, à corriger dans un lot à part : « Modifier le
+Conséquence connue pour des outils déjà livrés (corrigée le 2026-12-23) : « Modifier le
 texte », le caviardage et le retrait du texte caché (nettoyage).
 
 Interface : bouton « Images » ; images de la page encadrées ; clic pour choisir, glisser, poignées,
@@ -1135,3 +1135,42 @@ le texte.
 | ID | date | état | manque | plus dur que prévu |
 | --- | --- | --- | --- | --- |
 | Ajouter / remplacer / supprimer des images | 2026-12-22 | fait | image d'un groupe qui contient autre chose ; document protégé par mot de passe refusé | PDFium perd dégradés et images en ligne en réécrivant une page |
+
+## Phase 2 — contenu préservé (2026-12-23)
+
+Branche `phase2-keep-content`. « Modifier le texte », le caviardage et le retrait du texte caché
+faisaient réécrire la page par PDFium, qui y perdait les dégradés, les motifs et les images en ligne.
+Présent dans la 0.8.0 et avant.
+
+Moteur : `surgery.rs` numérote chaque dessin (contenu marqué) dans une copie temporaire ; PDFium lit
+cette copie et dit quel objet vient de quels octets ; seuls ces octets changent dans le vrai contenu.
+- Texte retiré : la suite de la ligne est recalée d'après des positions mesurées par des sondes.
+- Nouveau texte : codes de caractères demandés à PDFium, écrits à la place des anciens. Police proche
+  si besoin : ajout pur, dans un flux à part.
+- Groupe (XObject) touché par un caviardage : copié pour cette page, plus déballé.
+- Les flux d'une page restent séparés après une modification d'image : retirer ensuite un texte ajouté
+  par PDFReader ne réécrit que son propre flux.
+
+Purge du caviardage : elle trie aussi les ressources héritées de l'arbre des pages et celles rangées
+par référence, où l'objet d'origine serait resté avec la nouvelle méthode (la 0.8.0 n'a pas ce défaut :
+essayé).
+
+Texte de remplacement (`ActualText`, `Alt`, `E`, dans le contenu et dans l'arbre de structure) : retiré
+avec le dessin qu'il décrit. Défaut de la 0.8.0, essayé sur son code : après un caviardage, la
+description rangée dans l'arbre de structure d'un PDF balisé restait dans le fichier. Le caviardage lit
+désormais les lettres dessinées, pas leur texte de remplacement.
+
+Documents protégés ou de plus de 128 Mo : « Modifier le texte » passe encore par PDFium, après un
+essai sur une copie de la page ; refusé, avec un message, si le reste de la page en souffrirait.
+
+Tests : `redactleak.rs` (image et texte caviardés absents du fichier, où que soient rangées les
+ressources et les descriptions) ; `keepcontent.rs` (page avec dégradé, motif, masque, image en ligne, groupe et textes
+enchaînés ; un témoin vérifie que PDFium l'abîme bien) et `keepcorpus.rs` (corpus sauf le fichier de
+2 Go et les documents chiffrés, deux premières pages) : aucun pixel nettement changé hors de la ligne
+ou de la zone. Trois passages verts du scénario (23 parties). Essai réel (souris) sur une page à
+dégradé, motif et image en ligne : ligne modifiée, nom caviardé, enregistré ; page intacte ailleurs, mots
+retirés absents du fichier (pypdf, pikepdf).
+
+| ID | date | état | manque | plus dur que prévu |
+| --- | --- | --- | --- | --- |
+| Contenu préservé (texte, caviardage, texte caché) | 2026-12-23 | fait | texte caché dans un groupe non retiré | PDFium ne dit pas d'où vient un objet : il a fallu numéroter les dessins |

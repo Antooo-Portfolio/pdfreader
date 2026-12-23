@@ -1422,7 +1422,7 @@ export function DocumentView({
         if (!r.keptFont) toast({ tone: "info", message: t("La police d'origine ne contient pas certains de ces caractères : une police proche a été utilisée.") });
       } catch (e) {
         const m = String(e);
-        toast({ tone: "error", message: m.includes("stale") ? t("La page a changé entre-temps : cliquez de nouveau sur la ligne.") : t("Le texte n'a pas pu être modifié ({detail}).", { detail: m }) });
+        toast({ tone: "error", message: m.includes("stale") ? t("La page a changé entre-temps : cliquez de nouveau sur la ligne.") : m.includes("page_fragile") ? t("Rien n'a été modifié : dans un document protégé ou très gros, changer ce texte abîmerait d'autres éléments de la page (dégradés, images).") : t("Le texte n'a pas pu être modifié ({detail}).", { detail: m }) });
         void loadEditLines(l.page);
       }
     },

@@ -96,8 +96,47 @@ pub struct Draw {
     pub level: usize,
 }
 
+/// Ce que dessine un opérateur.
+#[derive(Debug, PartialEq)]
+pub enum Kind {
+    /// Dernier octet de l'opérateur : `j` (Tj), `J` (TJ), `'` ou `"`.
+    Text(u8),
+    /// Début du tracé, et s'il pose aussi une découpe.
+    Path { from: Option<usize>, clip: bool },
+    Shading,
+    /// XObject nommé, ou image en ligne (sans nom).
+    Object(Option<Vec<u8>>),
+}
+
+/// Opérateur qui dessine, opérandes comprises (sauf pour un tracé : l'opérateur seul).
+#[derive(Debug)]
+pub struct Op {
+    pub kind: Kind,
+    pub start: usize,
+    pub end: usize,
+    pub ctm: Matrix,
+    /// Bloc de texte qui le contient : position du BT et matrice à cet endroit.
+    pub block: Option<(usize, Matrix)>,
+    /// Opérandes numériques.
+    pub args: Vec<f64>,
+    /// Contenus marqués qui l'entourent (rangs dans [`Scan::marks`]).
+    pub marks: Vec<usize>,
+}
+
+/// Début d'un contenu marqué avec propriétés (« /Nom propriétés BDC »).
+#[derive(Debug)]
+pub struct Mark {
+    pub start: usize,
+    pub end: usize,
+    /// Noms donnés en opérandes : l'étiquette, puis celui des propriétés si elles sont rangées à part.
+    pub names: Vec<Vec<u8>>,
+}
+
 #[derive(Debug)]
 pub struct Scan {
+    /// Tous les dessins, dans l'ordre.
+    pub ops: Vec<Op>,
+    pub marks: Vec<Mark>,
     pub levels: Vec<Level>,
     pub draws: Vec<Draw>,
     /// Niveaux restés ouverts à la fin.
@@ -286,11 +325,23 @@ impl Lexer<'_> {
 /// Parcourt un flux de contenu. Les « Q » en trop (sans « q ») sont effacés de `s` : PDFium les
 /// ignore, mais ils fermeraient un niveau que l'appelant ajouterait autour de la page.
 pub fn scan(s: &mut [u8]) -> Scan {
-    let mut levels = vec![Level { parent: None, start: 0, end: None, ctm: IDENTITY, paints: 0, clips: Vec::new(), state: Vec::new() }];
+    scan_from(s, IDENTITY)
+}
+
+/// Comme [`scan`], avec une matrice de départ (celle d'un groupe).
+pub fn scan_from(s: &mut [u8], ctm: Matrix) -> Scan {
+    let mut ops = Vec::new();
+    let mut block = None;
+    let mut path_from: Option<usize> = None;
+    let mut marks = Vec::new();
+    // Contenus marqués ouverts ; sans propriétés : None.
+    let mut inside: Vec<Option<usize>> = Vec::new();
+    let mut names: Vec<Vec<u8>> = Vec::new();
+    let mut levels = vec![Level { parent: None, start: 0, end: None, ctm, paints: 0, clips: Vec::new(), state: Vec::new() }];
     let mut draws = Vec::new();
     let mut extra: Vec<usize> = Vec::new();
     let mut cur = 0usize;
-    let mut ctm = IDENTITY;
+    let mut ctm = ctm;
     let mut stack: Vec<Matrix> = Vec::new();
     let mut nums: Vec<f64> = Vec::new();
     let mut name: Option<Vec<u8>> = None;
@@ -306,7 +357,10 @@ pub fn scan(s: &mut [u8]) -> Scan {
                 first.get_or_insert(start);
                 match t {
                     Tok::Num(v) => nums.push(v),
-                    Tok::Name(n) => name = Some(n),
+                    Tok::Name(n) => {
+                        names.push(n.clone());
+                        name = Some(n);
+                    }
                     _ => {}
                 }
                 continue;
@@ -315,7 +369,12 @@ pub fn scan(s: &mut [u8]) -> Scan {
         let from = first.take().unwrap_or(start);
         let args = std::mem::take(&mut nums);
         let arg_name = name.take();
+        let arg_names = std::mem::take(&mut names);
         let mut paint = false;
+        let mut kind = None;
+        if matches!(op.as_slice(), b"m" | b"l" | b"c" | b"v" | b"y" | b"re") {
+            path_from.get_or_insert(from);
+        }
         let mut end_path = false;
         match op.as_slice() {
             b"q" => {
@@ -356,22 +415,47 @@ pub fn scan(s: &mut [u8]) -> Scan {
             b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" | b"S" | b"s" => {
                 paint = true;
                 end_path = true;
+                kind = Some((start, Kind::Path { from: path_from, clip }));
             }
-            b"sh" | b"Tj" | b"TJ" | b"'" | b"\"" => paint = true,
+            b"BMC" => inside.push(None),
+            b"BDC" => {
+                inside.push(Some(marks.len()));
+                marks.push(Mark { start: from, end: lx.at, names: arg_names });
+            }
+            b"EMC" => {
+                inside.pop();
+            }
+            b"BT" => block = Some((from, ctm)),
+            b"ET" => block = None,
+            b"sh" => {
+                paint = true;
+                kind = Some((from, Kind::Shading));
+            }
+            b"Tj" | b"TJ" | b"'" | b"\"" => {
+                paint = true;
+                kind = Some((from, Kind::Text(op[op.len() - 1])));
+            }
             b"Do" => {
                 paint = true;
-                draws.push(Draw { start: from, end: lx.at, name: Some(arg_name.unwrap_or_default()), ctm, level: cur });
+                let name = arg_name.unwrap_or_default();
+                kind = Some((from, Kind::Object(Some(name.clone()))));
+                draws.push(Draw { start: from, end: lx.at, name: Some(name), ctm, level: cur });
             }
             b"BI" => {
                 if !lx.inline_image() {
                     break;
                 }
                 paint = true;
+                kind = Some((from, Kind::Object(None)));
                 draws.push(Draw { start: from, end: lx.at, name: None, ctm, level: cur });
             }
             _ => {}
         }
+        if let Some((start, kind)) = kind {
+            ops.push(Op { kind, start, end: lx.at, ctm, block, args, marks: inside.iter().flatten().copied().collect() });
+        }
         if end_path {
+            path_from = None;
             if clip {
                 levels[cur].clips.push((start, path));
             }
@@ -389,7 +473,7 @@ pub fn scan(s: &mut [u8]) -> Scan {
     for at in extra {
         s[at] = b' ';
     }
-    Scan { levels, draws, open: stack.len() }
+    Scan { ops, marks, levels, draws, open: stack.len() }
 }
 
 #[cfg(test)]
@@ -403,6 +487,7 @@ mod tests {
         assert_eq!(s[0], b' ');
         assert_eq!(r.open, 1);
         assert_eq!(r.draws.len(), 2);
+        assert_eq!(r.ops.iter().map(|o| &o.kind).collect::<Vec<_>>(), [&Kind::Object(Some(b"Im1".to_vec())), &Kind::Text(b'j'), &Kind::Object(None)]);
         let d = &r.draws[0];
         assert_eq!(d.name.as_deref(), Some(&b"Im1"[..]));
         assert_eq!(&s[d.start..d.end], b"/Im#31 Do");

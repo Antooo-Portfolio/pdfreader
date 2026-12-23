@@ -219,6 +219,7 @@ impl Request {
             | Redact { .. }
             | EditLink { .. }
             | PageImages { .. }
+            | TextEdit { .. }
             | ExtractPages { .. }
             | SplitPages { .. }
             | ExportImage { .. }

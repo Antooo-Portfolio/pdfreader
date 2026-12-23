@@ -11,11 +11,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use image::{ImageDecoder, ImageFormat, ImageReader, metadata::Orientation};
-use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
+use lopdf::{Dictionary, Document, Object, Stream};
 use pdfium_render::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::Frame;
+use crate::surgery::{Parts, dict_at, resources};
 use crate::content::{self, Matrix, Scan, bbox, cm, invert, mul, scan};
 
 const IMAGE_OBJECT: i32 = 3;
@@ -186,7 +187,7 @@ fn jpeg_components(b: &[u8]) -> Option<u8> {
     }
 }
 
-fn xobject(w: u32, h: u32, space: &str, data: Vec<u8>) -> Stream {
+pub(crate) fn xobject(w: u32, h: u32, space: &str, data: Vec<u8>) -> Stream {
     let mut d = Dictionary::new();
     d.set("Type", Object::Name(b"XObject".to_vec()));
     d.set("Subtype", Object::Name(b"Image".to_vec()));
@@ -266,53 +267,6 @@ fn load(path: &Path) -> Result<Picture> {
 
 /* ---------------------------------------------------------------- page (lopdf) */
 
-/// Dictionnaire (copie) désigné par une valeur, directe ou par référence.
-fn dict_at(doc: &Document, o: Option<&Object>) -> Option<Dictionary> {
-    match o? {
-        Object::Dictionary(d) => Some(d.clone()),
-        Object::Reference(r) => doc.get_dictionary(*r).ok().cloned(),
-        _ => None,
-    }
-}
-
-/// Ressources de la page (héritées comprises), copiées : la page aura les siennes.
-fn resources(doc: &Document, page: ObjectId) -> Dictionary {
-    let mut id = page;
-    for _ in 0..64 {
-        let Ok(d) = doc.get_dictionary(id) else { break };
-        if let Some(r) = dict_at(doc, d.get(b"Resources").ok()) {
-            return r;
-        }
-        match d.get(b"Parent").and_then(|p| p.as_reference()) {
-            Ok(p) => id = p,
-            Err(_) => break,
-        }
-    }
-    Dictionary::new()
-}
-
-/// Contenu décodé de la page (flux mis bout à bout).
-fn page_content(doc: &Document, page: ObjectId) -> Result<Vec<u8>> {
-    let mut ids: Vec<Object> = match doc.get_dictionary(page)?.get(b"Contents") {
-        Ok(Object::Array(a)) => a.clone(),
-        Ok(o) => vec![o.clone()],
-        Err(_) => Vec::new(),
-    };
-    if let [Object::Reference(r)] = ids[..]
-        && let Ok(Object::Array(a)) = doc.get_object(r)
-    {
-        ids = a.clone();
-    }
-    let mut out = Vec::new();
-    for o in ids {
-        let Ok(r) = o.as_reference() else { continue };
-        let Ok(s) = doc.get_object(r).and_then(|o| o.as_stream()) else { continue };
-        out.extend(s.decompressed_content().context("contenu de la page illisible")?);
-        out.push(b'\n');
-    }
-    Ok(out)
-}
-
 fn splice(s: &[u8], from: usize, to: usize, with: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(s.len() + with.len());
     out.extend_from_slice(&s[..from]);
@@ -324,21 +278,8 @@ fn splice(s: &[u8], from: usize, to: usize, with: &str) -> Vec<u8> {
 /// Ajoute `text` après le contenu, dans l'état de départ de la page.
 fn append(s: &[u8], sc: &Scan, text: &str) -> Vec<u8> {
     let root = &sc.levels[0];
-    let mut out = Vec::with_capacity(s.len() + text.len() + 16);
     let neutral = sc.open == 0 && root.state.is_empty() && root.clips.is_empty();
-    if !neutral {
-        out.extend_from_slice(b"q\n");
-    }
-    out.extend_from_slice(s);
-    if !neutral {
-        for _ in 0..=sc.open {
-            out.extend_from_slice(b"\nQ");
-        }
-    }
-    out.push(b'\n');
-    out.extend_from_slice(text.as_bytes());
-    out.push(b'\n');
-    out
+    crate::surgery::appended(s, (!neutral).then_some(sc.open), text)
 }
 
 /// Déplace le dessin `i` (avec sa propre découpe) par la transformation `delta` du contenu ;
@@ -420,7 +361,8 @@ pub fn apply(plain: &[u8], page: i32, frame: &Frame, images: &[PageImage], op: &
     let pid = usize::try_from(page).ok().and_then(|p| doc.get_pages().into_values().nth(p)).context("bad_page")?;
     let mut res = resources(&doc, pid);
     let mut xobjects = dict_at(&doc, res.get(b"XObject").ok()).unwrap_or_default();
-    let mut s = page_content(&doc, pid)?;
+    let parts = Parts::read(&doc, pid)?;
+    let mut s = parts.joined();
     let sc = scan(&mut s);
 
     let view = frame.matrix();
@@ -526,12 +468,8 @@ pub fn apply(plain: &[u8], page: i32, frame: &Frame, images: &[PageImage], op: &
         xobjects.remove(&n);
     }
     res.set("XObject", Object::Dictionary(xobjects));
-    let mut stream = Stream::new(Dictionary::new(), out);
-    let _ = stream.compress();
-    let cid = doc.add_object(Object::Stream(stream));
-    let d = doc.get_dictionary_mut(pid)?;
-    d.set("Resources", Object::Dictionary(res));
-    d.set("Contents", Object::Reference(cid));
+    parts.write(&mut doc, pid, &out)?;
+    doc.get_dictionary_mut(pid)?.set("Resources", Object::Dictionary(res));
     doc.prune_objects();
     let mut bytes = Vec::new();
     doc.save_to(&mut bytes).context("écriture du document")?;

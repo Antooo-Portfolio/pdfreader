@@ -10,20 +10,23 @@
 //!   sont gardés (le rectangle les recouvre).
 //! - Commentaires, liens et champs de formulaire touchés : retirés, avec leurs fenêtres et leurs
 //!   réponses ; la valeur d'un champ retiré est effacée.
-//! - Contenu des objets de formulaire (XObject) : traité comme celui de la page.
+//! - Contenu des objets de formulaire (XObject) : traité comme celui de la page, dans une copie.
+//!
+//! Seuls les dessins touchés changent (voir `surgery`) : dégradés, motifs et masques sont gardés.
 //!
 //! Le document caviardé passe ensuite par `purge` : les ressources que plus aucun contenu
 //! n'utilise (ancienne image, ancien flux) et les objets que plus rien ne référence sont retirés,
 //! pour que rien de ce qui a été caviardé ne reste dans le fichier enregistré.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use anyhow::{Context, Result, bail};
-use lopdf::{Dictionary, Document, Object, ObjectId};
+use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 use pdfium_render::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::pagetext::{Family, FontCache, TextStyle};
+use crate::surgery::{self, Surgeon};
 
 const TEXT: i32 = 1;
 const PATH: i32 = 2;
@@ -130,10 +133,6 @@ impl M {
         }
         out
     }
-    fn fs(&self) -> FS_MATRIX {
-        let [a, b, c, d, e, f] = self.0;
-        FS_MATRIX { a, b, c, d, e, f }
-    }
 }
 
 fn bounds(b: &dyn PdfiumLibraryBindings, obj: FPDF_PAGEOBJECT) -> R {
@@ -143,6 +142,7 @@ fn bounds(b: &dyn PdfiumLibraryBindings, obj: FPDF_PAGEOBJECT) -> R {
 }
 
 /// Caractère du calque de texte de la page (coordonnées de la page).
+#[derive(Clone)]
 struct Ch {
     c: char,
     rect: R,
@@ -152,159 +152,210 @@ struct Ch {
     removed: bool,
 }
 
-/// Où se trouve un objet : directement dans la page, ou dans un objet de formulaire.
-#[derive(Clone, Copy)]
-enum Holder {
-    Page,
-    Form(FPDF_PAGEOBJECT),
+/// Mot gardé, à reposer en texte invisible.
+struct Word {
+    chars: Vec<Ch>,
+    /// Venu d'un OCR.
+    ocr: bool,
+    /// Suivi d'une espace.
+    space: bool,
 }
 
+/// Image qui remplace un dessin, et sa place dans le repère du flux.
+struct Swap {
+    op: usize,
+    image: Stream,
+    mask: Option<Stream>,
+    place: M,
+}
+
+/// Travail sur une page : lu dans la copie numérotée, puis fait dans le vrai contenu.
 struct Ctx<'a> {
     b: &'a dyn PdfiumLibraryBindings,
     doc: FPDF_DOCUMENT,
     page: FPDF_PAGE,
-    zones: Vec<R>,
+    zones: &'a [R],
     chars: HashMap<usize, Vec<Ch>>,
-    report: RedactReport,
-    /// Objets à insérer dans la page après le parcours : (index, objet).
-    inserts: Vec<(usize, FPDF_PAGEOBJECT)>,
-    /// Mots gardés à reposer en texte invisible : (caractères, objet d'origine, venu d'un OCR,
-    /// suivi d'une espace).
-    words: Vec<(Vec<usize>, usize, bool, bool)>,
+    work: &'a mut Work,
 }
 
-/// Caviarde une page : `rects` en points PDF depuis le bas à gauche de la page affichée (gauche,
-/// bas, droite, haut), recouverts de `fill`.
-pub fn apply(doc: &PdfDocument, page: &PdfPage, fonts: &mut FontCache, rects: &[[f32; 4]], fill: [u8; 3]) -> Result<RedactReport> {
+#[derive(Default)]
+struct Work {
+    report: RedactReport,
+    texts: Vec<usize>,
+    removed: Vec<usize>,
+    swaps: Vec<Swap>,
+}
+
+fn op_of(b: &dyn PdfiumLibraryBindings, obj: FPDF_PAGEOBJECT) -> Result<usize> {
+    surgery::op_of(b, obj).context("dessin introuvable dans le contenu de la page")
+}
+
+/// Caviarde les pages d'un PDF en clair : pour chacune, `areas` donne son index et ses rectangles en
+/// points PDF depuis le bas à gauche de la page affichée (gauche, bas, droite, haut), recouverts de
+/// `fill`. Seuls les dessins touchés changent ; le reste de la page garde ses octets. Le résultat
+/// doit encore passer par [`purge`].
+pub fn apply(pdfium: &Pdfium, plain: &[u8], areas: &[(i32, Vec<[f32; 4]>)], fill: [u8; 3]) -> Result<(Vec<u8>, RedactReport)> {
     let b = raw_bindings();
-    let frame = crate::Frame::of(page);
-    let zones: Vec<R> = rects
-        .iter()
-        .map(|&[x0, y0, x1, y1]| {
+    let load = |bytes: Vec<u8>| pdfium.load_pdf_from_byte_vec(bytes, None).map_err(|e| anyhow::anyhow!("{e:?}"));
+    let doc = load(plain.to_vec())?;
+    let mut zones: BTreeMap<i32, Vec<R>> = BTreeMap::new();
+    for (index, rects) in areas {
+        let frame = crate::Frame::of(&doc.pages().get(*index)?);
+        let list = rects.iter().map(|&[x0, y0, x1, y1]| {
             let (l, bt, r, t) = frame.rect_to_content(x0, y0, x1, y1);
             R::new(l, bt, r, t)
-        })
-        .filter(|z| z.r - z.l > 0.01 && z.t - z.b > 0.01)
-        .collect();
+        });
+        zones.entry(*index).or_default().extend(list.filter(|z| z.r - z.l > 0.01 && z.t - z.b > 0.01));
+    }
+    drop(doc);
+    zones.retain(|_, z| !z.is_empty());
     if zones.is_empty() {
-        return Ok(RedactReport::default());
+        return Ok((plain.to_vec(), RedactReport::default()));
     }
-    let h = page.raw_handle();
-    // Formulaires (XObject) touchés : déballés dans la page, leurs objets à leur place. Le flux
-    // d'origine n'est plus employé par cette page (il reste à une autre page qui l'emploie).
-    for _ in 0..8 {
-        let mut unpacked = false;
-        let count = unsafe { b.FPDFPage_CountObjects(h) };
-        for idx in (0..count).rev() {
-            let obj = unsafe { b.FPDFPage_GetObject(h, idx) };
-            if !obj.is_null() && unsafe { b.FPDFPageObj_GetType(obj) } == FORM && zones.iter().any(|z| z.intersects(&bounds(b, obj))) {
-                unpack(b, h, idx as usize, obj);
-                unpacked = true;
+    let pages: Vec<i32> = zones.keys().copied().collect();
+    let mut s = Surgeon::open(plain, &pages)?;
+    s.drawn_text = true;
+    // Groupes (XObject) touchés : copiés pour cette page, leur contenu numéroté à son tour. L'original
+    // reste à une autre page qui l'emploie.
+    let mut depth = 0;
+    let doc = loop {
+        let doc = load(s.tagged()?)?;
+        let mut forms = Vec::new();
+        for (index, zones) in &zones {
+            let page = doc.pages().get(*index)?;
+            let h = page.raw_handle();
+            let mut todo: Vec<(FPDF_PAGEOBJECT, M)> = (0..unsafe { b.FPDFPage_CountObjects(h) }).map(|i| (unsafe { b.FPDFPage_GetObject(h, i) }, M::ID)).collect();
+            while let Some((obj, m)) = todo.pop() {
+                if obj.is_null() || unsafe { b.FPDFPageObj_GetType(obj) } != FORM || !zones.iter().any(|z| z.intersects(&m.rect(&bounds(b, obj)))) {
+                    continue;
+                }
+                let k = op_of(b, obj)?;
+                if s.is_open(k) {
+                    let inner = m.after(&M::of(b, obj));
+                    todo.extend((0..unsafe { b.FPDFFormObj_CountObjects(obj) }.max(0)).map(|i| (unsafe { b.FPDFFormObj_GetObject(obj, i as _) }, inner)));
+                } else {
+                    forms.push(k);
+                }
             }
         }
-        if !unpacked {
-            break;
+        if forms.is_empty() {
+            break doc;
         }
-    }
-    let mut ctx = Ctx { b, doc: doc.raw_handle(), page: h, zones, chars: HashMap::new(), report: RedactReport::default(), inserts: Vec::new(), words: Vec::new() };
+        depth += 1;
+        if depth > 32 {
+            bail!("groupes trop imbriqués");
+        }
+        drop(doc);
+        for k in forms {
+            s.open_form(k)?;
+        }
+    };
 
-    // Calque de texte : chaque caractère, son objet et s'il est touché.
-    let tp = unsafe { b.FPDFText_LoadPage(h) };
-    if !tp.is_null() {
-        let n = unsafe { b.FPDFText_CountChars(tp) };
-        for i in 0..n {
-            let obj = unsafe { b.FPDFText_GetTextObject(tp, i) };
-            if obj.is_null() {
-                continue;
-            }
-            let (mut l, mut r, mut bt, mut t) = (0f64, 0f64, 0f64, 0f64);
-            unsafe { b.FPDFText_GetCharBox(tp, i, &mut l, &mut r, &mut bt, &mut t) };
-            let (mut ox, mut oy) = (0f64, 0f64);
-            unsafe { b.FPDFText_GetCharOrigin(tp, i, &mut ox, &mut oy) };
-            let rect = R::new(l as f32, bt as f32, r as f32, t as f32);
-            let c = char::from_u32(unsafe { b.FPDFText_GetUnicode(tp, i) }).unwrap_or('\u{fffd}');
-            let removed = ctx.zones.iter().any(|z| hit(z, &rect));
-            let angle = unsafe { b.FPDFText_GetCharAngle(tp, i) };
-            ctx.chars.entry(obj as usize).or_default().push(Ch { c, rect, origin: (ox as f32, oy as f32), angle: if angle < 0.0 { 0.0 } else { angle }, removed });
+    let mut work = Work::default();
+    let mut words: Vec<(i32, Vec<Word>)> = Vec::new();
+    for (index, zones) in &zones {
+        let page = doc.pages().get(*index)?;
+        let h = page.raw_handle();
+        let mut ctx = Ctx { b, doc: doc.raw_handle(), page: h, zones, chars: characters(b, h, zones), work: &mut work };
+        let mut kept = Vec::new();
+        for i in 0..unsafe { b.FPDFPage_CountObjects(h) } {
+            visit(&mut ctx, unsafe { b.FPDFPage_GetObject(h, i) }, M::ID, &mut kept)?;
         }
-        unsafe { b.FPDFText_ClosePage(tp) };
+        words.push((*index, kept));
+    }
+    drop(doc);
+    // Les textes d'abord : leurs places sont mesurées sur le contenu encore intact.
+    s.remove_text(pdfium, &work.texts, None)?;
+    for k in work.removed {
+        s.remove(k)?;
+    }
+    for w in work.swaps {
+        s.draw_instead(w.op, w.image, w.mask, &w.place.0.map(f64::from))?;
     }
 
-    // Objets de la page, du dernier au premier (les index restent valables).
-    let count = unsafe { b.FPDFPage_CountObjects(h) };
-    for idx in (0..count).rev() {
-        let obj = unsafe { b.FPDFPage_GetObject(h, idx) };
-        if !obj.is_null() {
-            visit(&mut ctx, fonts, Holder::Page, idx as usize, idx as usize, obj, M::ID)?;
-        }
-    }
-    let Ctx { inserts, words, chars, mut report, zones, .. } = ctx;
-    // Les images de remplacement prennent la place des objets retirés (de la fin vers le début).
-    let mut inserts = inserts;
-    inserts.sort_by_key(|(i, _)| std::cmp::Reverse(*i));
-    for (i, obj) in inserts {
-        let n = unsafe { b.FPDFPage_CountObjects(h) } as usize;
-        if unsafe { b.FPDFPage_InsertObjectAtIndex(h, obj, i.min(n)) } == 0 {
-            unsafe { b.FPDFPage_InsertObject(h, obj) };
-        }
-    }
-    // Mots gardés : texte invisible, cherchable et sélectionnable.
-    for (word, owner, ocr, space) in &words {
-        if let Some(list) = chars.get(owner) {
-            let chs: Vec<&Ch> = word.iter().map(|&k| &list[k]).collect();
-            if let Some(obj) = invisible_word(doc, fonts, &chs, *space)? {
+    // Ajouts purs, dans un flux à part : mots gardés et rectangles pleins ; annotations retirées.
+    let doc = load(s.finish()?)?;
+    let mut fonts = FontCache::new();
+    let mut report = work.report;
+    for (index, kept) in &words {
+        let page = doc.pages().get(*index)?;
+        let h = page.raw_handle();
+        for w in kept {
+            if let Some(obj) = invisible_word(&doc, &mut fonts, &w.chars.iter().collect::<Vec<_>>(), w.space)? {
                 unsafe {
-                    if *ocr {
+                    if w.ocr {
                         b.FPDFPageObj_AddMark(obj, crate::ocr::MARK);
                     }
                     b.FPDFPage_InsertObject(h, obj);
                 }
             }
         }
-    }
-    // Rectangles pleins par-dessus.
-    for z in &zones {
-        unsafe {
-            let rect = b.FPDFPageObj_CreateNewRect(z.l, z.b, z.r - z.l, z.t - z.b);
-            b.FPDFPageObj_SetFillColor(rect, fill[0] as _, fill[1] as _, fill[2] as _, 255);
-            b.FPDFPath_SetDrawMode(rect, 1, 0);
-            b.FPDFPage_InsertObject(h, rect);
+        for z in &zones[index] {
+            unsafe {
+                let rect = b.FPDFPageObj_CreateNewRect(z.l, z.b, z.r - z.l, z.t - z.b);
+                b.FPDFPageObj_SetFillColor(rect, fill[0] as _, fill[1] as _, fill[2] as _, 255);
+                b.FPDFPath_SetDrawMode(rect, 1, 0);
+                b.FPDFPage_InsertObject(h, rect);
+            }
+        }
+        report.annotations += annotations(b, h, &zones[index]);
+        if unsafe { b.FPDFPage_GenerateContent(h) } == 0 {
+            bail!("contenu de la page non régénéré");
         }
     }
-    report.annotations = annotations(b, h, &zones);
-    if unsafe { b.FPDFPage_GenerateContent(h) } == 0 {
-        bail!("contenu de la page non régénéré");
-    }
-    Ok(report)
+    Ok((doc.save_to_bytes().map_err(|e| anyhow::anyhow!("{e:?}"))?, report))
 }
 
-/// Un objet (de la page ou d'un formulaire) : `index` dans son conteneur, `page_index` place de
-/// l'objet de premier niveau dans la page, `m` matrice du conteneur vers la page.
-fn visit(ctx: &mut Ctx, fonts: &mut FontCache, holder: Holder, index: usize, page_index: usize, obj: FPDF_PAGEOBJECT, m: M) -> Result<()> {
+/// Calque de texte : chaque caractère, rangé par objet, et s'il est touché.
+fn characters(b: &dyn PdfiumLibraryBindings, page: FPDF_PAGE, zones: &[R]) -> HashMap<usize, Vec<Ch>> {
+    let mut chars: HashMap<usize, Vec<Ch>> = HashMap::new();
+    let tp = unsafe { b.FPDFText_LoadPage(page) };
+    if tp.is_null() {
+        return chars;
+    }
+    for i in 0..unsafe { b.FPDFText_CountChars(tp) } {
+        let obj = unsafe { b.FPDFText_GetTextObject(tp, i) };
+        if obj.is_null() {
+            continue;
+        }
+        let (mut l, mut r, mut bt, mut t) = (0f64, 0f64, 0f64, 0f64);
+        unsafe { b.FPDFText_GetCharBox(tp, i, &mut l, &mut r, &mut bt, &mut t) };
+        let (mut ox, mut oy) = (0f64, 0f64);
+        unsafe { b.FPDFText_GetCharOrigin(tp, i, &mut ox, &mut oy) };
+        let rect = R::new(l as f32, bt as f32, r as f32, t as f32);
+        let c = char::from_u32(unsafe { b.FPDFText_GetUnicode(tp, i) }).unwrap_or('\u{fffd}');
+        let angle = unsafe { b.FPDFText_GetCharAngle(tp, i) };
+        chars.entry(obj as usize).or_default().push(Ch { c, rect, origin: (ox as f32, oy as f32), angle: angle.max(0.0), removed: zones.iter().any(|z| hit(z, &rect)) });
+    }
+    unsafe { b.FPDFText_ClosePage(tp) };
+    chars
+}
+
+/// Un objet de la page ou d'un groupe ; `m` : matrice de son conteneur vers la page.
+fn visit(ctx: &mut Ctx, obj: FPDF_PAGEOBJECT, m: M, words: &mut Vec<Word>) -> Result<()> {
     let b = ctx.b;
-    let kind = unsafe { b.FPDFPageObj_GetType(obj) };
+    if obj.is_null() {
+        return Ok(());
+    }
     let local = bounds(b, obj);
     let area = m.rect(&local);
     if !ctx.zones.iter().any(|z| z.intersects(&area)) {
         return Ok(());
     }
-    match kind {
-        TEXT => text(ctx, fonts, holder, index, page_index, obj, m, local)?,
-        IMAGE => image(ctx, holder, index, page_index, obj, m, local)?,
+    match unsafe { b.FPDFPageObj_GetType(obj) } {
+        TEXT => text(ctx, obj, m, local, words)?,
+        IMAGE => image(ctx, obj, m, local)?,
         PATH | SHADING => {
             if ctx.zones.iter().any(|z| z.contains(&area)) {
-                remove(b, ctx.page, holder, obj);
-                ctx.report.paths += 1;
+                ctx.work.removed.push(op_of(b, obj)?);
+                ctx.work.report.paths += 1;
             }
         }
         FORM => {
             let inner = m.after(&M::of(b, obj));
-            let n = unsafe { b.FPDFFormObj_CountObjects(obj) };
-            for i in (0..n.max(0)).rev() {
-                let child = unsafe { b.FPDFFormObj_GetObject(obj, i as _) };
-                if !child.is_null() {
-                    visit(ctx, fonts, Holder::Form(obj), i as usize, page_index, child, inner)?;
-                }
+            for i in 0..unsafe { b.FPDFFormObj_CountObjects(obj) }.max(0) {
+                visit(ctx, unsafe { b.FPDFFormObj_GetObject(obj, i as _) }, inner, words)?;
             }
         }
         _ => {}
@@ -312,118 +363,93 @@ fn visit(ctx: &mut Ctx, fonts: &mut FontCache, holder: Holder, index: usize, pag
     Ok(())
 }
 
-/// Sort les objets d'un formulaire dans la page (même place, même aspect) et retire le formulaire.
-fn unpack(b: &dyn PdfiumLibraryBindings, page: FPDF_PAGE, idx: usize, form: FPDF_PAGEOBJECT) {
-    let m = M::of(b, form);
-    let n = unsafe { b.FPDFFormObj_CountObjects(form) }.max(0);
-    let children: Vec<FPDF_PAGEOBJECT> = (0..n).map(|i| unsafe { b.FPDFFormObj_GetObject(form, i as _) }).filter(|c| !c.is_null()).collect();
-    let [a, bb, c, d, e, f] = m.0;
-    for (k, child) in children.into_iter().enumerate() {
-        unsafe {
-            if b.FPDFFormObj_RemoveObject(form, child) == 0 {
-                continue;
-            }
-            b.FPDFPageObj_Transform(child, a as f64, bb as f64, c as f64, d as f64, e as f64, f as f64);
-            if b.FPDFPage_InsertObjectAtIndex(page, child, idx + 1 + k) == 0 {
-                b.FPDFPage_InsertObject(page, child);
-            }
-        }
-    }
-    unsafe {
-        if b.FPDFPage_RemoveObject(page, form) != 0 {
-            b.FPDFPageObj_Destroy(form);
-        }
-    }
+/// Pixels RVBA (haut en premier) → image PDF, avec son masque si elle n'est pas opaque.
+fn picture(w: usize, h: usize, rgba: &[u8]) -> (Stream, Option<Stream>) {
+    let flate = |space: &str, data: Vec<u8>| {
+        let mut s = crate::pageimages::xobject(w as u32, h as u32, space, data);
+        let _ = s.compress();
+        s
+    };
+    let color = flate("DeviceRGB", rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect());
+    let mask = rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 255).then(|| flate("DeviceGray", rgba.as_chunks::<4>().0.iter().map(|p| p[3]).collect()));
+    (color, mask)
 }
 
-fn remove(b: &dyn PdfiumLibraryBindings, page: FPDF_PAGE, holder: Holder, obj: FPDF_PAGEOBJECT) {
-    unsafe {
-        let ok = match holder {
-            Holder::Page => b.FPDFPage_RemoveObject(page, obj),
-            Holder::Form(f) => b.FPDFFormObj_RemoveObject(f, obj),
-        };
-        if ok != 0 {
-            b.FPDFPageObj_Destroy(obj);
+/// Pixels d'une image de PDFium, en RVBA ; l'image est libérée.
+fn pixels(b: &dyn PdfiumLibraryBindings, bm: FPDF_BITMAP) -> (usize, usize, Vec<u8>) {
+    let (w, h) = unsafe { (b.FPDFBitmap_GetWidth(bm).max(0) as usize, b.FPDFBitmap_GetHeight(bm).max(0) as usize) };
+    // 1 : gris, 2 : BVR, 3 : BVR et un octet libre, 4 : BVRA.
+    let format = unsafe { b.FPDFBitmap_GetFormat(bm) };
+    let bpp = match format {
+        1 => 1,
+        2 => 3,
+        _ => 4,
+    };
+    let stride = unsafe { b.FPDFBitmap_GetStride(bm) } as usize;
+    let buf = unsafe { std::slice::from_raw_parts(b.FPDFBitmap_GetBuffer(bm) as *const u8, stride * h) };
+    let mut out = Vec::with_capacity(w * h * 4);
+    for row in buf.chunks(stride.max(1)).take(h) {
+        for p in row.chunks_exact(bpp).take(w) {
+            out.extend_from_slice(&match format {
+                1 => [p[0], p[0], p[0], 255],
+                2 | 3 => [p[2], p[1], p[0], 255],
+                _ => [p[2], p[1], p[0], p[3]],
+            });
         }
     }
+    unsafe { b.FPDFBitmap_Destroy(bm) };
+    (w, h, out)
 }
 
-/// Place d'un objet de remplacement : à la place de l'objet dans la page, ou juste après l'objet
-/// de formulaire qui le contenait.
-fn slot(holder: Holder, index: usize, page_index: usize) -> usize {
-    match holder {
-        Holder::Page => index,
-        Holder::Form(_) => page_index + 1,
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn text(ctx: &mut Ctx, _fonts: &mut FontCache, holder: Holder, index: usize, page_index: usize, obj: FPDF_PAGEOBJECT, m: M, local: R) -> Result<()> {
+fn text(ctx: &mut Ctx, obj: FPDF_PAGEOBJECT, m: M, local: R, words: &mut Vec<Word>) -> Result<()> {
     let b = ctx.b;
-    let key = obj as usize;
-    let (removed, total) = ctx.chars.get(&key).map(|l| (l.iter().filter(|c| c.removed).count(), l.len())).unwrap_or((0, 0));
+    let list = ctx.chars.remove(&(obj as usize)).unwrap_or_default();
+    let removed = list.iter().filter(|c| c.removed).count();
     // Objet sans caractère connu mais touché : retiré entièrement (on ne sait pas ce qu'il dit).
-    if total > 0 && removed == 0 {
+    if !list.is_empty() && removed == 0 {
         return Ok(());
     }
-    let invisible = unsafe { b.FPDFTextObj_GetTextRenderMode(obj) } == INVISIBLE;
-    let ocr = unsafe { crate::ocr::is_ours(b, obj) };
-    let mut erase: Vec<R> = ctx.zones.clone();
-    if let Some(list) = ctx.chars.get(&key) {
+    let op = op_of(b, obj)?;
+    if unsafe { b.FPDFTextObj_GetTextRenderMode(obj) } != INVISIBLE {
+        let mut erase: Vec<R> = ctx.zones.to_vec();
         erase.extend(list.iter().filter(|c| c.removed).map(|c| c.rect.grow(0.3)));
-    }
-    if !invisible {
-        let bm = unsafe { b.FPDFTextObj_GetRenderedBitmap(ctx.doc, ctx.page, obj, SCALE) };
+        // Dans un groupe agrandi ou réduit, la finesse reste celle de la page.
+        let [a, bb, c, d, ..] = m.0;
+        let scale = SCALE * (a * d - bb * c).abs().sqrt().clamp(0.01, 100.0);
+        let bm = unsafe { b.FPDFTextObj_GetRenderedBitmap(ctx.doc, ctx.page, obj, scale) };
         if !bm.is_null() {
-            let (w, h) = unsafe { (b.FPDFBitmap_GetWidth(bm), b.FPDFBitmap_GetHeight(bm)) };
-            let stride = unsafe { b.FPDFBitmap_GetStride(bm) } as usize;
-            let buf = unsafe { std::slice::from_raw_parts_mut(b.FPDFBitmap_GetBuffer(bm) as *mut u8, stride * h.max(0) as usize) };
-            let mut opaque = false;
-            for y in 0..h.max(0) as usize {
-                for x in 0..w.max(0) as usize {
-                    let o = y * stride + x * 4;
-                    if buf[o + 3] == 0 {
-                        continue;
-                    }
-                    let (px, py) = m.apply(local.l + (x as f32 + 0.5) / SCALE, local.t - (y as f32 + 0.5) / SCALE);
-                    if erase.iter().any(|z| z.has(px, py)) {
-                        buf[o..o + 4].copy_from_slice(&[0, 0, 0, 0]);
-                    } else {
-                        opaque = true;
-                    }
+            let (w, h, mut px) = pixels(b, bm);
+            let mut left = false;
+            for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate().filter(|(_, p)| p[3] != 0) {
+                let (x, y) = m.apply(local.l + ((i % w) as f32 + 0.5) / scale, local.t - ((i / w) as f32 + 0.5) / scale);
+                if erase.iter().any(|z| z.has(x, y)) {
+                    *p = [0; 4];
+                } else {
+                    left = true;
                 }
             }
-            if opaque {
-                let img = unsafe { b.FPDFPageObj_NewImageObj(ctx.doc) };
-                if !img.is_null() && unsafe { b.FPDFImageObj_SetBitmap(std::ptr::null_mut(), 0, img, bm) } != 0 {
-                    let place = m.after(&M([w as f32 / SCALE, 0.0, 0.0, h as f32 / SCALE, local.l, local.t - h as f32 / SCALE]));
-                    unsafe { b.FPDFPageObj_SetMatrix(img, &place.fs()) };
-                    ctx.inserts.push((slot(holder, index, page_index), img));
-                } else if !img.is_null() {
-                    unsafe { b.FPDFPageObj_Destroy(img) };
-                }
+            if left {
+                let (image, mask) = picture(w, h, &px);
+                let (pw, ph) = (w as f32 / scale, h as f32 / scale);
+                ctx.work.swaps.push(Swap { op, image, mask, place: M([pw, 0.0, 0.0, ph, local.l, local.t - ph]) });
             }
-            unsafe { b.FPDFBitmap_Destroy(bm) };
         }
     }
     // Mots gardés : suites de caractères non retirés, coupées aux espaces et aux caractères retirés.
-    if let Some(list) = ctx.chars.get(&key) {
-        let mut word: Vec<usize> = Vec::new();
-        for (k, c) in list.iter().enumerate() {
-            if c.removed || c.c.is_whitespace() || c.c.is_control() {
-                if !word.is_empty() {
-                    ctx.words.push((std::mem::take(&mut word), key, ocr, true));
-                }
-            } else {
-                word.push(k);
-            }
-        }
-        if !word.is_empty() {
-            ctx.words.push((word, key, ocr, false));
+    let ocr = unsafe { crate::ocr::is_ours(b, obj) };
+    let mut word: Vec<Ch> = Vec::new();
+    ctx.work.report.chars += removed.max(1);
+    for c in list {
+        if !(c.removed || c.c.is_whitespace() || c.c.is_control()) {
+            word.push(c);
+        } else if !word.is_empty() {
+            words.push(Word { chars: std::mem::take(&mut word), ocr, space: true });
         }
     }
-    ctx.report.chars += if total == 0 { 1 } else { removed };
-    remove(b, ctx.page, holder, obj);
+    if !word.is_empty() {
+        words.push(Word { chars: word, ocr, space: false });
+    }
+    ctx.work.texts.push(op);
     Ok(())
 }
 
@@ -473,72 +499,31 @@ fn invisible_word(doc: &PdfDocument, fonts: &mut FontCache, chs: &[&Ch], space: 
     Ok(Some(obj))
 }
 
-fn image(ctx: &mut Ctx, holder: Holder, index: usize, page_index: usize, obj: FPDF_PAGEOBJECT, m: M, local: R) -> Result<()> {
+fn image(ctx: &mut Ctx, obj: FPDF_PAGEOBJECT, m: M, local: R) -> Result<()> {
     let b = ctx.b;
+    let op = op_of(b, obj)?;
     let bm = unsafe { b.FPDFImageObj_GetRenderedBitmap(ctx.doc, ctx.page, obj) };
     if bm.is_null() {
         // Image illisible mais touchée : retirée.
-        remove(b, ctx.page, holder, obj);
-        ctx.report.images += 1;
+        ctx.work.removed.push(op);
+        ctx.work.report.images += 1;
         return Ok(());
     }
-    let (w, h) = unsafe { (b.FPDFBitmap_GetWidth(bm).max(1), b.FPDFBitmap_GetHeight(bm).max(1)) };
-    let format = unsafe { b.FPDFBitmap_GetFormat(bm) };
-    let bpp = match format {
-        1 => 1,
-        2 => 3,
-        _ => 4,
-    };
-    let stride = unsafe { b.FPDFBitmap_GetStride(bm) } as usize;
-    let buf = unsafe { std::slice::from_raw_parts_mut(b.FPDFBitmap_GetBuffer(bm) as *mut u8, stride * h as usize) };
-    let (pw, ph) = ((local.r - local.l) / w as f32, (local.t - local.b) / h as f32);
+    let (w, h, mut px) = pixels(b, bm);
+    let (pw, ph) = ((local.r - local.l) / w.max(1) as f32, (local.t - local.b) / h.max(1) as f32);
     let mut painted = false;
-    for y in 0..h as usize {
-        for x in 0..w as usize {
-            let (px, py) = m.apply(local.l + (x as f32 + 0.5) * pw, local.t - (y as f32 + 0.5) * ph);
-            if ctx.zones.iter().any(|z| z.has(px, py)) {
-                let o = y * stride + x * bpp;
-                match bpp {
-                    1 => buf[o] = 0,
-                    3 => buf[o..o + 3].copy_from_slice(&[0, 0, 0]),
-                    _ => buf[o..o + 4].copy_from_slice(&[0, 0, 0, 255]),
-                }
-                painted = true;
-            }
+    for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = m.apply(local.l + ((i % w) as f32 + 0.5) * pw, local.t - ((i / w) as f32 + 0.5) * ph);
+        if ctx.zones.iter().any(|z| z.has(x, y)) {
+            *p = [0, 0, 0, 255];
+            painted = true;
         }
     }
     if painted {
-        // Image entièrement opaque (scan) : écrite sans masque de transparence.
-        let opaque = bpp == 4 && (0..h as usize).all(|y| (0..w as usize).all(|x| buf[y * stride + x * 4 + 3] == 255));
-        let source = if opaque { unsafe { b.FPDFBitmap_Create(w, h, 0) } } else { std::ptr::null_mut() };
-        if !source.is_null() {
-            let s2 = unsafe { b.FPDFBitmap_GetStride(source) } as usize;
-            let dst = unsafe { std::slice::from_raw_parts_mut(b.FPDFBitmap_GetBuffer(source) as *mut u8, s2 * h as usize) };
-            for y in 0..h as usize {
-                dst[y * s2..y * s2 + w as usize * 4].copy_from_slice(&buf[y * stride..y * stride + w as usize * 4]);
-            }
-        }
-        let used = if source.is_null() { bm } else { source };
-        let img = unsafe { b.FPDFPageObj_NewImageObj(ctx.doc) };
-        let ok = !img.is_null() && unsafe { b.FPDFImageObj_SetBitmap(std::ptr::null_mut(), 0, img, used) } != 0;
-        if !source.is_null() {
-            unsafe { b.FPDFBitmap_Destroy(source) };
-        }
-        if ok {
-            let place = m.after(&M([local.r - local.l, 0.0, 0.0, local.t - local.b, local.l, local.b]));
-            unsafe { b.FPDFPageObj_SetMatrix(img, &place.fs()) };
-            ctx.inserts.push((slot(holder, index, page_index), img));
-            remove(b, ctx.page, holder, obj);
-            ctx.report.images += 1;
-        } else {
-            if !img.is_null() {
-                unsafe { b.FPDFPageObj_Destroy(img) };
-            }
-            unsafe { b.FPDFBitmap_Destroy(bm) };
-            bail!("image non remplacée");
-        }
+        let (image, mask) = picture(w, h, &px);
+        ctx.work.swaps.push(Swap { op, image, mask, place: M([local.r - local.l, 0.0, 0.0, local.t - local.b, local.l, local.b]) });
+        ctx.work.report.images += 1;
     }
-    unsafe { b.FPDFBitmap_Destroy(bm) };
     Ok(())
 }
 
@@ -665,6 +650,7 @@ pub fn purge(plain: &[u8]) -> Result<Vec<u8>> {
         Some(set)
     };
     let pages: Vec<ObjectId> = doc.get_pages().into_values().collect();
+    own_resources(&mut doc, &pages);
     for id in &pages {
         let content = doc.get_page_content(*id);
         let Some(set) = names_in(&content) else { continue };
@@ -700,16 +686,40 @@ pub fn purge(plain: &[u8]) -> Result<Vec<u8>> {
             Res::Direct(owner) => direct.push((owner, set)),
         }
     }
+    let sort = |doc: &Document, mut res: Dictionary, used: &HashSet<Vec<u8>>| {
+        // Catégorie rangée à part (référence) : copiée, pour être triée aussi.
+        for cat in CATEGORIES {
+            if let Ok(Object::Reference(r)) = res.get(cat)
+                && let Ok(d) = doc.get_dictionary(*r)
+            {
+                let d = d.clone();
+                res.set(cat, Object::Dictionary(d));
+            }
+        }
+        prune_resources(&mut res, used);
+        Object::Dictionary(res)
+    };
     for (owner, used) in direct {
+        let Some(res) = (match doc.objects.get(&owner) {
+            Some(Object::Dictionary(d)) => d.get(b"Resources").ok(),
+            Some(Object::Stream(s)) => s.dict.get(b"Resources").ok(),
+            _ => None,
+        })
+        .and_then(|r| r.as_dict().ok())
+        .cloned() else {
+            continue;
+        };
+        let res = sort(&doc, res, &used);
         match doc.objects.get_mut(&owner) {
-            Some(Object::Dictionary(d)) => prune_resources(d.get_mut(b"Resources").ok().and_then(|r| r.as_dict_mut().ok()), &used),
-            Some(Object::Stream(s)) => prune_resources(s.dict.get_mut(b"Resources").ok().and_then(|r| r.as_dict_mut().ok()), &used),
+            Some(Object::Dictionary(d)) => d.set("Resources", res),
+            Some(Object::Stream(s)) => s.dict.set("Resources", res),
             _ => {}
         }
     }
     for (id, used) in shared {
-        if let Some(Object::Dictionary(d)) = doc.objects.get_mut(&id) {
-            prune_resources(Some(d), &used);
+        if let Some(d) = doc.get_dictionary(id).ok().cloned() {
+            let res = sort(&doc, d, &used);
+            doc.objects.insert(id, res);
         }
     }
     drop_orphan_fields(&mut doc, &pages);
@@ -725,6 +735,34 @@ pub fn purge(plain: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     doc.save_to(&mut out).context("écriture du document caviardé")?;
     Ok(out)
+}
+
+/// Donne à chaque page les ressources qu'elle hérite, et les retire de l'arbre des pages : sinon
+/// l'arbre garderait dans le fichier un contenu que plus aucune page n'emploie.
+fn own_resources(doc: &mut Document, pages: &[ObjectId]) {
+    let mut nodes: HashSet<ObjectId> = HashSet::new();
+    for id in pages {
+        let mut found = doc.get_dictionary(*id).ok().and_then(|d| d.get(b"Resources").ok()).cloned();
+        let inherited = found.is_none();
+        let mut cur = *id;
+        for _ in 0..64 {
+            let Some(up) = doc.get_dictionary(cur).ok().and_then(|d| d.get(b"Parent").ok()).and_then(|p| p.as_reference().ok()) else { break };
+            nodes.insert(up);
+            found = found.or_else(|| doc.get_dictionary(up).ok().and_then(|d| d.get(b"Resources").ok()).cloned());
+            cur = up;
+        }
+        if inherited
+            && let Some(r) = found
+            && let Ok(d) = doc.get_dictionary_mut(*id)
+        {
+            d.set("Resources", r);
+        }
+    }
+    for n in nodes.iter().filter(|n| !pages.contains(n)) {
+        if let Ok(d) = doc.get_dictionary_mut(*n) {
+            d.remove(b"Resources");
+        }
+    }
 }
 
 /// Champs de formulaire dont le widget n'est plus sur aucune page (caviardé) : retirés de
@@ -803,10 +841,11 @@ fn collect_names(o: &Object, set: &mut HashSet<Vec<u8>>) {
     }
 }
 
+const CATEGORIES: [&[u8]; 6] = [b"XObject", b"Font", b"ExtGState", b"Pattern", b"Shading", b"Properties"];
+
 /// Retire des catégories de ressources nommées les entrées que le contenu n'emploie pas.
-fn prune_resources(res: Option<&mut Dictionary>, used: &HashSet<Vec<u8>>) {
-    let Some(res) = res else { return };
-    for cat in [&b"XObject"[..], b"Font", b"ExtGState", b"Pattern", b"Shading", b"Properties"] {
+fn prune_resources(res: &mut Dictionary, used: &HashSet<Vec<u8>>) {
+    for cat in CATEGORIES {
         if let Ok(Object::Dictionary(d)) = res.get_mut(cat) {
             let gone: Vec<Vec<u8>> = d.iter().map(|(k, _)| k.clone()).filter(|k| !used.contains(k)).collect();
             for k in gone {

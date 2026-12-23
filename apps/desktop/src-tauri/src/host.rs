@@ -240,7 +240,7 @@ pub fn main(lib_dir: PathBuf) {
                 out.reply(id, r);
             }
             Request::TextEdit { doc, page, op } => {
-                out.reply(id, text_edit(&mut docs, doc, page, op));
+                out.reply(id, text_edit(pdfium, &mut docs, doc, page, op));
             }
             Request::PageText { doc, page, op } => {
                 let changes = !matches!(op, PageTextOp::List);
@@ -588,7 +588,7 @@ struct TextEditResult {
     can_undo: bool,
 }
 
-fn text_edit(docs: &mut HashMap<u32, Entry>, doc: u32, page: i32, op: TextEditOp) -> Result<TextEditResult, String> {
+fn text_edit(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, doc: u32, page: i32, op: TextEditOp) -> Result<TextEditResult, String> {
     let e = docs.get_mut(&doc).ok_or("document fermé")?;
     let mut kept_font = true;
     if let TextEditOp::Edit { objects, expected, text } = op {
@@ -597,20 +597,31 @@ fn text_edit(docs: &mut HashMap<u32, Entry>, doc: u32, page: i32, op: TextEditOp
         }
         // Annulable : état complet mémorisé avant la modification (même pile que les pages).
         let before = page_state(e);
-        let mut p = e.doc.pages().get(page).map_err(|e| format!("{e:?}"))?;
-        let r = eng::textedit::edit(&e.doc, &mut p, &mut e.fonts, &objects, &expected, &text).map_err(|e| e.to_string())?;
-        drop(p);
-        kept_font = r.kept_font;
-        match before {
-            Some(s) => {
-                e.undo.push(s);
-                while e.undo.len() > UNDO_STATES || e.undo.iter().map(|s| s.bytes.len()).sum::<usize>() > UNDO_TOTAL {
-                    e.undo.remove(0);
-                }
+        let bytes = match &before {
+            Some(s) if !eng::is_encrypted(&e.doc) => Some(&s.bytes),
+            _ => None,
+        };
+        if let Some(bytes) = bytes {
+            let mut r = eng::textedit::rewrite(pdfium, bytes, page, &objects, &expected, &text).map_err(|e| e.to_string())?;
+            let new = pdfium.load_pdf_from_byte_vec(std::mem::take(&mut r.bytes), None).map_err(|e| format!("{e:?}"))?;
+            let mut fonts = eng::pagetext::FontCache::new();
+            let p = new.pages().get(page).map_err(|e| format!("{e:?}"))?;
+            eng::textedit::finish(&new, &p, &mut fonts, &r).map_err(|e| e.to_string())?;
+            drop(p);
+            e.doc = new;
+            e.fonts = fonts;
+            e.full_save = true;
+            kept_font = r.kept_font;
+        } else {
+            // Document protégé (une copie en clair perdrait sa protection) ou trop gros pour être
+            // copié : PDFium réécrit la page, sauf s'il en abîmerait le reste.
+            if !eng::textedit::harmless(pdfium, &e.doc, page, &objects, &expected, &text).map_err(|e| e.to_string())? {
+                return Err("page_fragile".into());
             }
-            None => e.undo.clear(),
+            let mut p = e.doc.pages().get(page).map_err(|e| format!("{e:?}"))?;
+            kept_font = eng::textedit::edit(&e.doc, &mut p, &mut e.fonts, &objects, &expected, &text).map_err(|e| e.to_string())?.kept_font;
         }
-        e.redo.clear();
+        push_undo(e, before);
     }
     let p = e.doc.pages().get(page).map_err(|e| format!("{e:?}"))?;
     Ok(TextEditResult { lines: eng::textedit::lines(&p, page), kept_font, can_undo: !e.undo.is_empty() })
@@ -704,24 +715,15 @@ fn redact(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, area
         return Err("encrypted".into());
     }
     let before = page_state(e);
-    let mut report = eng::redact::RedactReport::default();
-    let run = |e: &mut Entry, report: &mut eng::redact::RedactReport| -> Result<Vec<u8>, String> {
-        for a in &areas {
-            let p = e.doc.pages().get(a.page).map_err(|err| format!("{err:?}"))?;
-            report.add(&eng::redact::apply(&e.doc, &p, &mut e.fonts, &a.rects, fill).map_err(|err| err.to_string())?);
-        }
-        let bytes = e.doc.save_to_bytes().map_err(|err| format!("{err:?}"))?;
-        eng::redact::purge(&bytes).map_err(|err| err.to_string())
+    let bytes = match &before {
+        Some(s) => std::borrow::Cow::Borrowed(&s.bytes),
+        None => std::borrow::Cow::Owned(e.doc.save_to_bytes().map_err(|err| format!("{err:?}"))?),
     };
-    let purged = match run(e, &mut report) {
-        Ok(b) => b,
-        Err(err) => {
-            if let Some(s) = before {
-                restore(pdfium, e, s)?;
-            }
-            return Err(err);
-        }
-    };
+    let areas: Vec<(i32, Vec<[f32; 4]>)> = areas.into_iter().map(|a| (a.page, a.rects)).collect();
+    // Le document ouvert ne change qu'une fois tout réussi.
+    let (out, report) = eng::redact::apply(pdfium, &bytes, &areas, fill).map_err(|err| err.to_string())?;
+    drop(bytes);
+    let purged = eng::redact::purge(&out).map_err(|err| err.to_string())?;
     e.doc = pdfium.load_pdf_from_byte_vec(purged, None).map_err(|err| format!("{err:?}"))?;
     e.fonts.clear();
     e.full_save = true;
@@ -1094,11 +1096,7 @@ fn clean_doc(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, o
         let mut plain = plain;
         let mut hidden = 0;
         if options.hidden_text {
-            let d = pdfium.load_pdf_from_byte_vec(plain.clone(), None).map_err(|e| format!("{e:?}"))?;
-            hidden = eng::clean::remove_hidden_text(&d).map_err(|e| e.to_string())?;
-            if hidden > 0 {
-                plain = d.save_to_bytes().map_err(|e| format!("{e:?}"))?;
-            }
+            (plain, hidden) = eng::clean::remove_hidden_text(pdfium, plain).map_err(|e| e.to_string())?;
         }
         let (out, r) = eng::clean::clean(&plain, &options).map_err(|e| e.to_string())?;
         report = r;
