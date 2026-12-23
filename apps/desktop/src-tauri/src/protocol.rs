@@ -25,6 +25,8 @@ pub struct DocInfo {
     pub encrypted: bool,
     pub has_form: bool,
     pub is_xfa: bool,
+    /// Signatures numériques présentes : réécrire le fichier les rendrait non valides.
+    pub signature_count: usize,
     pub permissions: serde_json::Value,
     /// Nombre de pièces jointes (panneau affiché seulement s'il y en a).
     pub attachment_count: u16,
@@ -88,7 +90,7 @@ pub enum Request {
     Open { doc: u32, path: PathBuf, shown_as: Option<PathBuf>, password: Option<String>, generation: u32 },
     TextLayer { doc: u32, page: i32 },
     Annot { doc: u32, page: i32, op: AnnotOp },
-    Save { doc: u32, path: Option<PathBuf> },
+    Save { doc: u32, path: Option<PathBuf>, force: bool },
     CountHighlights { doc: u32, page: i32 },
     /// Impression : avance d'une page chaque fois que le moteur n'a rien d'autre à faire ; la
     /// progression arrive en événements.
@@ -137,6 +139,11 @@ pub enum Request {
     /// Repérer les espaces à remplir de la page (`page` absent : tout le document) et en faire des
     /// champs (annulable avec les pages). `bases` : nom des champs sans libellé, par type.
     FormDetect { doc: u32, page: Option<i32>, bases: std::collections::HashMap<eng::formedit::FieldKind, String>, choice: String },
+    /// Identités numériques : liste, vérification d'un fichier .pfx, création.
+    Certs { op: CertOp },
+    /// Signe avec un certificat, enregistre et rouvre. Données : signature dessinée (`picture` octets)
+    /// puis image du texte (le reste).
+    Sign { doc: u32, req: SignRequest, picture: usize, target: Option<PathBuf> },
     /// Compare le texte de deux documents ouverts (`doc` : l'ancien). Aucun n'est modifié.
     Compare { doc: u32, other: u32 },
     /// Compare l'aspect de deux pages, ou relève les images d'une page sans équivalent.
@@ -199,6 +206,7 @@ impl Request {
             | FormEdit { doc, .. }
             | FormDetect { doc, .. }
             | Compare { doc, .. }
+            | Sign { doc, .. }
             | CompareLook { doc, .. }
             | PageText { doc, .. }
             | TextEdit { doc, .. }
@@ -211,7 +219,7 @@ impl Request {
             | ExportText { doc, .. }
             | Tile { doc, .. } => Some(*doc),
             TestCrash { doc } | TestHang { doc } => *doc,
-            CancelPrint | Combine { .. } => None,
+            CancelPrint | Combine { .. } | Certs { .. } => None,
         }
     }
 
@@ -236,6 +244,8 @@ impl Request {
             | FormEdit { .. }
             | FormDetect { .. }
             | Compare { .. }
+            | Sign { .. }
+            | Certs { .. }
             | TextEdit { .. }
             | ExtractPages { .. }
             | SplitPages { .. }
@@ -249,6 +259,30 @@ impl Request {
         };
         std::time::Duration::from_secs(secs)
     }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum CertOp {
+    List,
+    Check { source: eng::certs::Source },
+    Create { new: eng::certs::NewIdentity },
+}
+
+/// Signature numérique demandée : où, avec quelle identité, et ce qu'on y lit.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignRequest {
+    pub page: i32,
+    /// Champ de signature existant (rang sur la page) ; sinon, un champ est créé dans `rect`.
+    pub field: Option<i32>,
+    pub rect: [f32; 4],
+    pub source: eng::certs::Source,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub location: String,
+    pub lines: Vec<String>,
 }
 
 /// Texte existant : lignes de la page, ou nouveau texte d'une ligne (texte vide : effacée).

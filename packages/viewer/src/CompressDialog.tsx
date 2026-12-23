@@ -1,6 +1,6 @@
 /** Phase 2, « Compresser » : réduit la taille du fichier (images réduites et réencodées selon le
  *  niveau choisi, structure compacte), dans une copie ou à la place du fichier. */
-import { t, Button, Dialog, RadioGroup, useToast } from "@pdfreader/ui";
+import { t, Banner, Button, Dialog, RadioGroup, useToast } from "@pdfreader/ui";
 import { useState } from "react";
 import type { CompressOptions, DocInfo, EngineClient, SaveResult } from "./engine";
 
@@ -93,6 +93,7 @@ export function CompressDialog({
       )}
     >
       <div className="flex flex-col gap-4 text-base" data-compress>
+        {info.signatureCount > 0 && <Banner tone="warning">{t("Ce document est signé : le fichier sera réécrit et sa signature numérique ne sera plus valide. Gardez l'original.")}</Banner>}
         <RadioGroup
           label={t("Niveau")}
           value={level}

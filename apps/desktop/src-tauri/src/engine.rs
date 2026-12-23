@@ -20,7 +20,7 @@ use tauri::http::Response;
 use tauri::{AppHandle, Emitter, Manager, UriSchemeResponder};
 use tokio::sync::oneshot;
 
-pub use crate::protocol::{AnnotOp, DocInfo, OcrOp, OpenResult, PageOp, PageTextOp, RedactArea, Request, SaveResult, StampOp, TextEditOp};
+pub use crate::protocol::{AnnotOp, CertOp, DocInfo, OcrOp, OpenResult, PageOp, PageTextOp, RedactArea, Request, SaveResult, SignRequest, StampOp, TextEditOp};
 use crate::protocol::{Answer, Envelope, read_frame, write_frame};
 
 /// Pourquoi une demande n'a pas abouti.
@@ -281,18 +281,22 @@ impl Engine {
 
     /// Impression, avec la progression page par page.
     pub async fn print(&self, req: Request, progress: Progress) -> Result<usize, String> {
-        #[cfg(windows)]
-        if let Some(pid) = self.0.state.lock().unwrap().conn.as_ref().map(|c| c.child.id()) {
-            // Le pilote peut ouvrir sa propre fenêtre (« Enregistrer sous » de Microsoft Print to PDF)
-            // depuis le moteur : elle a le droit de passer devant.
-            unsafe {
-                let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(pid);
-            }
-        }
+        self.allow_window();
         let (tx, rx) = oneshot::channel();
         self.submit(req, &[], Sink::Reply(tx), Some(progress));
         let (v, _) = rx.await.unwrap_or(Err(Fail::Restarted)).map_err(Fail::message)?;
         serde_json::from_value(v).map_err(|e| e.to_string())
+    }
+
+    /// Laisse le moteur ouvrir une fenêtre devant l'application (pilote d'imprimante, code d'une
+    /// carte à puce).
+    fn allow_window(&self) {
+        #[cfg(windows)]
+        if let Some(pid) = self.0.state.lock().unwrap().conn.as_ref().map(|c| c.child.id()) {
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(pid);
+            }
+        }
     }
 
     /// Ouvre un document sous un nouveau numéro ; renvoie aussi la miniature (PNG).
@@ -309,8 +313,8 @@ impl Engine {
         Ok((r, thumb))
     }
 
-    pub async fn save(&self, doc: u32, path: Option<PathBuf>) -> Result<SaveResult, String> {
-        let r: SaveResult = self.ask(Request::Save { doc, path }).await?;
+    pub async fn save(&self, doc: u32, path: Option<PathBuf>, force: bool) -> Result<SaveResult, String> {
+        let r: SaveResult = self.ask(Request::Save { doc, path, force }).await?;
         if let Some(d) = self.0.state.lock().unwrap().docs.get_mut(&doc) {
             d.source = PathBuf::from(&r.path);
             d.shown = None;
@@ -347,6 +351,15 @@ impl Engine {
     /// Nettoie le document (sur place ou dans une copie rouverte dans l'onglet).
     pub async fn clean(&self, doc: u32, options: pdfreader_engine::clean::CleanOptions, target: Option<PathBuf>) -> Result<Value, String> {
         let v: Value = self.ask(Request::Clean { doc, options, target }).await?;
+        self.rewritten(doc, &v);
+        Ok(v)
+    }
+
+    /// Signe avec un certificat (sur place ou dans une copie rouverte dans l'onglet).
+    pub async fn sign(&self, doc: u32, req: SignRequest, picture: Vec<u8>, text: Vec<u8>, target: Option<PathBuf>) -> Result<Value, String> {
+        self.allow_window();
+        let n = picture.len();
+        let (v, _) = self.call(Request::Sign { doc, req, picture: n, target }, [picture, text].concat()).await.map_err(Fail::message)?;
         self.rewritten(doc, &v);
         Ok(v)
     }

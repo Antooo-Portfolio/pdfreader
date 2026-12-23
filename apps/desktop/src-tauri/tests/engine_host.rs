@@ -205,7 +205,7 @@ fn page_text_move_after_save_changes_tile() {
     let bold = json!({ "family": "sans", "bold": true, "italic": false, "size": 12.0, "color": [0, 0, 0] });
     host.call(json!({ "cmd": "PageText", "doc": 1, "page": 0, "op": { "kind": "set", "id": id, "x": 310.0, "y": 650.0, "text": "Bonjour", "style": bold } }));
     host.call(json!({ "cmd": "PageText", "doc": 1, "page": 0, "op": { "kind": "set", "id": id, "x": 320.0, "y": 650.0, "text": "Bonjour", "style": bold } }));
-    let (h, _) = host.call(json!({ "cmd": "Save", "doc": 1, "path": null }));
+    let (h, _) = host.call(json!({ "cmd": "Save", "doc": 1, "path": null, "force": false }));
     assert_eq!(h["t"], "ok", "{h}");
     views(&mut host);
     let tile = |host: &mut Host| host.call(json!({ "cmd": "Tile", "doc": 1, "page": 0, "scale": 1.9693, "x": 512, "y": 1024, "size": 512 })).1;

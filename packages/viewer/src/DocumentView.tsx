@@ -9,6 +9,7 @@ import {
   MoveUpRight,
   Pentagon,
   Shapes,
+  ShieldCheck,
   SlidersHorizontal,
   Spline,
   Square as SquareIcon,
@@ -68,9 +69,10 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_STYLES, hitTest, isMarkupTool, isMultiPoint, KIND_LABELS, SHAPE_KINDS, STAMP_LABELS, STROKE_KINDS, type Tool, type ToolStyle, type ToolStyles, tint, toHex } from "./annot";
-import { PropertyBar } from "./AnnotTools";
+import { PropertyBar, SIGN_SIZE } from "./AnnotTools";
 import { FieldPropsDialog, FORM_KINDS, FormBar, useFormEditor } from "./FormEditor";
 import { CommentsPanel } from "./CommentsPanel";
+import { CertSignDialog, type SignPlace } from "./CertSignDialog";
 import { SignatureDialog } from "./FillTools";
 import type { DocInfo, FormFieldKind, LinkTarget, PdfRect, FontFamily, ImageKey, ImageOp, PageImage, SaveResult, TextBlock, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, Attachment, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, ZoomMode } from "./engine";
 import { PT_TO_CSS } from "./engine";
@@ -266,6 +268,7 @@ const TOOL_LABELS: Record<Exclude<Tool, "select" | "eraser">, string> = {
   callout: msg("Légende"),
   check: msg("Coche"),
   sign: msg("Signer"),
+  certsign: msg("Signer avec un certificat"),
   shape: msg("Formes"),
   stamp: msg("Tampon"),
   pagetext: msg("Texte dans la page"),
@@ -1075,6 +1078,8 @@ export function DocumentView({
   const [fields, setFields] = useState<Map<number, Field[]>>(() => new Map());
   const fieldsRef = useRef(fields);
   fieldsRef.current = fields;
+  /** Au moins un champ lu est à remplir (un document signé n'a souvent que sa signature). */
+  const hasFillable = useMemo(() => [...fields.values()].some((l) => l.some((f) => !f.readOnly)), [fields]);
   const loadingFields = useRef(new Map<number, Promise<Field[]>>());
   const [highlightFields, setHighlightFields] = useState(true);
   const [formBannerClosed, setFormBannerClosed] = useState(false);
@@ -1289,6 +1294,24 @@ export function DocumentView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [getSignature, info.pages, attempt, engine, info.id, apply],
   );
+
+  /** Signer avec un certificat : cadre choisi, en attente dans la boîte. */
+  const [certPlace, setCertPlace] = useState<SignPlace | null>(null);
+  const certSignAt = useCallback(
+    (p: number, rect: Box, field?: Field) => {
+      void getSignature("signature");
+      setCertPlace({ page: p, rect, field: field && { index: field.index, label: field.label } });
+    },
+    [getSignature],
+  );
+  /** Sans la souris : premier champ de signature vide de la page, sinon en bas à droite. */
+  const certSignPage = async (p: number) => {
+    const free = (await loadFields(p)).find((f) => f.kind === "signature" && !f.readOnly);
+    if (free) return certSignAt(p, free.rect, free);
+    const [pw, ph] = info.pages[p] ?? [612, 792];
+    const [w, h] = [Math.min(SIGN_SIZE[0], pw), Math.min(SIGN_SIZE[1], ph)];
+    certSignAt(p, [Math.max(0, pw - w - 36), Math.max(0, ph - h - 36), w, h]);
+  };
 
   /** Signer : avec la signature mémorisée, ou après l'avoir créée. */
   const signAt = useCallback(
@@ -2305,7 +2328,7 @@ export function DocumentView({
           aria-label={t("Outils")}
           selectionMode="single"
           disallowEmptySelection
-          selectedKeys={new Set([canAnnotate ? tool : "select"])}
+          selectedKeys={new Set([canAnnotate ? (tool === "certsign" ? "sign" : tool) : "select"])}
           onSelectionChange={(keys) => {
             const k = [...keys][0];
             if (typeof k === "string") onToolChange(k as Tool);
@@ -2784,6 +2807,26 @@ export function DocumentView({
               </div>
             }
           />
+        ) : styleTool === "certsign" ? (
+          <PropertyBar
+            title={t("Signer avec un certificat")}
+            style={styles.text}
+            showColor={false}
+            showOpacity={false}
+            showWidth={false}
+            onChange={() => undefined}
+            extra={
+              <div className="flex flex-wrap items-center gap-3" data-certsign-bar>
+                <span className="text-sm text-muted">{t("Tracez le cadre de la signature, ou cliquez sur la page ou sur un champ à signer.")}</span>
+                <Button size="sm" onPress={() => void certSignPage(page - 1)}>
+                  {t("Placer sur cette page")}
+                </Button>
+                <Button size="sm" variant="ghost" onPress={() => onToolChange("sign")}>
+                  {t("Signature dessinée")}
+                </Button>
+              </div>
+            }
+          />
         ) : styleTool === "sign" ? (
           <PropertyBar
             title={t("Signer")}
@@ -2828,6 +2871,9 @@ export function DocumentView({
                   </Button>
                 )}
                 <span className="text-sm text-muted">{t("Cliquez sur la page pour la poser.")}</span>
+                <Button size="sm" variant="ghost" icon={<ShieldCheck size={16} />} onPress={() => onToolChange("certsign")}>
+                  {t("Signer avec un certificat…")}
+                </Button>
               </div>
             }
           />
@@ -2911,7 +2957,7 @@ export function DocumentView({
       {info.isXfa && !immersive && (
         <Banner tone="warning">{t("Ce document utilise des formulaires XFA, qui ne sont pas pris en charge : certaines pages peuvent s'afficher incomplètes.")}</Banner>
       )}
-      {info.hasForm && !info.isXfa && !formBannerClosed && !immersive && tool !== "form" && (
+      {info.hasForm && !(info.signatureCount > 0 && !hasFillable) && !info.isXfa && !formBannerClosed && !immersive && tool !== "form" && (
         <Banner
           tone="info"
           onDismiss={() => setFormBannerClosed(true)}
@@ -3078,6 +3124,7 @@ export function DocumentView({
                       highlightFields={highlightFields}
                       onSetField={(pg, idx, input) => void setField(pg, idx, input)}
                       onSignField={(f) => void signAt(f.page, 0, 0, "signature", f)}
+                      onSignArea={certSignAt}
                       editLines={editLines.get(i) ?? null}
                       editingLine={lineDraft?.page === i ? lineDraft.objects.join(",") : null}
                       onEditLine={setLineDraft}
@@ -3301,6 +3348,20 @@ export function DocumentView({
       )}
       {protecting && <ProtectDialog engine={engine} info={info} onDone={onProtected} onClose={() => setProtecting(false)} />}
       {exportImage && <ExportImageDialog engine={engine} info={info} currentPage={page} chosen={exportImage.chosen} onClose={() => setExportImage(null)} />}
+      {certPlace && (
+        <CertSignDialog
+          engine={engine}
+          info={info}
+          place={certPlace}
+          author={author}
+          drawn={sigs.signature ?? null}
+          onDone={(i, s) => {
+            onProtected(i, s);
+            onToolChange("select");
+          }}
+          onClose={() => setCertPlace(null)}
+        />
+      )}
       {sigDialog && (
         <SignatureDialog
           kind={sigDialog.kind}

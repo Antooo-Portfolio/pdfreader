@@ -23,6 +23,8 @@ export interface DocInfo {
   encrypted: boolean;
   hasForm: boolean;
   isXfa: boolean;
+  /** Signatures numériques posées dans le document. */
+  signatureCount: number;
   permissions: Permissions;
   /** Nombre de pièces jointes. */
   attachmentCount: number;
@@ -200,6 +202,33 @@ export interface Annot {
 export type ReviewStatus = "accepted" | "rejected" | "cancelled" | "completed";
 export type ShapeKind = "square" | "circle" | "line" | "arrow" | "polygon" | "polyline" | "cloud";
 export type StampPreset = "approved" | "notApproved" | "draft" | "final" | "confidential" | "forComment" | "forPublicRelease" | "notForPublicRelease" | "expired";
+
+/** Identité numérique (certificat et sa clé). */
+export interface Identity {
+  id: string;
+  name: string;
+  issuer: string;
+  /** Période de validité, en millisecondes. */
+  from: number;
+  until: number;
+  selfSigned: boolean;
+  /** Pourquoi elle ne peut pas signer. */
+  problem: "expired" | "not_yet" | "usage" | null;
+}
+
+export type CertSource = { kind: "store"; id: string } | { kind: "file"; path: string; password: string };
+
+export interface CertSignRequest {
+  page: number;
+  /** Champ de signature existant (rang sur la page) ; sinon un champ est créé dans `rect`. */
+  field: number | null;
+  rect: Box;
+  source: CertSource;
+  reason: string;
+  location: string;
+  /** Texte montré dans le cadre. */
+  lines: string[];
+}
 
 export type FieldKind = "text" | "checkbox" | "radio" | "combo" | "list" | "button" | "signature" | "unknown";
 
@@ -452,8 +481,19 @@ export interface EngineClient {
   importPreferences(path?: string): Promise<number | null>;
   /** Thème de la barre de titre de la fenêtre (null : celui du système). */
   setWindowTheme(theme: "light" | "dark" | null): Promise<void>;
-  /** Rejette avec "file_changed" ou "file_locked" dans ces deux cas. */
-  save(doc: number, path?: string): Promise<SaveResult>;
+  /** Rejette avec "file_changed", "file_locked", ou "breaks_signature" si le fichier doit être réécrit
+   *  alors qu'il est signé (`force` : enregistrer quand même). */
+  save(doc: number, path?: string, force?: boolean): Promise<SaveResult>;
+  /** Identités numériques de Windows qui ont une clé privée. */
+  certificates(): Promise<Identity[]>;
+  /** Ouvre une identité (mot de passe d'un fichier .pfx compris) sans rien installer. */
+  checkCertificate(source: CertSource): Promise<Identity>;
+  createCertificate(identity: { name: string; organization: string; email: string; file: [path: string, password: string] | null }): Promise<Identity>;
+  /** Signe, enregistre (sur place si `path` est nul) et rouvre le document. */
+  certSign(doc: number, request: CertSignRequest, drawn: boolean, textImage: string | null, path: string | null): Promise<{ info: DocInfo; save: SaveResult }>;
+  /** Choix d'un fichier .pfx ou .p12 à ouvrir, ou d'un .pfx à écrire (null : annulé). */
+  pickCertificate(): Promise<string | null>;
+  pickCertificatePath(defaultPath: string): Promise<string | null>;
   close(doc: number): void;
   recents(): Promise<RecentFile[]>;
   removeRecent(id: string): Promise<void>;

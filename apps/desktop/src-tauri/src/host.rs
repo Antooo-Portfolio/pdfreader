@@ -14,7 +14,7 @@ use pdfreader_engine as eng;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::protocol::{AnnotOp, Answer, DocInfo, Envelope, OpenResult, OcrOp, PageOp, PageTextOp, Request, SaveResult, StampOp, TextEditOp, read_frame, write_frame};
+use crate::protocol::{AnnotOp, Answer, CertOp, DocInfo, Envelope, OpenResult, OcrOp, PageOp, PageTextOp, Request, SaveResult, SignRequest, StampOp, TextEditOp, read_frame, write_frame};
 
 /// Commentaire créé (s'il y en a un) et liste à jour des commentaires de la page.
 #[derive(Debug, Serialize)]
@@ -274,6 +274,17 @@ pub fn main(lib_dir: PathBuf) {
             Request::FormDetect { doc, page, bases, choice } => {
                 out.reply(id, form_detect(pdfium, &mut docs, doc, page, &bases, &choice));
             }
+            Request::Certs { op } => {
+                let r = match op {
+                    CertOp::List => eng::certs::list().and_then(|l| Ok(serde_json::to_value(l)?)),
+                    CertOp::Check { source } => eng::certs::open(&source).and_then(|s| Ok(serde_json::to_value(s.identity())?)),
+                    CertOp::Create { new } => eng::certs::create(&new).and_then(|i| Ok(serde_json::to_value(i)?)),
+                };
+                out.reply(id, r.map_err(|e| e.to_string()));
+            }
+            Request::Sign { doc, req, picture, target } => {
+                out.reply(id, sign_doc(pdfium, &mut docs, doc, &req, data.split_at_checked(picture).unwrap_or_default(), target));
+            }
             Request::Compare { doc, other } => {
                 let r = get(&docs, doc).and_then(|a| get(&docs, other).and_then(|b| eng::compare::texts(&a.doc, &b.doc).map_err(|e| e.to_string())));
                 out.reply(id, r);
@@ -410,8 +421,8 @@ pub fn main(lib_dir: PathBuf) {
                 let r = get(&docs, doc).and_then(|e| eng::search(&e.doc, from, count, &query, match_case, whole_word).map_err(|e| e.to_string()));
                 out.reply(id, r);
             }
-            Request::Save { doc, path } => {
-                let r = save(pdfium, &mut docs, doc, path);
+            Request::Save { doc, path, force } => {
+                let r = save(pdfium, &mut docs, doc, path, force);
                 out.reply(id, r);
             }
             Request::Close { doc } => {
@@ -454,6 +465,11 @@ fn get(docs: &HashMap<u32, Entry>, doc: u32) -> Result<&Entry, String> {
     docs.get(&doc).ok_or_else(|| "document fermé".to_string())
 }
 
+/// Signatures numériques posées (un champ de signature vide ne compte pas).
+fn signature_count(doc: &PdfDocument) -> usize {
+    doc.signatures().iter().filter(|s| !s.bytes().is_empty()).count()
+}
+
 fn info_of(id: u32, e: &Entry) -> DocInfo {
     let doc = &e.doc;
     let pages = doc.pages().iter().map(|p| [p.width().value, p.height().value]).collect();
@@ -467,6 +483,7 @@ fn info_of(id: u32, e: &Entry) -> DocInfo {
         encrypted: e.password.is_some(),
         has_form: doc.form().is_some(),
         is_xfa: doc.form().map(|f| matches!(f.form_type(), PdfFormType::XfaFull | PdfFormType::XfaForeground)).unwrap_or(false),
+        signature_count: signature_count(doc),
         permissions: serde_json::to_value(eng::permissions(doc)).unwrap_or(Value::Null),
         attachment_count: doc.attachments().len(),
         from_internet: eng::navigation::from_internet(&e.path),
@@ -560,12 +577,16 @@ fn print_next_page(printing: &mut Option<ActivePrint>, docs: &HashMap<u32, Entry
 
 /// Enregistre (sur place ou ailleurs), puis recharge le document depuis le fichier écrit pour que
 /// les enregistrements suivants s'appuient sur la nouvelle version.
-fn save(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, target: Option<PathBuf>) -> Result<SaveResult, String> {
+fn save(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, target: Option<PathBuf>, force: bool) -> Result<SaveResult, String> {
     let e = get(docs, id)?;
     let same_file = target.as_ref().map(|t| same_path(t, &e.path)).unwrap_or(true);
     let target = target.unwrap_or_else(|| e.path.clone());
     if same_file && eng::file_mtime(&e.path) != e.mtime {
         return Err("file_changed".into());
+    }
+    // Fichier réécrit : ses signatures numériques ne seraient plus valides.
+    if e.full_save && !force && signature_count(&e.doc) > 0 {
+        return Err("breaks_signature".into());
     }
     // Sur place : incrémental (préserve les signatures). Ailleurs : incrémental aussi, le fichier
     // d'origine est recopié en tête puis la mise à jour ajoutée.
@@ -1262,8 +1283,13 @@ fn rewrite_doc(
     if same_file && eng::file_mtime(&e.path) != e.mtime {
         return Err("file_changed".into());
     }
-    let mut plain = eng::security::plain_bytes(&e.doc).map_err(|e| e.to_string())?;
-    // Signets en attente : écrits dans la copie en clair (fichier temporaire, aussitôt effacé).
+    let plain = with_bookmarks(e, eng::security::plain_bytes(&e.doc).map_err(|e| e.to_string())?)?;
+    let bytes = transform(plain)?;
+    write_and_reopen(pdfium, docs, id, target, password, &bytes)
+}
+
+/// Signets en attente : écrits dans la copie en clair (fichier temporaire, aussitôt effacé).
+fn with_bookmarks(e: &Entry, mut plain: Vec<u8>) -> Result<Vec<u8>, String> {
     if let Some(items) = &e.outline {
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         let tmp = std::env::temp_dir().join(format!("pdfreader-{}-{nonce}.pdf", std::process::id()));
@@ -1271,10 +1297,15 @@ fn rewrite_doc(
         let _ = std::fs::remove_file(&tmp);
         plain = r?;
     }
-    let bytes = transform(plain)?;
+    Ok(plain)
+}
+
+/// Écrit `bytes` dans `target`, puis rouvre le document depuis ce fichier.
+fn write_and_reopen(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, target: PathBuf, password: Option<String>, bytes: &[u8]) -> Result<(DocInfo, SaveResult), String> {
+    let e = get(docs, id)?;
     eng::atomic_write(&target, |f| {
         use std::io::Write;
-        f.write_all(&bytes)?;
+        f.write_all(bytes)?;
         Ok(())
     })
     .map_err(|err| if err.to_string().contains("os error 32") || err.to_string().contains("os error 5") { "file_locked".to_string() } else { err.to_string() })?;
@@ -1298,6 +1329,63 @@ fn rewrite_doc(
     let info = info_of(id, &entry);
     docs.insert(id, entry);
     Ok((info, SaveResult { path: target.display().to_string(), bytes: bytes.len() as u64, generation, fingerprint, old_fingerprint }))
+}
+
+/// Signe avec un certificat : modifications et signets en attente compris, enregistré et rouvert.
+/// Le fichier est complété, pas réécrit : les signatures précédentes restent valides.
+fn sign_doc(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, req: &SignRequest, (picture, text): (&[u8], &[u8]), target: Option<PathBuf>) -> Result<ProtectResult, String> {
+    let e = get(docs, id)?;
+    let same_file = target.as_ref().map(|t| same_path(t, &e.path)).unwrap_or(true);
+    let target = target.unwrap_or_else(|| e.path.clone());
+    if same_file && eng::file_mtime(&e.path) != e.mtime {
+        return Err("file_changed".into());
+    }
+    if eng::is_encrypted(&e.doc) {
+        return Err("encrypted".into());
+    }
+    if e.full_save && signature_count(&e.doc) > 0 {
+        return Err("breaks_signature".into());
+    }
+    if std::fs::metadata(&e.path).is_ok_and(|m| m.len() > eng::outline::MAX_FILE_BYTES) {
+        return Err("file_too_big".into());
+    }
+    // L'identité d'abord : un mauvais mot de passe se sait tout de suite.
+    let signer = eng::certs::open(&req.source).map_err(|e| e.to_string())?;
+    let who = signer.identity();
+    if let Some(p) = who.problem {
+        return Err(p.into());
+    }
+    let frame = eng::Frame::of(&e.doc.pages().get(req.page).map_err(|_| "bad_page")?);
+    let base = |incremental: bool| {
+        let mut b = Vec::new();
+        e.doc.save_to_writer_with_flags(&mut b, if incremental { 1 } else { 0 }).map_err(|e| format!("{e:?}"))?;
+        with_bookmarks(e, b)
+    };
+    let sign = eng::sign::Request {
+        page: req.page,
+        frame,
+        field: req.field,
+        rect: req.rect,
+        name: &who.name,
+        reason: &req.reason,
+        location: &req.location,
+        lines: &req.lines,
+        text_image: (!text.is_empty()).then_some(text),
+        picture: (!picture.is_empty()).then_some(picture),
+    };
+    let run = |base: &[u8]| eng::sign::sign(base, &sign, signer.room(), &|parts| signer.sign(parts)).map_err(|e| e.to_string());
+    let bytes = match base(!e.full_save).and_then(|b| run(&b)) {
+        // Fichier abîmé que PDFium a su réparer : réécrit proprement avant d'être signé.
+        Err(m) if m.contains("unreadable") && signature_count(&e.doc) == 0 => run(&base(false)?)?,
+        r => r?,
+    };
+    // Relu avant de remplacer quoi que ce soit.
+    let same = pdfium.load_pdf_from_byte_slice(&bytes, None).is_ok_and(|d| d.pages().len() == e.doc.pages().len() && signature_count(&d) == signature_count(&e.doc) + 1);
+    if !same {
+        return Err("le document signé ne se relit pas".into());
+    }
+    let (info, save) = write_and_reopen(pdfium, docs, id, target, None, &bytes)?;
+    Ok(ProtectResult { info, save })
 }
 
 /// Image écrite : chemin final (renommé si le fichier existait) et dimensions.

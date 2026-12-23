@@ -5,6 +5,7 @@
 //!   comme annotations Tampon (/Stamp) dont l'apparence contient nos objets (texte, tracé,
 //!   image). PDFium ne génère pas l'apparence des zones de texte (/FreeText) ; un tampon s'affiche
 //!   et s'imprime partout, et reste un commentaire que l'on peut supprimer.
+//!
 //! Coordonnées échangées avec l'interface : points PDF depuis le HAUT à gauche de la page.
 
 use anyhow::{Context, Result, bail};
@@ -162,7 +163,7 @@ pub fn fields(doc: &PdfDocument, page: &PdfPage, page_index: i32) -> Vec<Field> 
     let mut out = Vec::new();
     for i in 0..n.min(5000) {
         let Some(a) = get_annot(b, fp.page, i) else { continue };
-        if unsafe { b.FPDFAnnot_GetSubtype(a.h) } as i32 != WIDGET {
+        if unsafe { b.FPDFAnnot_GetSubtype(a.h) } != WIDGET {
             continue;
         }
         let t = unsafe { b.FPDFAnnot_GetFormFieldType(fp.form, a.h) };
@@ -195,7 +196,8 @@ pub fn fields(doc: &PdfDocument, page: &PdfPage, page_index: i32) -> Vec<Field> 
             checked,
             export_value,
             options,
-            read_only: flags & FF_READONLY != 0,
+            // Champ déjà signé numériquement : plus rien à y poser.
+            read_only: flags & FF_READONLY != 0 || (t == FIELD_SIGNATURE && unsafe { b.FPDFAnnot_HasKey(a.h, "V") } != 0),
             required: flags & FF_REQUIRED != 0,
             multiline: flags & FF_MULTILINE != 0,
             password: flags & FF_PASSWORD != 0,
@@ -229,7 +231,7 @@ pub fn set_field_opts(doc: &PdfDocument, page: &PdfPage, index: i32, input: &Fie
     let fp = FormPage::new(doc, page).context("pas de formulaire")?;
     let b = fp.b;
     let a = get_annot(b, fp.page, index).context("champ introuvable")?;
-    if unsafe { b.FPDFAnnot_GetSubtype(a.h) } as i32 != WIDGET {
+    if unsafe { b.FPDFAnnot_GetSubtype(a.h) } != WIDGET {
         bail!("ce n'est pas un champ");
     }
     let t = unsafe { b.FPDFAnnot_GetFormFieldType(fp.form, a.h) };
@@ -350,6 +352,7 @@ fn append(a: &Annot, obj: Obj) -> Result<()> {
 
 /// Texte posé sur la page (formulaire plat) : une ou plusieurs lignes en Helvetica, le coin haut
 /// gauche du texte en (`x`, `y`) depuis le haut. Renvoie l'identifiant du commentaire.
+#[allow(clippy::too_many_arguments)]
 pub fn add_text(doc: &PdfDocument, page: &mut PdfPage, x: f32, y: f32, text: &str, size: f32, rgb: [u8; 3], author: &str) -> Result<String> {
     let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
     if lines.iter().all(|l| l.is_empty()) {
@@ -671,6 +674,7 @@ pub const PRESETS: [(&str, &str, [u8; 3]); 9] = [
 ];
 
 /// Rectangle aux coins arrondis (contour seul).
+#[allow(clippy::too_many_arguments)]
 fn rounded_rect(b: &dyn PdfiumLibraryBindings, l: f32, bt: f32, r: f32, t: f32, radius: f32, rgb: [u8; 3], width: f32) -> Result<FPDF_PAGEOBJECT> {
     let k = 0.5523 * radius; // approximation d'un quart de cercle par une courbe de Bézier
     unsafe {

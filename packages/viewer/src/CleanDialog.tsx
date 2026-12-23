@@ -1,7 +1,7 @@
 /** Phase 2, « Nettoyer le document » : retire les informations cachées avant de partager un PDF
  *  (métadonnées, pièces jointes, scripts, commentaires, signets, texte invisible), dans une
  *  copie ou à la place du fichier, toujours réécrit en entier. */
-import { t, Button, Checkbox, Dialog, useToast } from "@pdfreader/ui";
+import { t, Banner, Button, Checkbox, Dialog, useToast } from "@pdfreader/ui";
 import { useState } from "react";
 import type { CleanOptions, CleanReport, DocInfo, EngineClient, SaveResult } from "./engine";
 
@@ -89,6 +89,7 @@ export function CleanDialog({
       )}
     >
       <div className="flex flex-col gap-3 text-base" data-clean>
+        {info.signatureCount > 0 && <Banner tone="warning">{t("Ce document est signé : le fichier sera réécrit et sa signature numérique ne sera plus valide. Gardez l'original.")}</Banner>}
         <p className="text-sm text-muted">{t("Retirez ce qui ne se voit pas avant de partager le document. Les modifications en cours sont incluses.")}</p>
         <Checkbox isSelected={o.metadata} onChange={set("metadata")} isDisabled={busy}>
           {t("Métadonnées (auteur, logiciel, dates, vignettes)")}

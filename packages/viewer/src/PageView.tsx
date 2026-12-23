@@ -46,6 +46,7 @@ interface Props {
   highlightFields: boolean;
   onSetField: (page: number, index: number, input: FieldInput) => void;
   onSignField: (f: Field) => void;
+  onSignArea?: (page: number, rect: Box, field?: Field) => void;
   /** Texte libre en cours de saisie sur cette page. */
   textDraft: { x: number; y: number; size: number; color: string; boxWidth?: number; initial?: string; font?: { family: string; bold: boolean; italic: boolean; cover?: number } } | null;
   /** Texte écrit dans la page (outil « pagetext ») : blocs, bloc choisi, actions. */
@@ -253,6 +254,8 @@ export const PageView = memo(function PageView(p: Props) {
           links={links}
           onCreateLink={(r) => p.onCreateLink?.(index, r)}
           onPickLink={(l) => p.onPickLink?.(index, l)}
+          signFields={p.tool === "certsign" ? p.fields?.filter((f) => f.kind === "signature" && !f.readOnly) : undefined}
+          onSignArea={(r, f) => p.onSignArea?.(index, r, f)}
           onErase={(id) => p.onDeleteAnnot(index, id)}
         />
       )}

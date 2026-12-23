@@ -3,7 +3,7 @@ import { clsx } from "clsx";
 import { Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { formatDate, fromHex, hitTest, isMultiPoint, KIND_LABELS, parsePdfDate, tint, type Tool, type ToolStyle, toHex } from "./annot";
-import type { Annot, Box, PageLink, PdfRect, Rotation, ShapeKind } from "./engine";
+import type { Annot, Box, Field, PageLink, PdfRect, Rotation, ShapeKind } from "./engine";
 import { type PageBox, rotateBox, unrotatePoint } from "./layout";
 
 /* ---------------------------------------------------------------- calque d'une page */
@@ -37,7 +37,13 @@ interface LayerProps {
   links?: PageLink[] | null;
   onCreateLink?: (rect: Box) => void;
   onPickLink?: (link: PageLink) => void;
+  /** Signer avec un certificat : champs encore vides, cadre tracé ou cliqué, champ cliqué. */
+  signFields?: Field[];
+  onSignArea?: (rect: Box, field?: Field) => void;
 }
+
+/** Cadre d'une signature par certificat posée d'un clic (points). */
+export const SIGN_SIZE: [number, number] = [210, 60];
 
 /** Calque des outils Note, Dessin et Gomme (au-dessus de la page, qui n'est pas tournée) et
  *  contour du commentaire sélectionné. Les coordonnées sont ramenées en points sur la page non
@@ -59,7 +65,8 @@ export function AnnotLayer(p: LayerProps) {
   const redacting = p.tool === "redact" && !!p.redactArea;
   const linking = p.tool === "link";
   /** Outils qui tracent un rectangle. */
-  const boxing = redacting || linking;
+  const certifying = p.tool === "certsign";
+  const boxing = redacting || linking || certifying;
   // Départ du rectangle à caviarder (référence : le relâchement peut suivre avant un rendu).
   const redactStart = useRef<[number, number] | null>(null);
   const multi = shaping && isMultiPoint(p.shapeKind);
@@ -138,9 +145,13 @@ export function AnnotLayer(p: LayerProps) {
           p.links?.map((l, i) => (
             <div key={i} data-link-box className="absolute rounded-[2px] border-2 border-dashed border-accent bg-accent/10 forced-colors:border-[Highlight]" style={{ left: l.x * p.k, top: l.y * p.k, width: l.w * p.k, height: l.h * p.k }} />
           ))}
+        {certifying &&
+          p.signFields?.map((f) => (
+            <div key={f.index} data-sign-field className="absolute rounded-[2px] border-2 border-dashed border-accent bg-accent/10 forced-colors:border-[Highlight]" style={{ left: f.rect[0] * p.k, top: f.rect[1] * p.k, width: f.rect[2] * p.k, height: f.rect[3] * p.k }} />
+          ))}
         {boxing && drag && (
           <div
-            className={clsx("absolute border-2 border-dashed", linking ? "border-accent bg-accent/10" : "border-danger bg-danger/10")}
+            className={clsx("absolute border-2 border-dashed", linking || certifying ? "border-accent bg-accent/10" : "border-danger bg-danger/10")}
             style={{ left: Math.min(drag.a[0], drag.b[0]) * p.k, top: Math.min(drag.a[1], drag.b[1]) * p.k, width: Math.abs(drag.b[0] - drag.a[0]) * p.k, height: Math.abs(drag.b[1] - drag.a[1]) * p.k }}
           />
         )}
@@ -225,6 +236,20 @@ export function AnnotLayer(p: LayerProps) {
                 // Clic sur un lien existant : il s'ouvre pour être modifié.
                 const hit = (p.links ?? []).find((l) => x >= l.x && x <= l.x + l.w && y >= l.y && y <= l.y + l.h);
                 if (hit) p.onPickLink?.(hit);
+              }
+            }
+            if (certifying) {
+              const a0 = redactStart.current;
+              redactStart.current = null;
+              setDrag(null);
+              const big = a0 && Math.abs(x - a0[0]) >= 20 && Math.abs(y - a0[1]) >= 10;
+              const hit = (p.signFields ?? []).find(({ rect: [l, t, w, h] }) => x >= l && x <= l + w && y >= t && y <= t + h);
+              if (big) p.onSignArea?.([Math.min(a0[0], x), Math.min(a0[1], y), Math.abs(x - a0[0]), Math.abs(y - a0[1])]);
+              else if (hit) p.onSignArea?.(hit.rect, hit);
+              else {
+                // Simple clic : cadre de taille courante, centré sur le clic.
+                const [w, h] = SIGN_SIZE;
+                p.onSignArea?.([Math.max(0, Math.min(x - w / 2, pw - w)), Math.max(0, Math.min(y - h / 2, ph - h)), Math.min(w, pw), Math.min(h, ph)]);
               }
             }
             if (redacting) {

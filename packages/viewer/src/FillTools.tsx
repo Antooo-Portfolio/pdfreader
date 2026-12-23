@@ -125,6 +125,8 @@ function FieldControl({ f, k, disabled, highlight, onSet, onSign }: { f: Field; 
   }
 
   if (f.kind === "signature") {
+    // Déjà signé (ou verrouillé) : son apparence suffit.
+    if (f.readOnly) return null;
     return (
       <button
         type="button"
