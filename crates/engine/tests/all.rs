@@ -8,6 +8,7 @@ mod clean;
 mod compress;
 mod export;
 mod fill;
+mod formedit;
 mod images;
 mod keepcontent;
 mod keepcorpus;

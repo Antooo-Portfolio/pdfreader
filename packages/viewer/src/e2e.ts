@@ -87,6 +87,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2clean = await runPhase2Clean(engine, actions, path);
     steps.phase2links = await runPhase2Links(engine, actions, path);
     steps.phase2pageimages = await runPhase2PageImages(engine, actions, path);
+    steps.phase2forms = await runPhase2Forms(engine, actions, path);
     steps.ok =
       m1 &&
       (steps.m2 as { ok: boolean }).ok &&
@@ -111,7 +112,8 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2redact as { ok: boolean }).ok &&
       (steps.phase2clean as { ok: boolean }).ok &&
       (steps.phase2links as { ok: boolean }).ok &&
-      (steps.phase2pageimages as { ok: boolean }).ok;
+      (steps.phase2pageimages as { ok: boolean }).ok &&
+      (steps.phase2forms as { ok: boolean }).ok;
   } catch (e) {
     steps.error = String(e);
     steps.ok = false;
@@ -2618,5 +2620,180 @@ async function runPhase2PageImages(engine: EngineClient, actions: AppActions, pa
   }
   r.checks = checks;
   r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 10;
+  return r;
+}
+
+/** Phase 2, « Champs de formulaire » : tracer, régler, ajouter un choix, aligner, ordonner, supprimer,
+ *  annuler, remplir, enregistrer et relire. */
+async function runPhase2Forms(engine: EngineClient, actions: AppActions, path: string) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  let step = "début";
+  try {
+    const work = dir + "formulaire-cree.pdf";
+    await engine.combine([dir + "01-texte-10p.pdf"], work, { size: { kind: "a4" }, margin: 0 });
+    const doc = await actions.openPath(work);
+    if (!doc) throw new Error("copie introuvable");
+    const a = await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
+    const page0 = await waitFor(() => Array.from(document.querySelectorAll<HTMLElement>('[data-page-index="0"]')).find((el) => !el.closest("[hidden]") && el.querySelector("img")), 8000);
+    const k = page0.getBoundingClientRect().width / Number(page0.dataset.pw);
+    const list = async () => (await engine.formEdit(doc.id, 0, null, null)).fields;
+    const near = (p: number[], q: number[], tol = 1.5) => p.every((v, i) => Math.abs(v - (q[i] ?? 0)) <= tol);
+    // Les autres onglets ont la même barre, cachée.
+    const bar = () => Array.from(document.querySelectorAll<HTMLElement>("[data-form-bar]")).find((b) => !b.closest("[hidden]"));
+    const settled = () => waitFor(() => (bar()?.getAttribute("aria-busy") === "false" ? true : null), 15000);
+    const layer = () => waitFor(() => page0.querySelector<HTMLElement>("[data-form-layer]"), 6000);
+    const box = (i: number) => waitFor(() => page0.querySelector<HTMLElement>(`[data-form-field="${i}"]`), 6000);
+    /** Glisser (ou clic) entre deux points de l'écran. */
+    const drag = async (el: HTMLElement, x: number, y: number, dx: number, dy: number, opts: PointerEventInit = {}) => {
+      const fire = (type: string, f: number) => el.dispatchEvent(new PointerEvent(type, { clientX: x + dx * f, clientY: y + dy * f, pointerId: 15, button: 0, bubbles: true, cancelable: true, ...opts }));
+      fire("pointerdown", 0);
+      if (dx || dy) for (const f of [0.3, 0.6, 1]) fire("pointermove", f);
+      fire("pointerup", 1);
+      await sleep(40);
+      await settled();
+    };
+    const onPage = async (x: number, y: number, w: number, h: number) => {
+      const el = await layer();
+      const b = el.getBoundingClientRect();
+      await drag(el, b.left + x * k, b.top + y * k, w * k, h * k);
+    };
+    const onField = async (i: number, dx = 0, dy = 0, opts: PointerEventInit = {}) => {
+      const el = await box(i);
+      const b = el.getBoundingClientRect();
+      await drag(el, b.left + b.width / 2, b.top + b.height / 2, dx * k, dy * k, opts);
+    };
+    const pressed = (label: string) => waitFor(() => Array.from(bar()?.querySelectorAll<HTMLButtonElement>("button") ?? []).find((b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === label && !b.disabled && b.getAttribute("aria-disabled") !== "true"), 4000);
+    /** Appui de souris sur une commande de la barre (un simple « click » compterait comme le clavier) ;
+     *  React Aria déclenche lui-même le clic peu après. */
+    const kind = async (label: string) => {
+      const b = await pressed(label);
+      const c = b.getBoundingClientRect();
+      const o = { clientX: c.left + 5, clientY: c.top + 5, pointerId: 1, pointerType: "mouse", button: 0, width: 1, height: 1, pressure: 0.5, detail: 1, bubbles: true, cancelable: true };
+      b.dispatchEvent(new PointerEvent("pointerdown", o));
+      b.dispatchEvent(new PointerEvent("pointerup", o));
+      await waitFor(() => (b.getAttribute("aria-pressed") === "true" ? true : null), 3000);
+    };
+    const menu = async (label: string) => {
+      (await pressed("Disposer")).click();
+      (await waitFor(() => Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((m) => m.textContent?.trim() === label), 4000)).click();
+      await waitFor(() => (document.querySelector('[role="menu"]') ? null : true), 4000);
+      await sleep(40);
+      await settled();
+    };
+
+    step = "outil";
+    (await waitFor(() => Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-label="Champs de formulaire"]')).find((b) => !b.closest("[hidden]") && !b.disabled), 4000)).click();
+    await layer();
+    checks.tool = true;
+
+    step = "tracer un champ";
+    await kind("Champ de texte");
+    await onPage(60, 60, 180, 22);
+    let f = await list();
+    r.drawn = f.map((x) => [x.kind, x.name, x.rect]);
+    checks.drawn = f.length === 1 && f[0]!.kind === "text" && near(f[0]!.rect, [60, 60, 180, 22]) && (await box(f[0]!.index)).getAttribute("aria-pressed") === "true";
+    const text = f[0]!.index;
+
+    step = "régler";
+    (await pressed("Régler…")).click();
+    const dlg = await waitFor(() => document.querySelector<HTMLElement>("[data-field-dialog]"), 5000);
+    const inputs = Array.from(dlg.querySelectorAll<HTMLInputElement>('input[type="text"]'));
+    setNativeValue(inputs[0]!, "a.b");
+    await sleep(60);
+    const apply = () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((b) => b.textContent?.trim() === "Appliquer")!;
+    apply().click();
+    const refused = await waitFor(() => (/Nom refusé/.test(dlg.textContent ?? "") ? true : null), 5000).catch(() => false);
+    setNativeValue(inputs[0]!, "Nom");
+    setNativeValue(inputs[1]!, "Votre nom");
+    await sleep(60);
+    apply().click();
+    await waitFor(() => (document.querySelector("[data-field-dialog]") ? null : true), 5000);
+    await settled();
+    f = await list();
+    r.settings = { refused, name: f[0]!.name, label: f[0]!.label };
+    checks.settings = refused === true && f[0]!.name === "Nom" && f[0]!.label === "Votre nom";
+
+    step = "boutons radio";
+    await kind("Bouton radio");
+    await onPage(60, 120, 0, 0);
+    (await pressed("Ajouter un choix")).click();
+    await sleep(40);
+    await settled();
+    f = await list();
+    const radios = f.filter((x) => x.kind === "radio");
+    r.radios = radios.map((x) => [x.name, x.exportValue, x.rect]);
+    checks.radios = radios.length === 2 && radios[0]!.name === radios[1]!.name && radios[0]!.exportValue !== radios[1]!.exportValue;
+
+    step = "case à cocher";
+    await kind("Case à cocher");
+    await onPage(300, 200, 0, 0);
+    f = await list();
+    const check = f.find((x) => x.kind === "checkbox")!.index;
+    checks.checkbox = f.length === 4;
+
+    step = "déplacer et aligner";
+    await onField(check, 20, 30);
+    const moved = (await list()).find((x) => x.index === check)!.rect;
+    await onField(text);
+    await onField(check, 0, 0, { shiftKey: true });
+    await menu("À gauche");
+    const aligned = (await list()).find((x) => x.index === check)!.rect;
+    r.aligned = { moved, aligned };
+    checks.aligned = near(moved, [320, 223, 14, 14]) && near(aligned, [60, 223, 14, 14]);
+
+    step = "flèches";
+    await onField(check);
+    document.querySelector<HTMLElement>('[role="document"]')?.focus();
+    for (let i = 0; i < 4; i++) key("ArrowRight");
+    await sleep(500);
+    await settled();
+    const nudged = (await list()).find((x) => x.index === check)!.rect;
+    r.nudged = nudged;
+    checks.nudged = near(nudged, [64, 223, 14, 14]);
+
+    step = "ordre";
+    await menu("En premier");
+    const order = (await list()).map((x) => x.kind);
+    r.order = order;
+    checks.order = order.join() === "checkbox,text,radio,radio";
+
+    step = "supprimer et annuler";
+    await onField((await list())[0]!.index);
+    key("Delete");
+    await sleep(50);
+    await settled();
+    const afterDelete = (await list()).length;
+    key("z", { ctrlKey: true });
+    const undone = await until(async () => (await list()).length === 4, 8000);
+    r.deleted = { afterDelete, undone };
+    checks.deleted = afterDelete === 3 && undone === true;
+
+    step = "remplir";
+    actions.doc()?.setTool("select");
+    await waitFor(() => (page0.querySelector("[data-form-layer]") ? null : true), 4000);
+    const input = await waitFor(() => page0.querySelector<HTMLInputElement>('input[type="text"][aria-label^="Votre nom"]'), 6000).catch(() => null);
+    f = await list();
+    await a.setField(0, f.find((x) => x.kind === "text")!.index, { kind: "text", value: "Élodie" });
+    await a.setField(0, f.filter((x) => x.kind === "radio")[1]!.index, { kind: "checked", checked: true });
+    checks.shown = !!input;
+
+    step = "enregistrer, relire";
+    const saved = await actions.save(doc.id);
+    await actions.closeDoc(doc.id);
+    await sleep(200);
+    const back = await actions.openPath(work);
+    if (!back) throw new Error("relecture impossible");
+    const again = await engine.fields(back.id, 0);
+    r.reload = { saved, fields: again.map((x) => [x.kind, x.name, x.value, x.checked]) };
+    checks.reload = saved && back.hasForm && again.length === 4 && again.find((x) => x.kind === "text")!.value === "Élodie" && again.filter((x) => x.kind === "radio")[1]!.checked;
+    await actions.closeDoc(back.id);
+  } catch (err) {
+    r.error = `${step} : ${String(err)}`;
+    r.notices = document.querySelector('[aria-label="Notifications"]')?.textContent?.slice(-300) ?? "";
+  }
+  r.checks = checks;
+  r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 11;
   return r;
 }

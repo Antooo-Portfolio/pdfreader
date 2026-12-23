@@ -96,7 +96,7 @@ Caviarder (marquer / rechercher / appliquer),sécurité,should,yes,yes,"Phase 2 
 Nettoyer le document (métadonnées / calques / texte caché),sécurité,should,yes,partial,"Phase 2 : boîte « Nettoyer le document » : métadonnées (Info, XMP, vignettes, données privées), pièces jointes, scripts et actions automatiques, commentaires, signets, texte invisible ; fichier réécrit en entier (anciennes versions et objets inutilisés retirés), sur place ou en copie ; manque : contenu des calques masqués"
 Comparer deux versions,comparaison,should,yes,no,S24 F15
 Préparer un formulaire (détection auto des champs),formulaires,should,yes,no,S26 F17
-Éditeur de champs (types / propriétés / alignement / ordre de tabulation),formulaires,should,yes,no,
+Éditeur de champs (types / propriétés / alignement / ordre de tabulation),formulaires,should,yes,yes,"Phase 2 : outil « Champs de formulaire » : texte, case, bouton radio (groupes), liste déroulante, liste, emplacement de signature ; tracer ou cliquer, glisser, poignées, flèches, sélection multiple, aligner et espacer, ordre de Tab, dupliquer, réglages (nom, description, obligatoire, lecture seule, plusieurs lignes, limite, cases régulières, taille, alignement, choix, valeur, contour), annulable ; champs existants modifiables ; refusé sur un document protégé par mot de passe, un formulaire XFA ou un champ déjà signé ; pas de création de boutons d'action, de calculs ni de formats"
 Champs code-barres,formulaires,could,yes,no,
 Signature numérique avec certificat (PAdES),signature,should,yes,no,S28 F18
 Valider une signature numérique (panneau Signatures),signature,should,yes,no,

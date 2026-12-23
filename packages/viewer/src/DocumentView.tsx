@@ -28,6 +28,7 @@ import {
   Link2,
   ImagePlus,
   Images,
+  ListChecks,
   Trash2,
   FileText,
   BrushCleaning,
@@ -67,9 +68,10 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_STYLES, hitTest, isMarkupTool, isMultiPoint, KIND_LABELS, SHAPE_KINDS, STAMP_LABELS, STROKE_KINDS, type Tool, type ToolStyle, type ToolStyles, tint, toHex } from "./annot";
 import { PropertyBar } from "./AnnotTools";
+import { FieldPropsDialog, FORM_KINDS, FormBar, useFormEditor } from "./FormEditor";
 import { CommentsPanel } from "./CommentsPanel";
 import { SignatureDialog } from "./FillTools";
-import type { DocInfo, LinkTarget, PdfRect, FontFamily, ImageKey, ImageOp, PageImage, SaveResult, TextBlock, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, Attachment, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, ZoomMode } from "./engine";
+import type { DocInfo, FormFieldKind, LinkTarget, PdfRect, FontFamily, ImageKey, ImageOp, PageImage, SaveResult, TextBlock, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, Attachment, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, ZoomMode } from "./engine";
 import { PT_TO_CSS } from "./engine";
 import { clampZoom, computeLayout, type DocLayout, fitZoom, groupRows, isContinuous, isSpread, PAGE_GAP, rotateBox, rowAt, unrotatePoint } from "./layout";
 import { CompressDialog } from "./CompressDialog";
@@ -268,6 +270,7 @@ const TOOL_LABELS: Record<Exclude<Tool, "select" | "eraser">, string> = {
   redact: msg("Caviarder"),
   link: msg("Liens"),
   image: msg("Images"),
+  form: msg("Champs"),
 };
 
 /** Polices d'écran proches des polices standard du PDF (aperçu pendant la saisie). */
@@ -958,11 +961,21 @@ export function DocumentView({
     [attempt, engine, info.id, apply],
   );
 
+  const formEdRef = useRef<ReturnType<typeof useFormEditor> | null>(null);
   const deleteAnnot = useCallback(
     async (p: number, id: string): Promise<boolean> => {
       const r = await attempt(() => engine.deleteAnnot(info.id, p, id), t("La suppression a échoué"));
       if (!r) return false;
       apply(p, r);
+      // Le rang des champs suit celui des commentaires : à relire.
+      loadingFields.current.delete(p);
+      setFields((m) => {
+        if (!m.has(p)) return m;
+        const next = new Map(m);
+        next.delete(p);
+        return next;
+      });
+      formEdRef.current?.reset();
       setSelected((s) => (s && s.page === p && s.id === id ? null : s));
       setEditing((s) => (s && s.page === p && s.id === id ? null : s));
       return true;
@@ -1573,10 +1586,8 @@ export function DocumentView({
   const rotateImage = () => void editImage((image) => ({ kind: "rotate", image, quarters: 1 }), null);
   const deleteImage = () => void editImage((image) => ({ kind: "delete", image }), t("Image supprimée."));
   const replaceImage = (path: string) => editImage((image) => ({ kind: "replace", image, path }), t("Image remplacée."));
-  /** Ajoute des images au centre de ce qui est visible de la page courante. */
-  const addImages = async (paths: string[]) => {
-    flushNudge();
-    const p = pageRef.current - 1;
+  /** Centre de ce qui est visible de la page, en points de la page non tournée. */
+  const visibleCenter = (p: number): [number, number] => {
     const [pw, ph] = info.pages[p] ?? [612, 792];
     const el = scroller.current;
     const box = el?.querySelector(`[data-page-index="${p}"]`)?.getBoundingClientRect();
@@ -1587,8 +1598,15 @@ export function DocumentView({
       const s = box.width / (rotation === 90 || rotation === 270 ? ph : pw);
       at = unrotatePoint(mid(box.left, box.right, v.left, v.right) / s, mid(box.top, box.bottom, v.top, v.bottom) / s, pw, ph, rotation);
     }
+    return at;
+  };
+  /** Ajoute des images au centre de ce qui est visible de la page courante. */
+  const addImages = async (paths: string[]) => {
+    flushNudge();
+    const p = pageRef.current - 1;
+    const at = visibleCenter(p);
     // Les flèches doivent déplacer l'image, pas parcourir la barre d'outils.
-    el?.focus({ preventScroll: true });
+    scroller.current?.focus({ preventScroll: true });
     for (const [i, path] of paths.entries()) await runImage(() => ({ page: p, op: { kind: "add", path, x: at[0] + i * 12, y: at[1] + i * 12 } }), i === paths.length - 1 ? (paths.length === 1 ? t("Image ajoutée. Glissez-la pour la déplacer, tirez un coin pour l'agrandir.") : t("{count} images ajoutées.", { count: paths.length })) : null);
   };
   /** Annule la dernière modification, y compris un déplacement au clavier pas encore écrit. */
@@ -1613,6 +1631,30 @@ export function DocumentView({
   const selectedImage = imgSel ? pageImages.get(imgSel.page)?.[imgSel.index] : undefined;
   const imgActions = useRef({ addImages, replaceImage, nudgeImage, deleteImage, selectImage, undoImage });
   imgActions.current = { addImages, replaceImage, nudgeImage, deleteImage, selectImage, undoImage };
+
+  // ------------------------------------------------------------ champs de formulaire
+  const formEd = useFormEditor({
+    engine,
+    info,
+    active: tool === "form",
+    rotation,
+    notify: (tone, message, undoable) => toast({ tone, message, action: undoable ? { label: t("Annuler"), onAction: () => void undoTextRef.current() } : undefined }),
+    onChanged: onPagesChanged,
+    onHistory: (canUndo, canRedo) => {
+      setPageHistory({ canUndo, canRedo });
+      setTextUndo(canUndo);
+    },
+    undo: () => undoTextRef.current(),
+  });
+  formEdRef.current = formEd;
+  const loadFormFields = formEd.load;
+  const addFieldCentered = (kind: FormFieldKind) => {
+    const p = pageRef.current - 1;
+    const [x, y] = visibleCenter(p);
+    const [w, h] = FORM_KINDS.find((f) => f.id === kind)!.size;
+    scroller.current?.focus({ preventScroll: true });
+    void formEd.create(p, kind, [x - w / 2, y - h / 2, w, h]);
+  };
 
   // ------------------------------------------------------------ exporter en texte
   const exportText = useCallback(async () => {
@@ -2009,6 +2051,10 @@ export function DocumentView({
         c.rotate(key === "ArrowRight" ? 1 : -1);
         return;
       }
+      if (c.tool === "form" && !typing && formEdRef.current?.onKey(e, inDoc, c.page - 1)) {
+        e.preventDefault();
+        return;
+      }
       if (e.ctrlKey && !e.shiftKey && !e.altKey && key.toLowerCase() === "z" && (c.tool === "edittext" || c.tool === "image") && !typing) {
         e.preventDefault();
         void (c.tool === "image" ? imgActions.current.undoImage() : undoTextRef.current());
@@ -2206,6 +2252,10 @@ export function DocumentView({
     for (const p of visibleKey.split(",")) if (p !== "" && !pageImages.has(Number(p))) void loadPageImages(Number(p));
   }, [visibleKey, isActive, tool, pageImages, loadPageImages]);
   useEffect(() => {
+    if (!isActive || tool !== "form") return;
+    for (const p of visibleKey.split(",")) if (p !== "" && !formEd.pages.has(Number(p))) void loadFormFields(Number(p));
+  }, [visibleKey, isActive, tool, formEd.pages, loadFormFields]);
+  useEffect(() => {
     if (!isActive || tool !== "pagetext") return;
     for (const p of visibleKey.split(",")) if (p !== "" && !pageTexts.has(Number(p))) void loadPageTexts(Number(p));
   }, [visibleKey, isActive, tool, pageTexts, loadPageTexts]);
@@ -2241,7 +2291,8 @@ export function DocumentView({
       {/* La lecture reste montée (zoom, défilement) pendant l'organisation, simplement cachée. */}
       <div className={organizing ? "hidden" : "contents"}>
       {!immersive && (
-      <Toolbar aria-label={t("Barre d'outils du document")} className="h-(--layout-toolbar) shrink-0 border-b border-border bg-bg px-2">
+      <Toolbar aria-label={t("Barre d'outils du document")} className="min-h-(--layout-toolbar) shrink-0 flex-wrap border-b border-border bg-bg px-2">
+        {/* Fenêtre étroite : la barre passe sur deux lignes, aucun bouton n'est coupé. */}
         <IconButton label={t("Ouvrir un fichier")} shortcut="Ctrl+O" icon={<FolderOpen size={18} />} onPress={onOpen} />
         <IconButton label={t("Enregistrer")} shortcut="Ctrl+S" icon={<Save size={18} />} onPress={onSave} isDisabled={!doc.dirty} />
         <ToolbarSeparator />
@@ -2368,7 +2419,7 @@ export function DocumentView({
             </MenuSection>
           </Menu>
         </MenuTrigger>
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
           <IconButton
             label={canOrganize ? t("Organiser les pages") : protectedOn ? t("Vue protégée : activez la modification pour organiser les pages") : t("Organisation des pages désactivée par l'auteur")}
             icon={<LayoutGrid size={18} />}
@@ -2405,6 +2456,14 @@ export function DocumentView({
             variant={tool === "image" ? "secondary" : "ghost"}
             aria-pressed={tool === "image"}
             onPress={() => onToolChange(tool === "image" ? "select" : "image")}
+            isDisabled={!canEditContent}
+          />
+          <IconButton
+            label={canEditContent ? t("Champs de formulaire") : protectedOn ? t("Vue protégée : activez la modification pour modifier les champs") : t("Modification du contenu désactivée par l'auteur")}
+            icon={<ListChecks size={18} />}
+            variant={tool === "form" ? "secondary" : "ghost"}
+            aria-pressed={tool === "form"}
+            onPress={() => onToolChange(tool === "form" ? "select" : "form")}
             isDisabled={!canEditContent}
           />
           <IconButton
@@ -2575,6 +2634,18 @@ export function DocumentView({
                 </span>
               </div>
             }
+          />
+        )
+      ) : styleTool === "form" ? (
+        canEditContent && (
+          <PropertyBar
+            title={t("Champs")}
+            style={styles.text}
+            showColor={false}
+            showOpacity={false}
+            showWidth={false}
+            onChange={() => undefined}
+            extra={<FormBar ed={formEd} canUndo={textUndo} onAddCentered={addFieldCentered} />}
           />
         )
       ) : styleTool === "link" ? (
@@ -2834,7 +2905,7 @@ export function DocumentView({
       {info.isXfa && !immersive && (
         <Banner tone="warning">{t("Ce document utilise des formulaires XFA, qui ne sont pas pris en charge : certaines pages peuvent s'afficher incomplètes.")}</Banner>
       )}
-      {info.hasForm && !info.isXfa && !formBannerClosed && !immersive && (
+      {info.hasForm && !info.isXfa && !formBannerClosed && !immersive && tool !== "form" && (
         <Banner
           tone="info"
           onDismiss={() => setFormBannerClosed(true)}
@@ -2968,11 +3039,12 @@ export function DocumentView({
                       annots={pageAnnots.get(i) ?? null}
                       selectedId={selected?.page === i ? selected.id : null}
                       editing={editing?.page === i ? editing : null}
-                      tool={!immersive && (tool === "pagetext" || tool === "edittext" || tool === "redact" || tool === "link" || tool === "image" ? canEditContent : canAnnotate) ? tool : "select"}
+                      tool={!immersive && (tool === "pagetext" || tool === "edittext" || tool === "redact" || tool === "link" || tool === "image" || tool === "form" ? canEditContent : canAnnotate) ? tool : "select"}
                       images={pageImages.get(i) ?? null}
                       selectedImage={imgSel?.page === i ? imgSel.index : null}
                       onSelectImage={selectImage}
                       onPlaceImage={placeImage}
+                      formEditor={tool === "form" ? formEd : undefined}
                       onCreateLink={(pg, r) => {
                         setLinkError(null);
                         setLinkDraft({ page: pg, rect: r });
@@ -3168,6 +3240,7 @@ export function DocumentView({
 
       {cleaning && <CleanDialog engine={engine} info={info} onDone={onProtected} onClose={() => setCleaning(false)} />}
       {compressing && <CompressDialog engine={engine} info={info} onDone={onProtected} onClose={() => setCompressing(false)} />}
+      {formEd.dialog && <FieldPropsDialog key={`${formEd.dialog.page}-${formEd.dialog.index}`} props={formEd.dialog.props} onSubmit={formEd.submitProps} onClose={formEd.closeDialog} />}
       {linkDraft && (
         <LinkDialog
           pageCount={info.pageCount}

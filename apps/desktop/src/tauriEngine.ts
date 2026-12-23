@@ -98,6 +98,7 @@ export const tauriEngine: EngineClient = {
   ocr: (doc, op) => invoke("doc_ocr", { doc, op }),
   redact: (doc, areas, fill) => invoke("doc_redact", { doc, areas, fill }),
   pageImages: (doc, page, op) => invoke("doc_page_images", { doc, page, op }),
+  formEdit: (doc, page, op, select) => invoke("doc_form_edit", { doc, page, op, select }),
   editLink: (doc, op) => invoke("doc_edit_link", { doc, op }),
   clean: (doc, options, path) => invoke("doc_clean", { doc, options, path }),
   exportText: (doc, pages, path) => invoke("doc_export_text", { doc, pages, path }),

@@ -1225,5 +1225,30 @@ l'application (0.9.0, moteur séparé lancé).
 
 Limite de ces essais : lancés depuis l'application Claude (paquet MSIX), les installeurs écrivent dans une
 copie privée de `%LOCALAPPDATA%` et du registre, pas dans le vrai profil Windows. L'installation et la mise
-à jour y fonctionnent, mais un essai hors de ce paquet reste à faire. Seuls les raccourcis (Bureau, menu
-Démarrer) sortent de cette copie : ils pointent vers une application absente du vrai profil.
+à jour y fonctionnent. Seuls les raccourcis (Bureau, menu Démarrer) sortent de cette copie. La 0.9.0 a
+ensuite été installée dans le vrai Windows par un terminal ordinaire et lancée depuis le raccourci du
+Bureau, lecteur par défaut inchangé. Reste à essayer hors du paquet : la mise à jour automatique, à la
+prochaine version.
+
+## Phase 2 — champs de formulaire (2026-12-23)
+
+Branche `phase2-form-editor`. Outil « Champs de formulaire » : créer (rectangle, clic, ou clavier au milieu
+de la vue), déplacer, redimensionner, aligner, espacer, ordonner (Tab), dupliquer, régler et supprimer des
+champs AcroForm, y compris ceux d'un autre logiciel.
+
+- Moteur : `formedit.rs`. PDFium remplit des champs mais n'en crée pas : dictionnaires, /AcroForm et
+  apparences vides écrits avec lopdf dans une copie en clair, relue ensuite ; le document ouvert ne change
+  qu'une fois tout réussi. L'apparence d'un champ rempli est refaite par PDFium (valeur effacée puis
+  ressaisie) : même rendu que la saisie. Case ou bouton d'un autre logiciel : dessin gardé, étiré.
+- Trouvé par les tests : les noms d'états (/AP) sont lus en encodage PDF et non en UTF-8 ; une valeur comme
+  « Élevé » est écrite ainsi, les caractères non latins sont refusés.
+- Corrigé au passage : après la suppression d'un commentaire, la liste des champs déjà lue gardait les
+  anciens rangs, une saisie pouvait viser un autre champ. La liste est maintenant relue.
+- Barre d'outils : sur une fenêtre étroite elle passe sur deux lignes au lieu de couper la page et le zoom.
+- Refus expliqués : mot de passe, XFA, champ signé, nom déjà pris.
+- Limites : pas de boutons d'action, de calculs ni de formats à créer ; pas de détection automatique ;
+  renommer un bouton radio avec le nom d'un autre groupe ne les réunit pas (« Ajouter un choix » le fait).
+
+Vérifié : 7 tests du moteur (tous les types, réglages, valeurs accentuées, pages pivotées et recadrées,
+ordre, suppression, formulaire existant, refus) ; fichier relu par pypdf ; essai à la vraie souris ;
+vérification complète verte, scénario à 24 parties, trois passages.

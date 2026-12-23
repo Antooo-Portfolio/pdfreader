@@ -4,6 +4,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 import type { Tool, ToolStyle } from "./annot";
 import { AnnotLayer, NoteEditor } from "./AnnotTools";
 import { FormLayer, TextDraft } from "./FillTools";
+import { type FormEditor, FormFieldsLayer } from "./FormEditor";
 import { PageImagesLayer } from "./PageImagesLayer";
 import { type Annot, type Box, type PdfRect, type ShapeKind, type Field, type FieldInput, type EngineClient, type LinkAction, type PageImage, type PageLink, PT_TO_CSS, type Rotation, TILE, type TextBlock, type TextLine, type TextWord, thumbScale } from "./engine";
 import { type PageBox, rotateBox, rotationTransform } from "./layout";
@@ -62,6 +63,8 @@ interface Props {
   selectedImage?: number | null;
   onSelectImage?: (page: number, index: number | null) => void;
   onPlaceImage?: (page: number, index: number, rect: Box) => void;
+  /** Champs de formulaire (outil « form »). */
+  formEditor?: FormEditor;
   onCommitText: (page: number, x: number, y: number, text: string) => void;
   onCancelText: () => void;
   onCreateInk: (page: number, strokes: [number, number][][]) => void;
@@ -216,7 +219,7 @@ export const PageView = memo(function PageView(p: Props) {
         {p.hits && <Hits hits={p.hits} current={p.currentHit} k={k} />}
         {active && lines && <TextLayer lines={lines} k={k} />}
         {active && links && links.length > 0 && <Links links={links} k={k} onLink={p.onLink} />}
-        {active && p.fields && p.fields.length > 0 && (
+        {active && p.tool !== "form" && p.fields && p.fields.length > 0 && (
           <FormLayer
             fields={p.fields}
             k={k}
@@ -268,6 +271,7 @@ export const PageView = memo(function PageView(p: Props) {
           onPlace={(i, r) => p.onPlaceImage?.(index, i, r)}
         />
       )}
+      {active && p.tool === "form" && p.formEditor?.pages.has(index) && <FormFieldsLayer ed={p.formEditor} page={index} k={k} rotation={rotation} size={size} />}
       {active && p.tool === "pagetext" && p.pageTexts && (
         <PageTextLayer
           blocks={p.pageTexts}
