@@ -1437,3 +1437,19 @@ relit les réglages, compare l'empreinte du contenu, puis contrôle la signature
 fonctions de base (`BCryptVerifySignature`). Un horodatage RSA-PSS que Windows refuse est dit « impossible à
 vérifier », pas faux. Tests : signature, date signée et réglage du sel changés, chacun reconnu ; le test essaie
 maintenant tous les fichiers avant de conclure.
+
+Confirmé par la CI (96afa39) : les 94 tests du moteur passent sous Windows Server 2025, `rsa-pss` compris.
+
+## Version 0.13.0 — préparation (2026-12-23)
+
+Branche `release-0.13.0` : version 0.13.0, notes dans `tools/release/notes/0.13.0.md` (vérification des
+signatures reçues). Site : « Remplir et signer » cite cette vérification (fr, en).
+
+Une première paire de setups, construite avant la correction RSA-PSS ci-dessus, a été écartée ; les deux ont été
+reconstruits après elle. Construit : setup normal signé (10,5 Mo) et setup hors ligne (295 Mo). Vérifié :
+signature Ed25519 valide pour la clé publique de l'application (fichier et commentaire signés), latest.json en
+0.13.0 avec la même signature ; aucun nom d'utilisateur dans l'exécutable ; mise à niveau silencieuse
+0.12.0 → 0.13.0 en 2 s, données identiques, lecteur par défaut inchangé ; trois scénarios complets verts sur la
+0.13.0 installée (28 parties) et un sur l'exécutable du setup hors ligne ; 0.12.0 officielle réinstallée
+(empreinte identique à la Release) pour essayer la vraie mise à jour après publication. Essais d'installation
+dans la copie privée du paquet MSIX de Claude, pas dans le vrai profil Windows.
