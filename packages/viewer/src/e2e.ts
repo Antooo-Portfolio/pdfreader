@@ -280,7 +280,9 @@ async function runAnnotations(actions: AppActions, doc: DocInfo, path: string, p
     }
     gestures.drawn = !!drawn && (await a.annots(0)).length === n0 + 1;
     key("v");
-    await sleep(100);
+    // La barre de réglages du dessin disparaît et la page remonte : cliquer avant tomberait à côté.
+    await waitFor(() => (page0.querySelector(".touch-none") ? null : true));
+    await sleep(50);
     const pr = page0.getBoundingClientRect();
     page0.querySelector(".pdf-text-layer")?.dispatchEvent(new MouseEvent("click", { clientX: pr.left + pr.width * 0.35, clientY: pr.top + pr.height * 0.85, bubbles: true }));
     gestures.selected = !!(await waitFor(() => document.querySelector("[data-selected-annot]"), 3000).catch(() => null));

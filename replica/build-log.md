@@ -1374,3 +1374,22 @@ contrôlées aussi par OpenSSL (« CAdES Verification successful »). Nouvelle p
 dans l'application. Non essayé : une carte à puce, Acrobat, la vraie souris, les boîtes de fichiers de Windows.
 
 Vérification complète verte : 94 tests, 1 test de durée, scénario à 27 parties, trois passages.
+
+## Version 0.12.0 — préparation (2026-12-23)
+
+Branche `release-0.12.0` : version 0.12.0, notes dans `tools/release/notes/0.12.0.md` (comparaison de deux
+PDF, signature par certificat). Site : « Lire » cite la comparaison, « Remplir et signer » le certificat (fr, en).
+
+Scénario corrigé : un premier essai sur la version installée a échoué une fois sur trois (dessin cliqué mais
+non sélectionné). En quittant l'outil Dessin, la barre de réglages disparaît et la page remonte de 40 px, 50 à
+100 ms plus tard ; le scénario cliquait après un délai fixe de 100 ms, parfois à côté. Mesuré, reproduit en
+cliquant à l'ancienne position ; il attend maintenant le changement d'outil. L'application n'est pas en cause.
+Les deux setups ont été reconstruits après cette correction et tous les contrôles refaits dessus.
+
+Construit : setup normal signé (10,5 Mo) et setup hors ligne (295 Mo). Vérifié : signature Ed25519 valide
+pour la clé publique de l'application (fichier et commentaire signés), latest.json en 0.12.0 avec la même
+signature ; aucun nom d'utilisateur dans l'exécutable ; mise à niveau silencieuse 0.11.0 → 0.12.0 en 2 s,
+données identiques, lecteur par défaut inchangé ; trois scénarios complets verts sur la 0.12.0 installée
+(27 parties) et un sur l'exécutable du setup hors ligne ; 0.11.0 officielle réinstallée (empreinte identique
+à la Release) pour essayer la vraie mise à jour après publication. Essais d'installation dans la copie
+privée du paquet MSIX de Claude, pas dans le vrai profil Windows.
