@@ -26,6 +26,7 @@ mod redactleak;
 mod rotation;
 mod security;
 mod sign;
+mod signatures;
 mod stamps;
 mod textedit;
 

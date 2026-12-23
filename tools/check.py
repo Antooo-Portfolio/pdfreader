@@ -143,6 +143,11 @@ def scenario(n, exe):
             shutil.copy(os.path.join(CORPUS, f), d)
     for src, dst in (("01-texte-10p.pdf", "ext-a.pdf"), ("08-formulaire-acroform.pdf", "ext-b.pdf"), ("01-texte-10p.pdf", "13-internet.pdf")):
         shutil.copy(os.path.join(CORPUS, src), os.path.join(d, dst))
+    # Signatures d'un autre logiciel : une exacte, une au contenu changé après coup.
+    signed = open(os.path.join(ROOT, "crates", "engine", "tests", "data", "signed", "ec-horodate.pdf"), "rb").read()
+    for name, data in (("signe-autorite", signed), ("signe-falsifie", signed.replace(b"(Contrat signe)", b"(Contrat FAUX!)", 1))):
+        with open(os.path.join(d, name + ".pdf"), "wb") as f:
+            f.write(data)
     # Fichier marqué « vient d'Internet ».
     with open(os.path.join(d, "13-internet.pdf") + ":Zone.Identifier", "w") as f:
         f.write("[ZoneTransfer]\nZoneId=3\n")

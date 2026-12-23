@@ -224,6 +224,8 @@ pub mod outline;
 pub mod formcalc;
 pub mod formedit;
 #[cfg(windows)]
+pub mod certcheck;
+#[cfg(windows)]
 pub mod certs;
 pub mod compare;
 pub mod detect;
@@ -233,6 +235,8 @@ pub mod images;
 pub mod security;
 #[cfg(windows)]
 pub mod sign;
+#[cfg(windows)]
+pub mod signatures;
 pub mod compress;
 pub mod pagetext;
 pub mod textedit;

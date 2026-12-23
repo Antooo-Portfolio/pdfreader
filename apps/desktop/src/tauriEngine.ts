@@ -67,6 +67,8 @@ export const tauriEngine: EngineClient = {
     return target ? invoke<number>("pref_import", { path: target }) : null;
   },
   save: (doc, path, force) => invoke<SaveResult>("doc_save", { doc, path: path ?? null, force: force ?? false }),
+  signatures: (doc) => invoke("doc_signatures", { doc }),
+  signedVersionPath: (doc, end, stem) => invoke<string>("signed_version", { doc, end, stem }),
   certificates: () => invoke("certificates", { op: { kind: "list" } }),
   checkCertificate: (source) => invoke("certificates", { op: { kind: "check", source } }),
   createCertificate: (identity) => invoke("certificates", { op: { kind: "create", new: identity } }),

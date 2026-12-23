@@ -22,7 +22,7 @@ fn temp(name: &str) -> PathBuf {
 }
 
 /// Une seule identité pour tous les tests : créer la clé prend du temps.
-fn identity() -> &'static (Identity, Source) {
+pub fn identity() -> &'static (Identity, Source) {
     static ID: OnceLock<(Identity, Source)> = OnceLock::new();
     ID.get_or_init(|| {
         let path = temp("identite.pfx");
@@ -31,7 +31,7 @@ fn identity() -> &'static (Identity, Source) {
     })
 }
 
-fn blank(rotate: i64, crop: bool, fields: bool) -> Vec<u8> {
+pub fn blank(rotate: i64, crop: bool, fields: bool) -> Vec<u8> {
     let mut d = Document::with_version("1.7");
     let pages = d.new_object_id();
     let mut p = dictionary! {"Type"=>"Page","Parent"=>pages,"MediaBox"=>vec![0.into(),0.into(),400.into(),600.into()],"Rotate"=>rotate};
@@ -55,19 +55,19 @@ fn blank(rotate: i64, crop: bool, fields: bool) -> Vec<u8> {
     b
 }
 
-fn frame(pdfium: &Pdfium, bytes: &[u8]) -> eng::Frame {
+pub fn frame(pdfium: &Pdfium, bytes: &[u8]) -> eng::Frame {
     eng::Frame::of(&pdfium.load_pdf_from_byte_slice(bytes, None).unwrap().pages().get(0).unwrap())
 }
 
-fn request<'a>(frame: eng::Frame, field: Option<i32>, lines: &'a [String]) -> Request<'a> {
+pub fn request<'a>(frame: eng::Frame, field: Option<i32>, lines: &'a [String]) -> Request<'a> {
     Request { page: 0, frame, field, rect: [60.0, 100.0, 200.0, 70.0], name: "Élodie Martin", reason: "Bon pour accord", location: "Orléans", lines, text_image: None, picture: None }
 }
 
-fn lines() -> Vec<String> {
+pub fn lines() -> Vec<String> {
     ["Signé par Élodie Martin", "Le 23/12/2026 à 10:42", "Motif : bon pour accord"].map(String::from).to_vec()
 }
 
-fn run(base: &[u8], req: &Request) -> Result<Vec<u8>, String> {
+pub fn run(base: &[u8], req: &Request) -> Result<Vec<u8>, String> {
     let signer = certs::open(&identity().1).unwrap();
     sign(base, req, signer.room(), &|parts| signer.sign(parts)).map_err(|e| e.to_string())
 }
@@ -97,7 +97,7 @@ fn check(bytes: &[u8], (r, cms): &([usize; 4], Vec<u8>)) -> Result<Identity, Str
     certs::verify(cms, &[&bytes[..r[1]], &bytes[r[2]..r[2] + r[3]]]).map_err(|e| e.to_string())
 }
 
-fn add_field(base: &[u8], edit: impl FnOnce(&mut IncrementalDocument, ObjectId)) -> Vec<u8> {
+pub fn add_field(base: &[u8], edit: impl FnOnce(&mut IncrementalDocument, ObjectId)) -> Vec<u8> {
     let doc = Document::load_mem(base).unwrap();
     let root = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
     let mut inc = IncrementalDocument::create_from(base.to_vec(), doc);

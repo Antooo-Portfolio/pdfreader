@@ -50,7 +50,7 @@ pub struct NewIdentity {
     pub file: Option<(PathBuf, String)>,
 }
 
-const ENCODING: CERT_QUERY_ENCODING_TYPE = CERT_QUERY_ENCODING_TYPE(X509_ASN_ENCODING.0 | PKCS_7_ASN_ENCODING.0);
+pub(crate) const ENCODING: CERT_QUERY_ENCODING_TYPE = CERT_QUERY_ENCODING_TYPE(X509_ASN_ENCODING.0 | PKCS_7_ASN_ENCODING.0);
 const YEARS: i64 = 5;
 const DAY: i64 = 86_400_000;
 
@@ -58,6 +58,18 @@ const DAY: i64 = 86_400_000;
 
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
+/// Inverse de [`civil`] ; `None` pour une date impossible.
+pub fn from_civil([y, m, d, h, mi, s]: [i64; 6]) -> Option<i64> {
+    if !(1..=9999).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&d) || !(0..24).contains(&h) || !(0..60).contains(&mi) || !(0..=60).contains(&s) {
+        return None;
+    }
+    let y = y - i64::from(m <= 2);
+    let (era, yoe) = (y.div_euclid(400), y.rem_euclid(400));
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    Some((days * 86_400 + h * 3600 + mi * 60 + s) * 1000)
 }
 
 /// Année, mois, jour, heure, minute, seconde (temps universel).
@@ -73,13 +85,13 @@ pub fn civil(ms: i64) -> [i64; 6] {
     [yoe + era * 400 + i64::from(month <= 2), month, doy - (153 * mp + 2) / 5 + 1, s / 3600, s / 60 % 60, s % 60]
 }
 
-fn ms_of(t: FILETIME) -> i64 {
+pub(crate) fn ms_of(t: FILETIME) -> i64 {
     (((t.dwHighDateTime as i64) << 32) | t.dwLowDateTime as i64) / 10_000 - 11_644_473_600_000
 }
 
 /* ------------------------------------------------------------------ objets de Windows */
 
-struct Store(HCERTSTORE);
+pub(crate) struct Store(pub(crate) HCERTSTORE);
 
 impl Drop for Store {
     fn drop(&mut self) {
@@ -87,7 +99,7 @@ impl Drop for Store {
     }
 }
 
-struct Cert(*const CERT_CONTEXT);
+pub(crate) struct Cert(pub(crate) *const CERT_CONTEXT);
 
 impl Drop for Cert {
     fn drop(&mut self) {
@@ -99,7 +111,7 @@ impl Cert {
     fn copy_of(c: *const CERT_CONTEXT) -> Cert {
         Cert(unsafe { CertDuplicateCertificateContext(Some(c)) })
     }
-    fn der(&self) -> &[u8] {
+    pub(crate) fn der(&self) -> &[u8] {
         unsafe { std::slice::from_raw_parts((*self.0).pbCertEncoded, (*self.0).cbCertEncoded as usize) }
     }
     fn info(&self) -> &CERT_INFO {
@@ -119,12 +131,12 @@ impl Cert {
             unsafe { CertGetCertificateContextProperty(self.0, p, None, &mut n) }.is_ok()
         })
     }
-    fn label(&self, flags: u32) -> String {
+    pub(crate) fn label(&self, flags: u32) -> String {
         let mut buf = [0u16; 512];
         let n = unsafe { CertGetNameStringW(self.0, CERT_NAME_SIMPLE_DISPLAY_TYPE, flags, None, Some(&mut buf)) } as usize;
         String::from_utf16_lossy(&buf[..n.saturating_sub(1)])
     }
-    fn identity(&self) -> Identity {
+    pub(crate) fn identity(&self) -> Identity {
         let i = self.info();
         let (from, until, now) = (ms_of(i.NotBefore), ms_of(i.NotAfter), now_ms());
         let mut usage = [0u8; 1];
@@ -152,7 +164,7 @@ impl Cert {
     }
 }
 
-fn certs_in(store: &Store) -> Vec<Cert> {
+pub(crate) fn certs_in(store: &Store) -> Vec<Cert> {
     let mut out = Vec::new();
     let mut at: *const CERT_CONTEXT = std::ptr::null();
     loop {
@@ -199,8 +211,13 @@ pub struct Signer {
     _store: Store,
 }
 
-fn code(e: &windows::core::Error) -> u32 {
+pub(crate) fn code(e: &windows::core::Error) -> u32 {
     e.code().0 as u32
+}
+
+/// Cette identité est-elle une de celles de l'utilisateur (certificat et clé) ?
+pub(crate) fn is_mine(id: &str) -> bool {
+    my_store().is_ok_and(|s| certs_in(&s).iter().any(|c| c.has_key() && c.identity().id == id))
 }
 
 /// Ouvre une identité. Erreurs : « wrong_password », « bad_file », « no_key », « not_found ».

@@ -1401,3 +1401,29 @@ aux fichiers construits) ; le flux de mise à jour sert la 0.12.0, y compris par
 redirige. Branche fusionnée dans main, site à jour (fr, en). Vraie mise à jour vérifiée dans la copie
 privée du paquet MSIX : la 0.11.0 officielle, avec un dossier de données neuf, propose la 0.12.0, l'installe
 et relance l'application (moteur séparé lancé).
+
+## Phase 2 — valider les signatures (2026-12-23)
+
+Branche `phase2-verify`. À l'ouverture d'un document signé, un bandeau dit ce que valent ses signatures ; le
+panneau « Signatures » (ou un clic sur la signature dans la page) l'explique.
+
+- Deux questions séparées : le document est-il intact, et sait-on qui a signé ? Vert : les deux ; jaune :
+  intact mais signataire non vérifié ; rouge : modifié, faux, abîmé ou certificat refusé.
+- Contrôle de la signature et du certificat (`certcheck.rs`) par Windows, sans réseau : RSA, PSS, courbes
+  elliptiques, anciens formats, horodatages. Autorités : celles que Windows connaît déjà.
+- Changements faits après la signature (`signatures.rs`) : la version signée (début du fichier) est comparée
+  au document actuel, objet par objet. Permis : autre signature, champs remplis, commentaires, signets,
+  preuves d'archivage, sauf si le signataire l'a interdit (DocMDP, FieldMDP). Interdit : contenu, pages,
+  champs ajoutés ou déplacés, signature redessinée, calques, scripts. Dans le doute, jamais « valide ».
+  Motif, lieu et date sont lus dans la version signée, pas dans ce qui a été réécrit depuis.
+- « Voir la version signée » rouvre le document tel que le signataire l'avait. « Faire confiance… » retient
+  l'empreinte d'un signataire, sur cet ordinateur seulement (jamais exportée ni importée).
+- Limites : une révocation récente n'est pas connue (il faudrait Internet) ; l'autorité d'un certificat
+  sérieux peut manquer à Windows ; la liste européenne de confiance n'est pas lue ; un commentaire opaque posé
+  sur le texte compte comme un commentaire, signalé mais permis ; le format adbe.x509.rsa_sha1 n'est pas lu.
+
+Vérifié : 8 tests du moteur, dont 21 modifications faites après coup, chacune reconnue (et 2 cas sans
+effet, bien laissés valides), et 7 fichiers signés
+par OpenSSL (`tests/data/signed`) ; tout le corpus signé, commenté et relu. Nouvelle partie du scénario (28e) :
+confiance, ajout permis, version signée, pages supprimées, autorité inconnue, document falsifié. Rendu regardé.
+Non essayé : un document signé par un vrai prestataire, un document signé et chiffré, la vraie souris.

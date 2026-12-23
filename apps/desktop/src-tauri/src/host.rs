@@ -285,6 +285,15 @@ pub fn main(lib_dir: PathBuf) {
             Request::Sign { doc, req, picture, target } => {
                 out.reply(id, sign_doc(pdfium, &mut docs, doc, &req, data.split_at_checked(picture).unwrap_or_default(), target));
             }
+            Request::Signatures { doc } => out.reply(id, signatures(pdfium, &docs, doc)),
+            Request::SignedVersion { doc, end } => {
+                let r = saved_file(&docs, doc).and_then(|(_, mut bytes)| {
+                    let end = usize::try_from(end).ok().filter(|e| *e <= bytes.len()).ok_or("version introuvable")?;
+                    bytes.truncate(end);
+                    Ok(((), bytes))
+                });
+                out.reply_with(id, r);
+            }
             Request::Compare { doc, other } => {
                 let r = get(&docs, doc).and_then(|a| get(&docs, other).and_then(|b| eng::compare::texts(&a.doc, &b.doc).map_err(|e| e.to_string())));
                 out.reply(id, r);
@@ -1329,6 +1338,26 @@ fn write_and_reopen(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id:
     let info = info_of(id, &entry);
     docs.insert(id, entry);
     Ok((info, SaveResult { path: target.display().to_string(), bytes: bytes.len() as u64, generation, fingerprint, old_fingerprint }))
+}
+
+/// Fichier d'un document tel qu'il est enregistré.
+fn saved_file(docs: &HashMap<u32, Entry>, id: u32) -> Result<(&Entry, Vec<u8>), String> {
+    let e = get(docs, id)?;
+    if eng::file_mtime(&e.path) != e.mtime {
+        return Err("file_changed".into());
+    }
+    if std::fs::metadata(&e.path).is_ok_and(|m| m.len() > eng::outline::MAX_FILE_BYTES) {
+        return Err("file_too_big".into());
+    }
+    let bytes = std::fs::read(&e.path).map_err(|e| e.to_string())?;
+    Ok((e, bytes))
+}
+
+/// Ce que valent les signatures du fichier enregistré (les modifications en cours n'y sont pas).
+fn signatures(pdfium: &'static Pdfium, docs: &HashMap<u32, Entry>, id: u32) -> Result<Vec<eng::signatures::Report>, String> {
+    let (e, bytes) = saved_file(docs, id)?;
+    let pages = pdfium.load_pdf_from_byte_slice(&bytes, e.password.as_deref()).map_err(|e| e.to_string())?.pages().len();
+    eng::signatures::check(&bytes, e.password.as_deref(), usize::try_from(pages).unwrap_or(0)).map_err(|e| e.to_string())
 }
 
 /// Signe avec un certificat : modifications et signets en attente compris, enregistré et rouvert.
