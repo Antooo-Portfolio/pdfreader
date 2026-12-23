@@ -1427,3 +1427,13 @@ effet, bien laissés valides), et 7 fichiers signés
 par OpenSSL (`tests/data/signed`) ; tout le corpus signé, commenté et relu. Nouvelle partie du scénario (28e) :
 confiance, ajout permis, version signée, pages supprimées, autorité inconnue, document falsifié. Rendu regardé.
 Non essayé : un document signé par un vrai prestataire, un document signé et chiffré, la vraie souris.
+
+### Correction : signatures RSA-PSS selon la version de Windows
+
+La CI (Windows Server 2025, 10.0.26100) a refusé le lot : `rsa-pss.pdf`, pourtant exact, y était annoncé
+« Signature non valide » ; sous Windows 11 (10.0.26300) le même fichier est jugé valable. La fonction de haut
+niveau de Windows (`CryptVerifyDetachedMessageSignature`) n'est donc plus utilisée pour RSA-PSS : `check_pss`
+relit les réglages, compare l'empreinte du contenu, puis contrôle la signature des attributs avec les
+fonctions de base (`BCryptVerifySignature`). Un horodatage RSA-PSS que Windows refuse est dit « impossible à
+vérifier », pas faux. Tests : signature, date signée et réglage du sel changés, chacun reconnu ; le test essaie
+maintenant tous les fichiers avant de conclure.

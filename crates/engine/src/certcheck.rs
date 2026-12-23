@@ -120,6 +120,14 @@ impl Msg {
         unsafe { CryptMsgGetParam(self.0, kind, 0, Some(v.as_mut_ptr() as *mut c_void), &mut n) }.ok()?;
         Some(v)
     }
+    fn param_bytes(&self, kind: u32) -> Option<Vec<u8>> {
+        let mut n = 0u32;
+        unsafe { CryptMsgGetParam(self.0, kind, 0, None, &mut n) }.ok()?;
+        let mut v = vec![0u8; n as usize];
+        unsafe { CryptMsgGetParam(self.0, kind, 0, Some(v.as_mut_ptr() as *mut c_void), &mut n) }.ok()?;
+        v.truncate(n as usize);
+        Some(v)
+    }
 }
 
 fn blob(b: &CRYPT_INTEGER_BLOB) -> &[u8] {
@@ -258,12 +266,112 @@ fn stamp(token: &[u8], data: &[u8]) -> Result<(Stamp, Signatory), Seal> {
     Ok((Stamp { time, by: by.name.clone(), trusted: by.trust == Trust::Trusted }, by))
 }
 
+/* ------------------------------------------------------------------ RSA-PSS */
+
+const PSS: &str = "1.2.840.113549.1.1.10";
+
+fn uses_pss(cms: &[u8]) -> bool {
+    let info = Msg::open(cms, 0).and_then(|m| m.param(CMSG_SIGNER_INFO_PARAM));
+    info.is_some_and(|raw| oid(unsafe { &*(raw.as_ptr() as *const CMSG_SIGNER_INFO) }.HashEncryptionAlgorithm.pszObjId) == PSS)
+}
+
+/// Contenu d'un élément DER en tête de `b`, et ce qui le suit.
+fn der(b: &[u8]) -> Option<(u8, &[u8], &[u8])> {
+    let (tag, first) = (*b.first()?, *b.get(1)? as usize);
+    let (len, head) = if first < 0x80 {
+        (first, 2)
+    } else {
+        let n = first & 0x7F;
+        if n == 0 || n > 4 {
+            return None;
+        }
+        (b.get(2..2 + n)?.iter().fold(0usize, |a, x| (a << 8) | *x as usize), 2 + n)
+    };
+    let end = head.checked_add(len)?;
+    Some((tag, b.get(head..end)?, b.get(end..)?))
+}
+
+/// Attributs signés, tels qu'ils ont été signés : l'ensemble DER, avec son étiquette d'ensemble.
+/// `Ok(None)` : signature sans attributs.
+fn signed_attributes(signer: &[u8]) -> Option<Option<Vec<u8>>> {
+    let (0x30, mut rest, _) = der(signer)? else { return None };
+    // Version, identifiant du signataire, algorithme d'empreinte.
+    for _ in 0..3 {
+        rest = der(rest)?.2;
+    }
+    let (tag, _, after) = der(rest)?;
+    if tag != 0xA0 {
+        return Some(None);
+    }
+    let mut set = rest[..rest.len() - after.len()].to_vec();
+    set[0] = 0x31;
+    Some(Some(set))
+}
+
+/// Contrôle d'une signature RSA-PSS détachée. `CryptVerifyDetachedMessageSignature` en donne un
+/// résultat différent selon la version de Windows (exacte sous Windows 11, déclarée fausse sous
+/// Windows Server 2025) : on n'utilise ici que ses fonctions de base, les mêmes partout.
+fn check_pss(msg: &Msg, info: &CMSG_SIGNER_INFO, cms: &[u8], parts: &[&[u8]]) -> Result<Cert, Seal> {
+    let algorithm = |id: &str| match id {
+        "1.3.14.3.2.26" => Some(w!("SHA1")),
+        "2.16.840.1.101.3.4.2.1" => Some(w!("SHA256")),
+        "2.16.840.1.101.3.4.2.2" => Some(w!("SHA384")),
+        "2.16.840.1.101.3.4.2.3" => Some(w!("SHA512")),
+        _ => None,
+    };
+    // Réglages de la signature : l'empreinte doit être la même partout (RFC 4056).
+    let raw = blob(&info.HashEncryptionAlgorithm.Parameters);
+    let mut n = 0u32;
+    unsafe { CryptDecodeObjectEx(ENCODING, PKCS_RSA_SSA_PSS_PARAMETERS, raw, 0, None, None, &mut n) }.map_err(|_| Seal::Unsupported)?;
+    let mut buf = vec![0u64; (n as usize).div_ceil(8).max(size_of::<CRYPT_RSA_SSA_PSS_PARAMETERS>().div_ceil(8))];
+    unsafe { CryptDecodeObjectEx(ENCODING, PKCS_RSA_SSA_PSS_PARAMETERS, raw, 0, None, Some(buf.as_mut_ptr() as *mut c_void), &mut n) }.map_err(|_| Seal::Unsupported)?;
+    let pss = unsafe { &*(buf.as_ptr() as *const CRYPT_RSA_SSA_PSS_PARAMETERS) };
+    let hash = oid(info.HashAlgorithm.pszObjId);
+    let mask = &pss.MaskGenAlgorithm;
+    if oid(pss.HashAlgorithm.pszObjId) != hash || oid(mask.HashAlgorithm.pszObjId) != hash || oid(mask.pszObjId) != "1.2.840.113549.1.1.8" || pss.dwTrailerField != 1 {
+        return Err(Seal::Unsupported);
+    }
+    let algorithm = algorithm(&hash).ok_or(Seal::Unsupported)?;
+
+    // Le contenu, puis les attributs signés qui en portent l'empreinte.
+    let signer = msg.param_bytes(CMSG_ENCODED_SIGNER).ok_or(Seal::Damaged)?;
+    let attributes = signed_attributes(&signer).ok_or(Seal::Damaged)?;
+    let content = digest(algorithm, &parts.concat()).ok_or(Seal::Unsupported)?;
+    let signed = match attributes {
+        None => content,
+        Some(set) => {
+            let stated = attribute(&info.AuthAttrs, "1.2.840.113549.1.9.4").ok_or(Seal::Damaged)?;
+            if der(&stated).is_none_or(|(tag, v, rest)| tag != 4 || !rest.is_empty() || v != content) {
+                return Err(Seal::Broken);
+            }
+            digest(algorithm, &set).ok_or(Seal::Unsupported)?
+        }
+    };
+
+    // Certificat désigné par la signature, parmi ceux qu'elle contient.
+    let id = msg.param(CMSG_SIGNER_CERT_INFO_PARAM).ok_or(Seal::Damaged)?;
+    let store = Store(unsafe { CryptGetMessageCertificates(ENCODING.0, None, 0, cms) }.map_err(|_| Seal::Damaged)?);
+    let found = unsafe { CertGetSubjectCertificateFromStore(store.0, ENCODING, id.as_ptr() as *const CERT_INFO) };
+    if found.is_null() {
+        return Err(Seal::Damaged);
+    }
+    let cert = Cert(found);
+    let mut key = BCRYPT_KEY_HANDLE::default();
+    unsafe { CryptImportPublicKeyInfoEx2(ENCODING, &cert.info().SubjectPublicKeyInfo, CRYPT_IMPORT_PUBLIC_KEY_FLAGS::default(), None, &mut key) }.map_err(|_| Seal::Unsupported)?;
+    let padding = BCRYPT_PSS_PADDING_INFO { pszAlgId: algorithm, cbSalt: pss.dwSaltLength };
+    let status = unsafe { BCryptVerifySignature(key, Some(&padding as *const _ as *const c_void), &signed, blob(&info.EncryptedHash), BCRYPT_PAD_PSS) };
+    let _ = unsafe { BCryptDestroyKey(key) };
+    if status.is_ok() { Ok(cert) } else { Err(Seal::Broken) }
+}
+
 /// Contrôle `cms` sur les octets de `parts` mis bout à bout. `claimed` : date annoncée par le document.
 pub fn check(format: Format, cms: &[u8], parts: &[&[u8]], claimed: Option<i64>) -> Checked {
     let now = now_ms();
     if format == Format::Timestamp {
         return match stamp(cms, &parts.concat()) {
             Ok((stamp, by)) => Checked { signer: Some(by), stamp: Some(stamp), ..Checked::only(Seal::Intact) },
+            // Selon sa version, Windows déclare faux un jeton RSA-PSS exact : on ne peut rien en dire.
+            Err(Seal::Broken) if uses_pss(cms) => Checked::only(Seal::Unsupported),
             Err(seal) => Checked::only(seal),
         };
     }
@@ -279,7 +387,17 @@ pub fn check(format: Format, cms: &[u8], parts: &[&[u8]], claimed: Option<i64>) 
 
     let para = CRYPT_VERIFY_MESSAGE_PARA { cbSize: size_of::<CRYPT_VERIFY_MESSAGE_PARA>() as u32, dwMsgAndCertEncodingType: ENCODING.0, ..Default::default() };
     let mut who: *mut CERT_CONTEXT = std::ptr::null_mut();
-    let done = if format == Format::Detached {
+    let pss = oid(info.HashEncryptionAlgorithm.pszObjId) == PSS;
+    let done = if pss && format == Format::Detached {
+        match check_pss(&msg, info, cms, parts) {
+            Ok(cert) => who = std::mem::ManuallyDrop::new(cert).0 as *mut CERT_CONTEXT,
+            Err(seal) => {
+                out.seal = seal;
+                return out;
+            }
+        }
+        Ok(true)
+    } else if format == Format::Detached {
         let (data, sizes): (Vec<*const u8>, Vec<u32>) = parts.iter().map(|p| (p.as_ptr(), p.len() as u32)).unzip();
         unsafe { CryptVerifyDetachedMessageSignature(&para, 0, cms, parts.len() as u32, data.as_ptr(), sizes.as_ptr(), Some(&mut who)) }.map(|_| true)
     } else {
