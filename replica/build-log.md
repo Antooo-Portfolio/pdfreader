@@ -1214,3 +1214,16 @@ de QuickJS, comme en 0.8.0) ; mise à niveau silencieuse 0.8.0 → 0.9.0 en 1,6 
 lecteur par défaut inchangé ; tests du moteur verts ; trois scénarios complets verts sur la 0.9.0
 installée (23 parties) et un sur l'exécutable du setup hors ligne, recompilé à part ; 0.8.0 officielle
 réinstallée (empreinte identique à la Release) pour essayer la vraie mise à jour après publication.
+
+## Version 0.9.0 — publiée (2026-12-23)
+
+Release v0.9.0 publiée (setup, signature, setup hors ligne, latest.json ; empreintes en ligne identiques
+aux fichiers construits) ; le flux de mise à jour sert la 0.9.0, y compris par l'ancienne adresse qui
+redirige. Branche fusionnée dans main, site à jour (fr, en). Vraie mise à jour vérifiée : la 0.8.0
+officielle installée, avec un dossier de données neuf, propose la 0.9.0, l'installe et relance
+l'application (0.9.0, moteur séparé lancé).
+
+Limite de ces essais : lancés depuis l'application Claude (paquet MSIX), les installeurs écrivent dans une
+copie privée de `%LOCALAPPDATA%` et du registre, pas dans le vrai profil Windows. L'installation et la mise
+à jour y fonctionnent, mais un essai hors de ce paquet reste à faire. Seuls les raccourcis (Bureau, menu
+Démarrer) sortent de cette copie : ils pointent vers une application absente du vrai profil.
