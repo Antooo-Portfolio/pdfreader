@@ -2,7 +2,7 @@
 //! cherchable, rendu en couleur), retrouvé après enregistrement, modifié, déplacé, supprimé ;
 //! texte d'origine intact ; police TrueType intégrée une seule fois pour le cyrillique et le grec.
 
-mod common;
+use crate::common;
 
 use pdfium_render::prelude::*;
 use pdfreader_engine as eng;

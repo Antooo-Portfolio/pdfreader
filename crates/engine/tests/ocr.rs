@@ -2,7 +2,7 @@
 //! Windows, couche de texte invisible posée sur l'encre (aspect inchangé), recherche, relecture
 //! après enregistrement, nouvelle reconnaissance qui remplace l'ancienne, retrait.
 
-mod common;
+use crate::common;
 
 use pdfium_render::prelude::*;
 use pdfreader_engine as eng;

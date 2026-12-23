@@ -1,7 +1,7 @@
 //! Phase 2, « Images de la page » : ajouter, déplacer, redimensionner, pivoter, remplacer et
 //! supprimer. Le reste de la page (dégradé, image en ligne, texte, découpes) ne change pas.
 
-mod common;
+use crate::common;
 
 use lopdf::{Document, Object, Stream, dictionary};
 use pdfium_render::prelude::*;
@@ -80,7 +80,7 @@ fn same(a: [f32; 4], b: [f32; 4]) -> bool {
 
 /// Fichiers image de test : JPEG 40 × 20 (gauche rouge, droite bleue), PNG à moitié transparent.
 fn files() -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!("pdfreader-images-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pdfreader-pageimages-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let j = image::RgbImage::from_fn(40, 20, |x, _| image::Rgb(if x < 20 { [220, 0, 0] } else { [0, 0, 220] }));
     let p = image::RgbaImage::from_fn(30, 30, |x, _| image::Rgba([0, 160, 0, if x < 15 { 255 } else { 0 }]));

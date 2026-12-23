@@ -2,7 +2,7 @@
 //! scripts, commentaires, signets et texte invisible retirés du fichier, le reste intact ; texte
 //! brut des pages.
 
-mod common;
+use crate::common;
 
 use lopdf::Object;
 use pdfreader_engine as eng;

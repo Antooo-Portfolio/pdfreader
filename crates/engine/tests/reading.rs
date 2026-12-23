@@ -5,7 +5,7 @@ use std::path::Path;
 
 use pdfreader_engine as eng;
 
-mod common;
+use crate::common;
 use common::pdfium;
 
 /// PDF de 3 pages : page 1 avec du texte, un lien vers la page 3 (destination /XYZ) et un lien

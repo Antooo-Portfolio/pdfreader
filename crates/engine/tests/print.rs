@@ -8,7 +8,7 @@ use pdfreader_engine as eng;
 use pdfreader_engine::fill::{self, FieldInput};
 use pdfreader_engine::print_win::{self, Duplex, Orientation, PrintOptions, Scale};
 
-mod common;
+use crate::common;
 use common::pdfium;
 
 const PRINTER: &str = "Microsoft Print to PDF";

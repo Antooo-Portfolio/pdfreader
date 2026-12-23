@@ -3,7 +3,7 @@
 //! extraction, découpage, combinaison, signets en attente qui suivent leurs pages, document chiffré
 //! qui le reste.
 
-mod common;
+use crate::common;
 
 use pdfium_render::prelude::*;
 use pdfreader_engine as eng;

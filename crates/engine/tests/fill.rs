@@ -6,7 +6,7 @@ use std::path::Path;
 use pdfreader_engine as eng;
 use pdfreader_engine::fill::{self, FieldInput};
 
-mod common;
+use crate::common;
 use common::{pdfium, corpus};
 
 fn tmp(name: &str, from: &Path) -> std::path::PathBuf {

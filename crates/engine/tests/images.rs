@@ -2,7 +2,7 @@
 //! A4 dans le sens de l'image, image jamais agrandie et centrée, JPEG intégré sans recompression,
 //! photo redressée selon son orientation EXIF, transparence sur fond blanc, taille imposée.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 

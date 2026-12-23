@@ -7,6 +7,21 @@ edition = "2024"
 license = "LicenseRef-Proprietary"
 publish = false
 
+# Tests et développement : juste de quoi situer une erreur (fichier et ligne), pas de débogage pas à
+# pas (« cargo build --profile debugging » pour cela).
+[profile.dev]
+debug = "line-tables-only"
+
+# Bibliothèques optimisées (compilées une fois) : les tests s'exécutent plus vite, et les contrôles
+# de débogage de notre code restent actifs.
+[profile.dev.package."*"]
+debug = false
+opt-level = 2
+
+[profile.debugging]
+inherits = "dev"
+debug = true
+
 [profile.release]
 debug = 1
 

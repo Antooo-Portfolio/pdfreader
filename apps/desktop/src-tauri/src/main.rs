@@ -965,10 +965,10 @@ fn e2e_report(report: String, app: AppHandle) {
 /// jamais aux récents, aux préférences ni à la signature de l'utilisateur. PDFREADER_DATA_DIR
 /// permet de le choisir (captures d'écran, version portable).
 fn data_dir(app: &AppHandle) -> PathBuf {
-    if let Ok(d) = std::env::var("PDFREADER_DATA_DIR") {
-        if !d.trim().is_empty() {
-            return PathBuf::from(d);
-        }
+    if let Ok(d) = std::env::var("PDFREADER_DATA_DIR")
+        && !d.trim().is_empty()
+    {
+        return PathBuf::from(d);
     }
     if let Ok(report) = std::env::var("PDFREADER_E2E") {
         return Path::new(&report).parent().unwrap_or(Path::new(".")).join("e2e-data");
@@ -986,10 +986,10 @@ fn pdfium_dir(app: &AppHandle) -> PathBuf {
     if let Some(exe_dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
         candidates.push(exe_dir);
     }
-    if cfg!(debug_assertions) || std::env::var("PDFREADER_DEV").is_ok() {
-        if let Some(root) = repo_root() {
-            candidates.push(root.join("vendor").join("pdfium-win-x64").join("bin"));
-        }
+    if (cfg!(debug_assertions) || std::env::var("PDFREADER_DEV").is_ok())
+        && let Some(root) = repo_root()
+    {
+        candidates.push(root.join("vendor").join("pdfium-win-x64").join("bin"));
     }
     let first = candidates.first().cloned().unwrap_or_else(|| PathBuf::from("."));
     candidates.into_iter().find(|d| d.join("pdfium.dll").exists()).unwrap_or(first)
@@ -1051,8 +1051,11 @@ fn main() {
         host::main(PathBuf::from(args.get(2).cloned().unwrap_or_default()));
         return;
     }
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+    let mut builder = tauri::Builder::default();
+    // Tests de bout en bout : plusieurs passages en même temps, chacun avec ses données. En usage
+    // normal, une seule fenêtre.
+    if !e2e_enabled() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             // Deuxième lancement (double-clic sur un autre PDF) : on l'ouvre dans la fenêtre existante.
             let files = pdf_args(args, Path::new(&cwd));
             let _ = app.emit("open-files", files);
@@ -1060,7 +1063,9 @@ fn main() {
                 let _ = w.unminimize();
                 let _ = w.set_focus();
             }
-        }))
+        }));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {

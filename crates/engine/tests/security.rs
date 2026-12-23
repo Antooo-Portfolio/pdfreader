@@ -2,7 +2,7 @@
 //! limités sans le mot de passe des droits et complets avec, règles des mots de passe, retrait de
 //! la protection, nouvelle protection d'un document déjà protégé.
 
-mod common;
+use crate::common;
 
 use pdfium_render::prelude::*;
 use pdfreader_engine as eng;

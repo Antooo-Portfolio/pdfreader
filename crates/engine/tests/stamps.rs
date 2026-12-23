@@ -2,7 +2,7 @@
 //! pied de page aux bons coins (page pivotée comprise), numéros remplis page par page, réglage
 //! relu, nouvelle application qui remplace l'ancienne, retrait complet, texte d'origine intact.
 
-mod common;
+use crate::common;
 
 use pdfium_render::prelude::*;
 use pdfreader_engine as eng;

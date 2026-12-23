@@ -3,7 +3,7 @@
 //! intégrée en sous-ensemble), couleur et place conservées, modification refusée sur une page
 //! changée entre-temps, ligne effacée, résultat relu après enregistrement.
 
-mod common;
+use crate::common;
 
 use pdfium_render::prelude::*;
 use pdfreader_engine as eng;

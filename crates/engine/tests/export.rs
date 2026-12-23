@@ -2,7 +2,7 @@
 //! pivotée exportée dans son sens d'affichage, commentaires inclus ou non, résolution plafonnée pour
 //! une page géante.
 
-mod common;
+use crate::common;
 
 use pdfreader_engine as eng;
 use pdfreader_engine::export::{ImageKind, ImageOptions, capped_dpi, export_page, page_image};
