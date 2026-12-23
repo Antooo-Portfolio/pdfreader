@@ -8,11 +8,12 @@
 
 use std::ffi::{c_char, c_ulong};
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use pdfium_render::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::pagetext::{Family, FontCache, TextStyle};
+use crate::surgery::{self, Surgeon};
 
 const TEXT_OBJECT: i32 = 1;
 /// Mode de rendu « invisible » (texte d'OCR sous une image) : pas modifiable ici.
@@ -313,6 +314,117 @@ pub fn edit(doc: &PdfDocument, page: &mut PdfPage, fonts: &mut FontCache, object
     }
     regenerate(page)?;
     Ok(EditOutcome { kept_font: false })
+}
+
+/// PDFium peut-il réécrire cette page pour cette modification sans abîmer le reste ? Essayé sur une
+/// copie de la page, comparée hors de la ligne. Pour les documents qui ne passent pas par [`rewrite`]
+/// (protégés, ou trop gros pour être copiés).
+pub fn harmless(pdfium: &Pdfium, doc: &PdfDocument, index: i32, objects_idx: &[i32], expected: &str, new_text: &str) -> Result<bool> {
+    let mut copy = pdfium.create_new_pdf()?;
+    copy.pages_mut().copy_page_from_document(doc, index, 0)?;
+    let read = || -> Result<(Vec<u8>, usize)> {
+        let t = crate::render_page(&copy.pages().get(0)?, 1.0)?;
+        Ok((t.rgba, t.width as usize))
+    };
+    let (before, width) = read()?;
+    let mut page = copy.pages().get(0)?;
+    let line = lines(&page, 0).into_iter().find(|l| l.objects == objects_idx && l.text == expected).context("stale")?.rect;
+    edit(&copy, &mut page, &mut FontCache::new(), objects_idx, expected, new_text)?;
+    drop(page);
+    let (after, _) = read()?;
+    // Le nouveau texte peut être plus long : toute la suite de la ligne est laissée de côté.
+    let own = |i: usize| {
+        let (x, y) = ((i % width) as f32, (i / width) as f32);
+        y >= line[1] - 3.0 && y <= line[1] + line[3] + 3.0 && x >= line[0] - 3.0
+    };
+    let pairs = before.as_chunks::<4>().0.iter().zip(after.as_chunks::<4>().0);
+    Ok(pairs.enumerate().filter(|(i, (a, b))| !own(*i) && a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 60)).count() <= 8)
+}
+
+/// Modification prête : nouveau fichier, et texte à y ajouter si la police d'origine n'a pas pu servir.
+pub struct Rewritten {
+    pub bytes: Vec<u8>,
+    pub kept_font: bool,
+    insert: Option<Insert>,
+}
+
+struct Insert {
+    text: String,
+    style: TextStyle,
+    color: [u32; 4],
+    matrix: FS_MATRIX,
+}
+
+/// Comme [`edit`], sans faire réécrire la page par PDFium : seuls les octets de la ligne changent
+/// (dégradés, motifs et images du reste de la page intacts). `plain` : PDF en clair ; [`finish`] est à
+/// appeler sur le fichier relu.
+pub fn rewrite(pdfium: &Pdfium, plain: &[u8], index: i32, objects_idx: &[i32], expected: &str, new_text: &str) -> Result<Rewritten> {
+    let b = raw_bindings();
+    let mut s = Surgeon::open(plain, &[index])?;
+    let load = |bytes: Vec<u8>| pdfium.load_pdf_from_byte_vec(bytes, None).map_err(|e| anyhow::anyhow!("{e:?}"));
+    let doc = load(s.tagged()?)?;
+    let page = doc.pages().get(index)?;
+    let objs = objects(&page);
+    let mut parts: Vec<&Obj> = objects_idx.iter().filter_map(|i| objs.iter().find(|o| o.index == *i)).collect();
+    if parts.is_empty() || parts.len() != objects_idx.len() || join(&parts) != expected {
+        // Objets renumérotés à la relecture : la ligne est reprise si elle est seule à porter ce texte.
+        let mut same = group(&objs).into_iter().map(|g| g.into_iter().map(|i| &objs[i]).collect::<Vec<_>>()).filter(|g| join(g) == expected);
+        parts = match (same.next(), same.next()) {
+            (Some(g), None) => g,
+            _ => bail!("stale"),
+        };
+    }
+    let gone = parts.iter().map(|o| surgery::op_of(b, o.handle).context("stale")).collect::<Result<Vec<_>>>()?;
+    let new_text = new_text.replace(['\r', '\n', '\t'], " ");
+    let new_text = new_text.trim_end();
+    if new_text.is_empty() {
+        s.remove_text(pdfium, &gone, None)?;
+        return Ok(Rewritten { bytes: s.finish()?, kept_font: true, insert: None });
+    }
+    let first = parts[0];
+    let embedded = unsafe { b.FPDFFont_GetIsEmbedded(first.font) } != 0;
+    let used: String = objs.iter().filter(|o| o.font == first.font).map(|o| o.text.as_str()).collect();
+    // Voir `edit` : les seuls caractères sûrs d'une police intégrée sont ceux qu'elle dessine déjà.
+    let keep = new_text.chars().all(|c| c.is_whitespace() || used.contains(c) || (!embedded && has_glyph(b, first.font, c, first.size)));
+    let mut matrix = FS_MATRIX { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 };
+    let mut font_size = 0f32;
+    let [mut cr, mut cg, mut cb, mut ca] = [0u32, 0, 0, 255];
+    unsafe {
+        b.FPDFPageObj_GetMatrix(first.handle, &mut matrix);
+        b.FPDFTextObj_GetFontSize(first.handle, &mut font_size);
+        b.FPDFPageObj_GetFillColor(first.handle, &mut cr, &mut cg, &mut cb, &mut ca);
+    }
+    let (family, bold, italic) = font_style(b, first.font, &font_name(b, first.font));
+    if keep {
+        // PDFium traduit le texte dans l'encodage de la police, sur la copie temporaire.
+        let wide: Vec<u16> = new_text.encode_utf16().chain(std::iter::once(0)).collect();
+        let ok = unsafe { b.FPDFText_SetText(first.handle, wide.as_ptr() as _) } != 0;
+        if ok && let Some(codes) = regenerate(&page).ok().and_then(|_| doc.save_to_bytes().ok()).and_then(|bytes| surgery::string_of(&bytes, index, gone[0])) {
+            s.remove_text(pdfium, &gone, Some((gone[0], &codes)))?;
+            let bytes = s.written()?;
+            let back = load(bytes.clone())?;
+            if lines(&back.pages().get(index)?, 0).into_iter().any(|l| l.text == new_text) {
+                return Ok(Rewritten { bytes, kept_font: true, insert: None });
+            }
+            s.reset_text();
+        }
+    }
+    s.remove_text(pdfium, &gone, None)?;
+    let style = TextStyle { family, bold, italic, size: font_size.max(1.0), color: [cr as u8, cg as u8, cb as u8] };
+    Ok(Rewritten { bytes: s.finish()?, kept_font: false, insert: Some(Insert { text: new_text.to_string(), style, color: [cr, cg, cb, ca.max(1)], matrix }) })
+}
+
+/// Pose le texte en police proche (ajout pur : le reste de la page n'est pas réécrit).
+pub fn finish(doc: &PdfDocument, page: &PdfPage, fonts: &mut FontCache, r: &Rewritten) -> Result<()> {
+    let Some(i) = &r.insert else { return Ok(()) };
+    let b = raw_bindings();
+    let obj = crate::pagetext::new_text_object(doc, fonts, &i.text, &i.style)?;
+    unsafe {
+        b.FPDFPageObj_SetFillColor(obj, i.color[0], i.color[1], i.color[2], i.color[3]);
+        b.FPDFPageObj_SetMatrix(obj, &i.matrix);
+        b.FPDFPage_InsertObject(page.raw_handle(), obj);
+    }
+    regenerate(page)
 }
 
 fn regenerate(page: &PdfPage) -> Result<()> {

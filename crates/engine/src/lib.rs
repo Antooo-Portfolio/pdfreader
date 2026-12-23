@@ -237,6 +237,7 @@ pub mod clean;
 pub mod links;
 pub mod content;
 pub mod pageimages;
+pub mod surgery;
 pub use frame::Frame;
 
 #[cfg(windows)]

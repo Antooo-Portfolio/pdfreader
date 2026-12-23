@@ -5,7 +5,6 @@
 mod common;
 
 use lopdf::Object;
-use pdfium_render::prelude::*;
 use pdfreader_engine as eng;
 use pdfreader_engine::clean::{CleanOptions, clean, remove_hidden_text};
 use pdfreader_engine::ocr::{OcrWord, add_layer};
@@ -86,12 +85,9 @@ fn clean_removes_hidden_information() {
     drop(doc);
     assert!(lopdf::Document::load_mem(&src).unwrap().trailer.get(b"Info").is_ok(), "le document a des métadonnées");
 
-    // Texte invisible : retiré par PDFium avant la réécriture (comme le fait l'hôte).
-    let d = pdfium.load_pdf_from_byte_vec(src.clone(), None).unwrap();
-    let n = remove_hidden_text(&d).unwrap();
+    // Texte invisible : retiré avant la réécriture (comme le fait l'hôte).
+    let (src2, n) = remove_hidden_text(&pdfium, src.clone()).unwrap();
     assert_eq!(n, 2, "deux mots invisibles retirés");
-    let src2 = d.save_to_bytes().unwrap();
-    drop(d);
     let (out, rep) = clean(&src2, &ALL).unwrap();
     eprintln!("tout : {rep:?}");
     assert!(rep.metadata && rep.bookmarks && rep.comments >= 2, "{rep:?}");

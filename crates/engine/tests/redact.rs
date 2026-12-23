@@ -7,11 +7,16 @@ mod common;
 use lopdf::Object;
 use pdfium_render::prelude::*;
 use pdfreader_engine as eng;
-use pdfreader_engine::pagetext::FontCache;
-use pdfreader_engine::redact::{apply, purge};
+use pdfreader_engine::redact::{self, RedactReport, purge};
 
 fn words(page: &PdfPage) -> Vec<eng::TextWord> {
     eng::text_layer(page).unwrap().into_iter().flatten().collect()
+}
+
+/// Caviarde la première page ; renvoie le document relu.
+fn apply<'a>(pdfium: &'a Pdfium, doc: &PdfDocument, rects: &[[f32; 4]]) -> (PdfDocument<'a>, RedactReport) {
+    let (out, rep) = redact::apply(pdfium, &doc.save_to_bytes().unwrap(), &[(0, rects.to_vec())], [0, 0, 0]).unwrap();
+    (pdfium.load_pdf_from_byte_vec(out, None).unwrap(), rep)
 }
 
 /// Mot (x, y, l, h depuis le haut) → zone en points depuis le bas de la page affichée.
@@ -106,7 +111,6 @@ fn redaction_removes_content_for_good() {
     let pdfium = common::pdfium();
     let dir = std::env::temp_dir().join(format!("pdfreader-redact-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let mut fonts = FontCache::new();
 
     // --- Texte : un mot de la page 1, choisi pour n'y figurer qu'une fois. ---
     let doc = eng::open_typed(&pdfium, &text, None).unwrap();
@@ -124,7 +128,10 @@ fn redaction_removes_content_for_good() {
     let elsewhere = leaks(&original, &secret);
     let before = eng::render_page(&page, 2.0).unwrap();
     let z = zone(&page, &target);
-    let rep = apply(&doc, &page, &mut fonts, &[z], [0, 0, 0]).unwrap();
+    let (redone, rep) = apply(&pdfium, &doc, &[z]);
+    drop(page);
+    let doc = redone;
+    let page = doc.pages().get(0).unwrap();
     eprintln!("rapport texte : {rep:?}");
     assert!(rep.chars >= secret.chars().count(), "{rep:?}");
     let after = eng::render_page(&page, 2.0).unwrap();
@@ -149,7 +156,7 @@ fn redaction_removes_content_for_good() {
     assert_eq!(hits(&back, &secret), 0);
     assert!(hits(&back, &kept) >= 1);
     // Les autres pages ne changent pas.
-    assert_eq!(eng::render_page(&back.pages().get(1).unwrap(), 1.0).unwrap().rgba, eng::render_page(&doc.pages().get(1).unwrap(), 1.0).unwrap().rgba);
+    assert_eq!(eng::render_page(&back.pages().get(1).unwrap(), 1.0).unwrap().rgba, eng::render_page(&eng::open_typed(&pdfium, &text, None).unwrap().pages().get(1).unwrap(), 1.0).unwrap().rgba);
     drop((p, back, doc));
 
     // --- Page pivotée : le mot visé à l'écran est celui retiré. ---
@@ -158,7 +165,10 @@ fn redaction_removes_content_for_good() {
     let page = doc.pages().get(0).unwrap();
     let ws = words(&page);
     let t = ws.iter().find(|w| clean(&w.t) == secret).expect("mot sur la page pivotée").clone();
-    apply(&doc, &page, &mut fonts, &[zone(&page, &t)], [0, 0, 0]).unwrap();
+    let (redone, _) = apply(&pdfium, &doc, &[zone(&page, &t)]);
+    drop(page);
+    let doc = redone;
+    let page = doc.pages().get(0).unwrap();
     assert!(!words(&page).iter().any(|w| clean(&w.t).contains(&secret)));
     assert!(words(&page).iter().any(|w| clean(&w.t) == kept), "voisin gardé sur la page pivotée");
     let r = eng::render_page(&page, 2.0).unwrap();
@@ -189,7 +199,10 @@ fn redaction_removes_content_for_good() {
     let page = doc.pages().get(0).unwrap();
     let t = words(&page).into_iter().find(|w| clean(&w.t) == secret).expect("mot dans le XObject");
     let before = eng::render_page(&page, 2.0).unwrap();
-    let rep = apply(&doc, &page, &mut fonts, &[zone(&page, &t)], [0, 0, 0]).unwrap();
+    let (redone, rep) = apply(&pdfium, &doc, &[zone(&page, &t)]);
+    drop(page);
+    let doc = redone;
+    let page = doc.pages().get(0).unwrap();
     eprintln!("rapport XObject : {rep:?}");
     let changed = changed_outside(&before, &eng::render_page(&page, 2.0).unwrap(), 2.0, &[[t.x, t.y, t.x + t.w, t.y + t.h]]);
     assert!(changed < 0.002, "formulaire déballé : {:.4} % de pixels changés", changed * 100.0);
@@ -207,7 +220,10 @@ fn redaction_removes_content_for_good() {
     let before = eng::render_page(&page, 1.0).unwrap();
     let ph = eng::Frame::of(&page).height();
     let top = [100.0, 150.0, 300.0, 190.0];
-    let rep = apply(&doc, &page, &mut fonts, &[[top[0], ph - top[3], top[2], ph - top[1]]], [0, 0, 0]).unwrap();
+    let (redone, rep) = apply(&pdfium, &doc, &[[top[0], ph - top[3], top[2], ph - top[1]]]);
+    drop(page);
+    let doc = redone;
+    let page = doc.pages().get(0).unwrap();
     assert_eq!(rep.images, 1, "{rep:?}");
     let after = eng::render_page(&page, 1.0).unwrap();
     assert!(dark_inside(&after, 1.0, top));
@@ -238,7 +254,10 @@ fn redaction_removes_content_for_good() {
     let fz = [fx, ph - (fy + fh), fx + fw, ph - fy];
     eng::annotations::add_markup(&mut page, "highlight", &[fz], [255, 230, 0], 0.4, "Test").unwrap();
     let annots_before = eng::annotations::list(&page, 0).len();
-    let rep = apply(&doc, &page, &mut fonts, &[fz], [0, 0, 0]).unwrap();
+    let (redone, rep) = apply(&pdfium, &doc, &[fz]);
+    drop(page);
+    let doc = redone;
+    let page = doc.pages().get(0).unwrap();
     eprintln!("rapport formulaire : {rep:?}");
     assert!(rep.annotations >= 2, "champ et surlignage retirés : {rep:?}");
     assert!(eng::fill::fields(&doc, &page, 0).iter().all(|f| f.name != field.name || f.rect != field.rect), "champ encore sur la page");

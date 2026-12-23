@@ -653,6 +653,7 @@
   "Retourner sur le bord court": "Flip on short edge",
   "Retourner sur le bord long": "Flip on long edge",
   "Revenir au document": "Back to the document",
+  "Rien n'a été modifié : dans un document protégé ou très gros, changer ce texte abîmerait d'autres éléments de la page (dégradés, images).": "Nothing was changed: in a protected or very large document, editing this text would damage other parts of the page (gradients, images).",
   "Rose": "Pink",
   "Rouge": "Red",
   "Rouvert depuis la dernière copie de récupération (les toutes dernières modifications peuvent manquer) : {names}.": "Reopened from the last recovery copy (the very latest changes may be missing): {names}.",

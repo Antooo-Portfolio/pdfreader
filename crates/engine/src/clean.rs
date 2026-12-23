@@ -20,6 +20,8 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 use pdfium_render::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::surgery::{self, Surgeon};
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CleanOptions {
@@ -48,30 +50,38 @@ pub struct CleanReport {
 const TEXT_OBJECT: i32 = 1;
 const INVISIBLE: i32 = 3;
 
-/// Retire le texte invisible des pages (objets texte en mode de rendu 3) ; renvoie le nombre
-/// d'objets retirés.
-pub fn remove_hidden_text(doc: &PdfDocument) -> Result<usize> {
+/// Objets texte invisibles d'une page (mode de rendu 3).
+fn hidden(page: &PdfPage) -> Vec<FPDF_PAGEOBJECT> {
     let b = raw_bindings();
-    let mut n = 0;
-    for page in doc.pages().iter() {
-        let h = page.raw_handle();
-        let count = unsafe { b.FPDFPage_CountObjects(h) };
-        let mut gone = 0;
-        for i in (0..count).rev() {
-            let obj = unsafe { b.FPDFPage_GetObject(h, i) };
-            if !obj.is_null() && unsafe { b.FPDFPageObj_GetType(obj) } == TEXT_OBJECT && unsafe { b.FPDFTextObj_GetTextRenderMode(obj) } == INVISIBLE && unsafe { b.FPDFPage_RemoveObject(h, obj) } != 0 {
-                unsafe { b.FPDFPageObj_Destroy(obj) };
-                gone += 1;
-            }
-        }
-        if gone > 0 {
-            if unsafe { b.FPDFPage_GenerateContent(h) } == 0 {
-                bail!("contenu de la page non régénéré");
-            }
-            n += gone;
+    let h = page.raw_handle();
+    (0..unsafe { b.FPDFPage_CountObjects(h) })
+        .map(|i| unsafe { b.FPDFPage_GetObject(h, i) })
+        .filter(|o| !o.is_null() && unsafe { b.FPDFPageObj_GetType(*o) == TEXT_OBJECT && b.FPDFTextObj_GetTextRenderMode(*o) == INVISIBLE })
+        .collect()
+}
+
+/// Retire le texte invisible des pages d'un PDF en clair, sans toucher au reste de leur contenu ;
+/// renvoie le fichier et le nombre d'objets retirés.
+pub fn remove_hidden_text(pdfium: &Pdfium, plain: Vec<u8>) -> Result<(Vec<u8>, usize)> {
+    let load = |bytes: Vec<u8>| pdfium.load_pdf_from_byte_vec(bytes, None).map_err(|e| anyhow::anyhow!("{e:?}"));
+    let doc = load(plain.clone())?;
+    let pages: Vec<i32> = (0..).zip(doc.pages().iter()).filter(|(_, p)| !hidden(p).is_empty()).map(|(i, _)| i).collect();
+    drop(doc);
+    if pages.is_empty() {
+        return Ok((plain, 0));
+    }
+    let mut s = Surgeon::open(&plain, &pages)?;
+    drop(plain);
+    let doc = load(s.tagged()?)?;
+    let mut gone = Vec::new();
+    for p in &pages {
+        for o in hidden(&doc.pages().get(*p)?) {
+            gone.push(surgery::op_of(raw_bindings(), o).context("texte caché introuvable dans la page")?);
         }
     }
-    Ok(n)
+    drop(doc);
+    s.remove_text(pdfium, &gone, None)?;
+    Ok((s.finish()?, gone.len()))
 }
 
 fn name<'a>(d: &'a Dictionary, key: &[u8]) -> Option<&'a [u8]> {

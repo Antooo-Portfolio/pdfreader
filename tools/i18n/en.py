@@ -880,6 +880,7 @@ EN = {
     "Remplacer…": "Replace…",
     "Vue protégée : activez la modification pour modifier les images": "Protected view: enable editing to edit images",
     "{count} images ajoutées.": "{count} images added.",
+    "Rien n'a été modifié : dans un document protégé ou très gros, changer ce texte abîmerait d'autres éléments de la page (dégradés, images).": "Nothing was changed: in a protected or very large document, editing this text would damage other parts of the page (gradients, images).",
 }
 
 
