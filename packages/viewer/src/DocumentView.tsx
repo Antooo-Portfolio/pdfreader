@@ -75,8 +75,9 @@ import { PropertyBar, SIGN_SIZE } from "./AnnotTools";
 import { FieldPropsDialog, FORM_KINDS, FormBar, useFormEditor } from "./FormEditor";
 import { CommentsPanel } from "./CommentsPanel";
 import { CertSignDialog, type SignPlace } from "./CertSignDialog";
+import { CustomStampDialog, fillStamp } from "./CustomStampDialog";
 import { SignatureDialog } from "./FillTools";
-import type { DocInfo, DocOp, SignatureReport, FormFieldKind, LinkTarget, PdfRect, FontFamily, ImageKey, ImageOp, PageImage, SaveResult, TextBlock, TextEditResult, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, Attachment, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, ZoomMode } from "./engine";
+import type { CustomStamp, DocInfo, DocOp, SignatureReport, FormFieldKind, LinkTarget, PdfRect, FontFamily, ImageKey, ImageOp, PageImage, SaveResult, TextBlock, TextEditResult, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, Attachment, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, ZoomMode } from "./engine";
 import { PT_TO_CSS } from "./engine";
 import { clampZoom, computeLayout, type DocLayout, fitZoom, groupRows, isContinuous, isSpread, PAGE_GAP, rotateBox, rowAt, unrotatePoint } from "./layout";
 import { CompressDialog } from "./CompressDialog";
@@ -311,6 +312,8 @@ const SHAPE_ICONS: Record<ShapeKind, React.ReactNode> = {
   polyline: <Spline size={16} />,
   cloud: <Cloud size={16} />,
 };
+/** Préfixe des tampons personnalisés dans la liste des tampons. */
+const MINE = "mine:";
 const STAMP_KINDS = new Set(["text", "mark", "signature", "stamp", "textbox", "callout"]);
 /** Largeur d'une nouvelle zone de texte, en points. */
 const TEXTBOX_WIDTH = 180;
@@ -1193,6 +1196,13 @@ export function DocumentView({
   const shapeKindRef = useRef(shapeKind);
   shapeKindRef.current = shapeKind;
   const [stampPreset, setStampPreset] = useState<StampPreset>("approved");
+  /** Tampons personnalisés de l'utilisateur ; `myStamp` : celui qui est choisi, à la place d'un prédéfini. */
+  const [myStamps, setMyStamps] = useState<CustomStamp[]>([]);
+  const [myStampId, setMyStampId] = useState<string | null>(null);
+  const [stampDialog, setStampDialog] = useState<{ stamp?: CustomStamp } | null>(null);
+  const myStamp = myStamps.find((s) => s.id === myStampId) ?? null;
+  const myStampRef = useRef(myStamp);
+  myStampRef.current = myStamp;
   const [stampDated, setStampDated] = useState(true);
   const stampRef = useRef({ preset: stampPreset, dated: stampDated });
   stampRef.current = { preset: stampPreset, dated: stampDated };
@@ -1221,6 +1231,39 @@ export function DocumentView({
     },
     [attempt, engine, info.id, apply],
   );
+  /** Pose le tampon personnalisé choisi, ses champs (nom, date…) remplis. */
+  const placeMyStamp = useCallback(
+    async (p: number, x: number, y: number, s: CustomStamp): Promise<string | null> => {
+      const now = new Date();
+      const fill = (v: string) => fillStamp(v, authorRef.current, info.name, now);
+      const r = await attempt(() => engine.addCustomStamp(info.id, p, x, y, s.id, fill(s.text), fill(s.details)), t("Le tampon n'a pas pu être posé"));
+      if (!r) return null;
+      apply(p, r);
+      return r.id;
+    },
+    [attempt, engine, info.id, info.name, apply],
+  );
+  const loadMyStamps = useCallback(async () => {
+    setMyStamps(await engine.customStamps().catch(() => []));
+  }, [engine]);
+  // Relus à chaque prise de l'outil : un autre onglet a pu les changer.
+  useEffect(() => {
+    if (isActive && tool === "stamp") void loadMyStamps();
+  }, [isActive, tool, loadMyStamps]);
+  const deleteMyStamp = async (s: CustomStamp) => {
+    try {
+      await engine.deleteCustomStamp(s.id);
+      setMyStampId(null);
+      await loadMyStamps();
+      toast({
+        tone: "info",
+        message: t("Tampon « {name} » supprimé.", { name: fillStamp(s.text, author, info.name) }),
+        action: { label: t("Annuler"), onAction: () => void engine.saveCustomStamp(s).then(loadMyStamps).then(() => setMyStampId(s.id)) },
+      });
+    } catch (e) {
+      toast({ tone: "error", message: t("Le tampon n'a pas pu être supprimé ({detail}).", { detail: String(e) }) });
+    }
+  };
   const replyTo = useCallback(
     async (p: number, parent: string, text: string): Promise<string | null> => {
       const r = await attempt(() => engine.addReply(info.id, p, parent, text), t("La réponse n'a pas pu être ajoutée"));
@@ -1902,9 +1945,9 @@ export function DocumentView({
       }
       else if (t === "check") void addMark(p, x, y);
       else if (t === "sign") void signAt(p, x, y, sigKind);
-      else if (t === "stamp") void placeStamp(p, x, y);
+      else if (t === "stamp") void (myStampRef.current ? placeMyStamp(p, x, y, myStampRef.current) : placeStamp(p, x, y));
     },
-    [createNote, addMark, signAt, sigKind, info.pages, placeStamp, pageTexts],
+    [createNote, addMark, signAt, sigKind, info.pages, placeStamp, placeMyStamp, pageTexts],
   );
   placeRef.current = (p, x, y) => onPlace(p, tool, x, y);
 
@@ -2844,19 +2887,41 @@ export function DocumentView({
             showWidth={false}
             onChange={() => undefined}
             extra={
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex min-w-0 items-center gap-3" data-stamp-bar>
                 <Select
                   aria-label={t("Tampon")}
                   size="sm"
-                  options={(Object.keys(STAMP_LABELS) as StampPreset[]).map((id) => ({ id, label: t(STAMP_LABELS[id]) }))}
-                  selectedKey={stampPreset}
-                  onSelectionChange={(k) => setStampPreset(k as StampPreset)}
-                  className="w-48"
+                  options={[
+                    ...myStamps.map((s) => ({ id: MINE + s.id, label: fillStamp(s.text, author, info.name) })),
+                    ...(Object.keys(STAMP_LABELS) as StampPreset[]).map((id) => ({ id: id as string, label: t(STAMP_LABELS[id]) })),
+                  ]}
+                  selectedKey={myStamp ? MINE + myStamp.id : stampPreset}
+                  onSelectionChange={(k) => {
+                    const id = String(k);
+                    if (id.startsWith(MINE)) return setMyStampId(id.slice(MINE.length));
+                    setMyStampId(null);
+                    setStampPreset(id as StampPreset);
+                  }}
+                  className="w-48 shrink-0"
                 />
-                <Checkbox isSelected={stampDated} onChange={setStampDated}>
-                  {t("Ajouter mon nom et la date")}
-                </Checkbox>
-                <span className="text-sm text-muted">{t("Cliquez sur la page pour le poser.")}</span>
+                {myStamp ? (
+                  <>
+                    <Button size="sm" onPress={() => setStampDialog({ stamp: myStamp })}>
+                      {t("Modifier…")}
+                    </Button>
+                    <Button size="sm" variant="ghost" onPress={() => void deleteMyStamp(myStamp)}>
+                      {t("Supprimer")}
+                    </Button>
+                  </>
+                ) : (
+                  <Checkbox isSelected={stampDated} onChange={setStampDated} className="shrink-0">
+                    {t("Ajouter mon nom et la date")}
+                  </Checkbox>
+                )}
+                <Button size="sm" onPress={() => setStampDialog({})}>
+                  {t("Créer un tampon…")}
+                </Button>
+                <span className="min-w-0 truncate text-sm text-muted">{t("Cliquez sur la page pour le poser.")}</span>
               </div>
             }
           />
@@ -3509,6 +3574,19 @@ export function DocumentView({
             onToolChange("select");
           }}
           onClose={() => setCertPlace(null)}
+        />
+      )}
+      {stampDialog && (
+        <CustomStampDialog
+          stamp={stampDialog.stamp}
+          author={author}
+          file={info.name}
+          onClose={() => setStampDialog(null)}
+          onSave={async (s) => {
+            const id = await engine.saveCustomStamp(s);
+            await loadMyStamps();
+            setMyStampId(id);
+          }}
         />
       )}
       {sigDialog && (

@@ -1763,3 +1763,24 @@ en place ensuite.
 Publiée le 2026-12-24 (Release v0.18.0) : quatre fichiers identiques en ligne, flux de mise à jour correct, y
 compris à l'ancienne adresse, site à jour en français et en anglais. Vraie mise à jour 0.17.0 → 0.18.0 faite
 depuis l'application : installée, puis relancée.
+
+## Phase 2 — tampons personnalisés (2026-12-24)
+
+Branche locale `phase2-tampons`. Barre de l'outil Tampon : « Créer un tampon… », « Modifier… », « Supprimer »
+(annulable depuis la notification) ; les tampons de l'utilisateur passent avant les neuf prédéfinis.
+
+- **Contenu** : un texte ou une image, jusqu'à cinq lignes plus petites dessous, cinq encres, taille (points, ou
+  largeur en centimètres), cadre facultatif, aperçu aux proportions réelles.
+- **Champs** `{nom}`, `{date}`, `{heure}`, `{fichier}` (et `{name}`, `{time}`, `{file}`) : remplis par l'interface au
+  moment de la pose, dans la langue de l'interface ; le moteur ne reçoit que le texte final.
+- **Moteur** : `fill::draw_stamp` dessine les tampons prédéfinis et personnalisés. Le tampon est ramené dans la page
+  s'il en dépassait, et une police TrueType est intégrée si le texte sort de Windows-1252 (grec, cyrillique…) ;
+  les tampons prédéfinis en profitent (nom de l'auteur).
+- **Stockage** : table `custom_stamps` (migration 0002, base en version 2), 100 tampons au plus. Ils ne sont pas dans
+  l'export des préférences, comme les signatures.
+- **Limites** : un tampon posé ne change plus d'aspect (le supprimer et le reposer) ; une police intégrée ajoute
+  environ 0,5 à 1 Mo au fichier, seulement pour ces alphabets.
+
+Tests : `fill::custom_stamps` (tailles, proportions du logo, page tournée, coin de page, alphabets, relecture),
+`db::tests::upgrade_keeps_data` (base 0.18.0 mise à niveau) ; scénario `--stage tampons`.
+Vérification complète verte : 147 tests, scénario de 36 parties trois fois ; captures de la boîte et de la barre relues.

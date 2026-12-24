@@ -250,7 +250,7 @@ pub fn main(lib_dir: PathBuf) {
             }
             Request::Annot { doc, page, op } => {
                 let changes = !matches!(op, AnnotOp::List);
-                let r = annot(&docs, doc, page, op, data);
+                let r = annot(&mut docs, doc, page, op, data);
                 if changes && r.is_ok() {
                     forget_page_history(&mut docs, doc);
                 }
@@ -531,9 +531,9 @@ fn info_of(id: u32, e: &Entry) -> DocInfo {
     }
 }
 
-fn annot(docs: &HashMap<u32, Entry>, doc: u32, page: i32, op: AnnotOp, data: Vec<u8>) -> Result<AnnotResult, String> {
+fn annot(docs: &mut HashMap<u32, Entry>, doc: u32, page: i32, op: AnnotOp, data: Vec<u8>) -> Result<AnnotResult, String> {
     use eng::annotations as an;
-    let e = get(docs, doc)?;
+    let e = docs.get_mut(&doc).ok_or("document fermé")?;
     let mut p = e.doc.pages().get(page).map_err(|e| format!("{e:?}"))?;
     let id = match op {
         AnnotOp::List => None,
@@ -555,7 +555,8 @@ fn annot(docs: &HashMap<u32, Entry>, doc: u32, page: i32, op: AnnotOp, data: Vec
             None
         }
         AnnotOp::Shape { kind, points, color, opacity, width, fill, author } => Some(an::add_shape(&mut p, &kind, &points, color, opacity, width, fill, &author)),
-        AnnotOp::Stamp { x, y, preset, label, subtitle, author } => Some(eng::fill::add_preset_stamp(&e.doc, &mut p, x, y, &preset, &label, subtitle.as_deref(), &author)),
+        AnnotOp::Stamp { x, y, preset, label, subtitle, author } => Some(eng::fill::add_preset_stamp(&e.doc, &mut p, &mut e.fonts, x, y, &preset, &label, subtitle.as_deref(), &author)),
+        AnnotOp::CustomStamp { x, y, look, author } => Some(eng::fill::add_custom_stamp(&e.doc, &mut p, &mut e.fonts, x, y, &look, &data, &author)),
         AnnotOp::Reply { parent, contents, author } => Some(an::add_reply(&mut p, &parent, &contents, &author)),
         AnnotOp::Status { id, status, marked } => {
             an::set_status(&mut p, &id, status.as_deref(), marked).map_err(|e| e.to_string())?;

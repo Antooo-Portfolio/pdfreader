@@ -72,3 +72,14 @@ create table recovery_snapshots (
   created_at    integer not null
 );
 create index recovery_snapshots_fingerprint_idx on recovery_snapshots (fingerprint, created_at desc);
+
+-- Tampons personnalisés. Ne quittent jamais l'appareil, sauf posés dans un document.
+create table custom_stamps (
+  id          text primary key,
+  -- Texte, lignes de détail, couleur, taille et cadre (JSON).
+  look        text not null,
+  -- Image PNG en data URL ; absente pour un tampon de texte.
+  image       text,
+  created_at  integer not null,
+  updated_at  integer not null
+);

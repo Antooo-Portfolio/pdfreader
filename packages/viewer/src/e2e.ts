@@ -101,6 +101,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2crop = await runPhase2Crop(engine, actions, path);
     steps.phase2labels = await runPhase2Labels(engine, actions, path);
     steps.phase2print = await runPhase2Print(engine, actions, path);
+    steps.phase2customstamps = await runPhase2CustomStamps(engine, actions, path);
     steps.ok =
       m1 &&
       (steps.m2 as { ok: boolean }).ok &&
@@ -137,7 +138,8 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2word as { ok: boolean }).ok &&
       (steps.phase2crop as { ok: boolean }).ok &&
       (steps.phase2labels as { ok: boolean }).ok &&
-      (steps.phase2print as { ok: boolean }).ok;
+      (steps.phase2print as { ok: boolean }).ok &&
+      (steps.phase2customstamps as { ok: boolean }).ok;
   } catch (e) {
     steps.error = String(e);
     steps.ok = false;
@@ -2186,6 +2188,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.print = await runPhase2Print(engine, actions, path, await engine.e2ePause());
       r.ok = (r.print as { ok: boolean }).ok;
+    } else if (stage === "tampons") {
+      // Seulement les tampons personnalisés.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.custom = await runPhase2CustomStamps(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.custom as { ok: boolean }).ok;
     } else if (stage === "crash") {
       if (!first) throw new Error("aucun fichier passé en argument");
       const a = await waitFor(() => actions.doc());
@@ -3578,7 +3586,145 @@ async function runPhase2Replace(engine: EngineClient, actions: AppActions, path:
   return r;
 }
 
-/** Rogner des pages : cadre tiré à la souris, marges au clavier, bords blancs, texte masqué, retour. */
+/** Tampons personnalisés : créer (texte, image), champs remplis, modifier, supprimer et annuler, relire. */
+async function runPhase2CustomStamps(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  const visible = <E extends HTMLElement>(css: string, root: ParentNode = document) => Array.from(root.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]") && !e.closest(".hidden"));
+  const bar = () => visible("[data-stamp-bar]")[0] ?? null;
+  const dialog = () => visible("[data-custom-stamp]")[0]?.closest<HTMLElement>('[role="dialog"]') ?? null;
+  const find = (label: string, root: ParentNode | null) => (root ? visible<HTMLButtonElement>("button", root).find((b) => b.textContent?.trim() === label && !b.disabled) : undefined);
+  const click = async (label: string, root: () => ParentNode | null) => (await waitFor(() => find(label, root()), 6000)).click();
+  const field = (label: string) =>
+    Array.from(dialog()?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input:not([type=radio]), textarea") ?? []).find((i) => Array.from(i.labels ?? []).some((l) => l.textContent?.trim().startsWith(label))) ?? null;
+  const type = async (label: string, v: string) => {
+    const el = await waitFor(() => field(label), 3000);
+    el.focus();
+    setNativeValue(el, v);
+    await sleep(60);
+  };
+  const save = async () => {
+    await sleep(pauseMs);
+    await click("Enregistrer", dialog);
+    await waitFor(() => (dialog() ? null : true), 6000);
+  };
+  const preview = () => dialog()?.querySelector("[data-stamp-preview]")?.textContent ?? "";
+  const options = () => Array.from(bar()?.querySelectorAll("option") ?? []).map((o) => o.textContent ?? "");
+  const mine = async () => (await engine.customStamps()).map((s) => s.text);
+  const before = await engine.customStamps();
+  let step = "document";
+  try {
+    const work = dir + "a-tamponner.pdf";
+    await engine.combine([dir + "01-texte-10p.pdf"], work, { size: { kind: "a4" }, margin: 0 });
+    const doc = await actions.openPath(work);
+    if (!doc) throw new Error("document introuvable");
+    const d = await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
+    const author = await engine.author();
+    const day = new Date().toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+    // Le tampon posé à cet endroit : son texte dans les commentaires.
+    const place = async (x: number, y: number) => {
+      const known = new Set((await d.annots(0)).map((a) => a.id));
+      d.place(0, x, y);
+      return until(async () => (await d.annots(0)).find((a) => !known.has(a.id)), 6000);
+    };
+
+    step = "tampon de texte";
+    d.setTool("stamp");
+    await click("Créer un tampon…", bar);
+    await waitFor(dialog, 4000);
+    checks.empty = !find("Enregistrer", dialog());
+    await type("Texte", "Reçu le ");
+    await click("Date", dialog);
+    await sleep(60);
+    await type("Lignes dessous", "Bureau 12\n");
+    await click("Mon nom", dialog);
+    await sleep(60);
+    r.fields = [field("Texte")?.value, field("Lignes dessous")?.value];
+    checks.fields = r.fields instanceof Array && r.fields[0] === "Reçu le {date}" && r.fields[1] === "Bureau 12\n{nom}";
+    checks.preview = preview() === `Reçu le ${day}Bureau 12${author}`;
+    await save();
+    checks.chosen = options().includes(`Reçu le ${day}`) && !!find("Modifier…", bar());
+    const text = await place(300, 200);
+    r.text = text?.contents;
+    checks.text = text?.kind === "stamp" && text.contents === `Reçu le ${day} — Bureau 12 · ${author}`;
+
+    step = "modifier";
+    await click("Modifier…", bar);
+    await type("Texte", "Vu");
+    await type("Lignes dessous", "");
+    const size = await waitFor(() => field("Taille du texte"), 3000);
+    size.focus();
+    setNativeValue(size, "36");
+    size.blur();
+    await save();
+    const large = await place(300, 330);
+    r.large = large && [large.contents, ...large.rect.map(Math.round)];
+    checks.edited = large?.contents === "Vu" && large.rect[3] > 60 && options().includes("Vu") && (await mine()).length === before.length + 1;
+
+    step = "tampon image";
+    await click("Créer un tampon…", bar);
+    await waitFor(dialog, 4000);
+    (await waitFor(() => Array.from(dialog()!.querySelectorAll<HTMLLabelElement>("label")).find((l) => l.textContent?.trim() === "Image"), 3000)).click();
+    const input = await waitFor(() => dialog()?.querySelector<HTMLInputElement>("input[type=file]"), 3000);
+    checks.needsImage = !find("Enregistrer", dialog());
+    const c = document.createElement("canvas");
+    [c.width, c.height] = [200, 100];
+    const g = c.getContext("2d")!;
+    g.fillStyle = "#1f4e9e";
+    g.fillRect(0, 0, 200, 100);
+    const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, "image/png"));
+    const files = new DataTransfer();
+    files.items.add(new File([blob!], "logo société.png", { type: "image/png" }));
+    input.files = files.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => (field("Nom du tampon")?.value === "logo société" ? true : null), 4000);
+    await type("Lignes dessous", "SIRET 000 000 000");
+    await save();
+    const image = await place(300, 480);
+    r.image = image && [image.contents, ...image.rect.map(Math.round)];
+    checks.image = image?.contents === "logo société — SIRET 000 000 000" && image.rect[2] > 113 && image.rect[2] < 140 && image.rect[3] > 60;
+    await sleep(pauseMs);
+
+    step = "supprimer et annuler";
+    await click("Supprimer", bar);
+    await until(async () => (await mine()).length === before.length + 1);
+    const gone = !(await mine()).includes("logo société");
+    const notices = () => document.querySelector<HTMLElement>('[aria-label="Notifications"]');
+    await click("Annuler", notices);
+    checks.undo = gone && !!(await until(async () => (await mine()).includes("logo société")));
+
+    step = "tampon prédéfini";
+    const list = await waitFor(() => bar()?.querySelector("select"), 3000);
+    setNativeValue(list, "draft");
+    await waitFor(() => (find("Modifier…", bar()) ? null : true), 3000);
+    const preset = await place(300, 620);
+    checks.preset = !!preset?.contents.startsWith("BROUILLON — ");
+
+    step = "relire";
+    await actions.save(doc.id);
+    await actions.closeDoc(doc.id);
+    await sleep(200);
+    const again = await actions.openPath(work);
+    const d2 = await waitFor(() => (again && actions.activeId() === again.id ? actions.doc() : null));
+    // Le document de départ peut déjà porter des commentaires d'une autre partie.
+    r.reread = (await d2.annots(0)).filter((a) => a.kind === "stamp").map((a) => `${a.kind}:${a.contents}`);
+    checks.reread = (r.reread as string[]).length === 4 && (r.reread as string[]).includes("stamp:Vu");
+    // L'outil repris dans un autre document propose les mêmes tampons.
+    d2.setTool("stamp");
+    checks.kept = !!(await waitFor(() => (options().includes("Vu") && options().includes("logo société") ? true : null), 4000).catch(() => false));
+    d2.setTool("select");
+  } catch (e) {
+    r.error = `${step} : ${String(e)}`;
+  } finally {
+    // Rien ne reste d'un passage à l'autre.
+    for (const s of await engine.customStamps()) if (!before.some((b) => b.id === s.id)) await engine.deleteCustomStamp(s.id);
+  }
+  r.checks = checks;
+  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 12;
+  return r;
+}
+
 /** Plusieurs pages par feuille, livret, affiche : ordre des pages, boîte Imprimer, vraie impression. */
 async function runPhase2Print(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
   const r: Record<string, unknown> = {};
@@ -3796,6 +3942,7 @@ async function runPhase2Labels(engine: EngineClient, actions: AppActions, path: 
   return r;
 }
 
+/** Rogner des pages : cadre tiré à la souris, marges au clavier, bords blancs, texte masqué, retour. */
 async function runPhase2Crop(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
   const r: Record<string, unknown> = {};
   const checks: Record<string, boolean> = {};

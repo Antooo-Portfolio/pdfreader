@@ -132,8 +132,8 @@ fn shapes_stamps_replies_status() {
         an::add_shape(&mut page, "cloud", &[[100.0, 500.0], [300.0, 500.0], [300.0, 600.0], [100.0, 600.0]], blue, 1.0, 2.0, None, "Camille").unwrap();
         assert!(an::add_shape(&mut page, "polygon", &[[1.0, 1.0], [2.0, 2.0]], red, 1.0, 1.0, None, "x").is_err(), "polygone à deux points refusé");
         assert!(an::add_shape(&mut page, "star", &[[1.0, 1.0], [9.0, 9.0]], red, 1.0, 1.0, None, "x").is_err(), "forme inconnue refusée");
-        eng::fill::add_preset_stamp(&doc, &mut page, 450.0, 700.0, "approved", "Approuvé", Some("Camille · 14 novembre 2026"), "Camille").unwrap();
-        assert!(eng::fill::add_preset_stamp(&doc, &mut page, 450.0, 700.0, "nope", "X", None, "Camille").is_err());
+        eng::fill::add_preset_stamp(&doc, &mut page, &mut Default::default(), 450.0, 700.0, "approved", "Approuvé", Some("Camille · 14 novembre 2026"), "Camille").unwrap();
+        assert!(eng::fill::add_preset_stamp(&doc, &mut page, &mut Default::default(), 450.0, 700.0, "nope", "X", None, "Camille").is_err());
         note_id = an::add_note(&mut page, 500.0, 50.0, "Question", [255, 200, 0], "Camille").unwrap();
         reply_id = an::add_reply(&mut page, &note_id, "Réponse de Dominique", "Dominique").unwrap();
         an::set_status(&mut page, &note_id, Some("accepted"), Some(true)).unwrap();

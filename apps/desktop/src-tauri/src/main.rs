@@ -141,6 +141,67 @@ async fn annot_add_stamp(
     engine.ask(Request::Annot { doc, page, op: AnnotOp::Stamp { x, y, preset, label, subtitle, author } }).await
 }
 
+/// Tampons personnalisés gardés sur cet ordinateur.
+const STAMPS_MAX: usize = 100;
+
+#[tauri::command]
+fn stamp_list(db: State<'_, db::Db>) -> Result<Vec<db::CustomStamp>, String> {
+    db.stamps().map_err(|e| e.to_string())
+}
+
+/// Ajoute (identifiant vide) ou modifie un tampon personnalisé ; renvoie son identifiant.
+#[tauri::command]
+fn stamp_save(mut stamp: db::CustomStamp, db: State<'_, db::Db>) -> Result<String, String> {
+    let l = &stamp.look;
+    if l.text.trim().is_empty() || l.text.chars().count() > 200 || l.details.chars().count() > 1000 || !l.size.is_finite() || stamp.id.len() > 64 {
+        return Err("valeur refusée".into());
+    }
+    if let Some(image) = &stamp.image {
+        if image.len() > 4_000_000 {
+            return Err("image trop lourde".into());
+        }
+        if !decode_png_data_url(image)?.starts_with(b"\x89PNG") {
+            return Err("ce n'est pas une image PNG".into());
+        }
+    }
+    if stamp.id.is_empty() {
+        if db.stamps().map_err(|e| e.to_string())?.len() >= STAMPS_MAX {
+            return Err("too_many_stamps".into());
+        }
+        stamp.id = uuid::Uuid::new_v4().to_string();
+    }
+    db.set_stamp(&stamp).map_err(|e| e.to_string())?;
+    Ok(stamp.id)
+}
+
+#[tauri::command]
+fn stamp_delete(id: String, db: State<'_, db::Db>) -> Result<(), String> {
+    db.delete_stamp(&id).map_err(|e| e.to_string())
+}
+
+/// Pose un tampon personnalisé centré en (`x`, `y`). `text` et `details` : ses textes, champs (nom,
+/// date…) déjà remplis ; le reste vient du tampon enregistré.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn annot_add_custom_stamp(
+    doc: u32,
+    page: i32,
+    x: f32,
+    y: f32,
+    id: String,
+    text: String,
+    details: String,
+    engine: State<'_, Engine>,
+    db: State<'_, db::Db>,
+) -> Result<Value, String> {
+    let stamp = db.stamps().map_err(|e| e.to_string())?.into_iter().find(|s| s.id == id).ok_or("tampon introuvable")?;
+    let png = stamp.image.as_deref().map(decode_png_data_url).transpose()?.unwrap_or_default();
+    let look = pdfreader_engine::fill::StampLook { text, details, ..stamp.look };
+    let author = comment_author(&db);
+    let (v, _) = engine.call(Request::Annot { doc, page, op: AnnotOp::CustomStamp { x, y, look, author } }, png).await.map_err(engine::Fail::message)?;
+    Ok(v)
+}
+
 #[tauri::command]
 async fn annot_reply(doc: u32, page: i32, parent: String, contents: String, engine: State<'_, Engine>, db: State<'_, db::Db>) -> Result<Value, String> {
     let author = comment_author(&db);
@@ -1231,6 +1292,10 @@ fn main() {
             annot_add_ink,
             annot_add_shape,
             annot_add_stamp,
+            annot_add_custom_stamp,
+            stamp_list,
+            stamp_save,
+            stamp_delete,
             annot_reply,
             annot_set_status,
             annot_update,

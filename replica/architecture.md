@@ -97,7 +97,7 @@ corpus/             PDF de test publics + nos propres fichiers (jamais de sortie
 
 ## Schéma
 
-**Distant** : aucun. **Local** : 5 tables SQLite (`replica/schema-local.sql`) :
+**Distant** : aucun. **Local** : 6 tables SQLite (`replica/schema-local.sql`) :
 
 | table | rôle |
 | --- | --- |
@@ -105,6 +105,7 @@ corpus/             PDF de test publics + nos propres fichiers (jamais de sortie
 | view_states | dernière page, zoom, mode d'affichage par document |
 | preferences | préférences (S14), exportables en JSON |
 | saved_signatures | signature et initiales manuscrites (S12), jamais envoyées nulle part |
+| custom_stamps | tampons personnalisés (texte ou image), jamais envoyés nulle part |
 | recovery_snapshots | copies de récupération des modifications non enregistrées |
 
 La base se trouve dans `%APPDATA%\PDFReader\` (dossier de données de Tauri). Le désinstalleur

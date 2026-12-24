@@ -180,11 +180,11 @@ export const annotationColors = [
   { id: "black", name: msg("Noir"), value: "#16181c" },
 ] as const;
 
-/** Pastilles nommées : jamais la couleur seule. Valeurs = tokens annot-* (données du document). */
-export function ColorSwatches(props: Omit<ColorSwatchPickerProps, "className" | "children">) {
+/** Pastilles nommées : jamais la couleur seule. Valeurs = tokens annot-* (données du document), ou `colors`. */
+export function ColorSwatches({ colors = annotationColors, ...props }: Omit<ColorSwatchPickerProps, "className" | "children"> & { colors?: readonly { id: string; name: string; value: string }[] }) {
   return (
     <RACColorSwatchPicker {...props} className="flex gap-1">
-      {annotationColors.map((c) => (
+      {colors.map((c) => (
         <ColorSwatchPickerItem
           key={c.id}
           color={c.value}
