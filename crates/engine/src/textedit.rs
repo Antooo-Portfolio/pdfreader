@@ -4,7 +4,8 @@
 //! Le texte modifié garde la police d'origine quand elle contient tous les caractères voulus
 //! (police standard, ou police intégrée qui a ces glyphes) ; sinon il prend une police proche
 //! (standard, ou TrueType intégrée au-delà de Windows-1252), à la même place, taille et couleur.
-//! Les lignes voisines ne sont pas recalculées (pas de remise en page du paragraphe).
+//! Les lignes voisines ne sont pas recalculées : la remise en page d'un paragraphe entier est dans
+//! `paragraph`.
 
 use std::ffi::{c_char, c_ulong};
 
@@ -38,6 +39,9 @@ pub struct TextLine {
     pub family: Family,
     pub color: [u8; 3],
     pub embedded: bool,
+    /// Paragraphe : sa mise en page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<crate::paragraph::Layout>,
 }
 
 /// Résultat d'une modification.
@@ -48,19 +52,20 @@ pub struct EditOutcome {
     pub kept_font: bool,
 }
 
-struct Obj {
-    index: i32,
-    handle: FPDF_PAGEOBJECT,
-    text: String,
-    l: f32,
-    b: f32,
-    r: f32,
-    t: f32,
-    /// Ligne de base.
-    y: f32,
-    size: f32,
-    font: FPDF_FONT,
-    horizontal: bool,
+pub(crate) struct Obj {
+    pub index: i32,
+    pub handle: FPDF_PAGEOBJECT,
+    pub text: String,
+    pub l: f32,
+    pub b: f32,
+    pub r: f32,
+    pub t: f32,
+    /// Départ du texte et ligne de base.
+    pub x: f32,
+    pub y: f32,
+    pub size: f32,
+    pub font: FPDF_FONT,
+    pub horizontal: bool,
 }
 
 fn utf16(buf: &[u16]) -> String {
@@ -79,7 +84,7 @@ fn object_text(b: &dyn PdfiumLibraryBindings, obj: FPDF_PAGEOBJECT, tp: FPDF_TEX
 }
 
 /// Nom de la police (PDFium retire le préfixe « ABCDEF+ » des sous-ensembles).
-fn font_name(b: &dyn PdfiumLibraryBindings, font: FPDF_FONT) -> String {
+pub(crate) fn font_name(b: &dyn PdfiumLibraryBindings, font: FPDF_FONT) -> String {
     let n = unsafe { b.FPDFFont_GetBaseFontName(font, std::ptr::null_mut(), 0) };
     if n == 0 {
         return String::new();
@@ -94,7 +99,7 @@ fn font_name(b: &dyn PdfiumLibraryBindings, font: FPDF_FONT) -> String {
 }
 
 /// Style approché d'une police (pour l'aperçu et la police de remplacement).
-fn font_style(b: &dyn PdfiumLibraryBindings, font: FPDF_FONT, name: &str) -> (Family, bool, bool) {
+pub(crate) fn font_style(b: &dyn PdfiumLibraryBindings, font: FPDF_FONT, name: &str) -> (Family, bool, bool) {
     let flags = unsafe { b.FPDFFont_GetFlags(font) };
     let weight = unsafe { b.FPDFFont_GetWeight(font) };
     let n = name.to_ascii_lowercase();
@@ -123,6 +128,11 @@ fn our_object(b: &dyn PdfiumLibraryBindings, obj: FPDF_PAGEOBJECT) -> bool {
 
 /// Objets texte de la page (texte visible, hors blocs ajoutés par PDFReader).
 fn objects(page: &PdfPage) -> Vec<Obj> {
+    all_objects(page).into_iter().filter(|o| !o.text.trim().is_empty()).collect()
+}
+
+/// Comme [`objects`], y compris ceux qui ne montrent que des espaces ou dont PDFium ne lit pas le texte.
+pub(crate) fn all_objects(page: &PdfPage) -> Vec<Obj> {
     let b = raw_bindings();
     let h = page.raw_handle();
     // Positions et sens du texte lus dans le repère de la page affichée (rotation comprise).
@@ -139,9 +149,6 @@ fn objects(page: &PdfPage) -> Vec<Obj> {
             continue;
         }
         let text = object_text(b, obj, tp);
-        if text.trim().is_empty() {
-            continue;
-        }
         let (mut l, mut bt, mut r, mut t) = (0f32, 0f32, 0f32, 0f32);
         unsafe { b.FPDFPageObj_GetBounds(obj, &mut l, &mut bt, &mut r, &mut t) };
         let mut m = FS_MATRIX { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 };
@@ -151,7 +158,7 @@ fn objects(page: &PdfPage) -> Vec<Obj> {
         let size = fs * (m.c * m.c + m.d * m.d).sqrt();
         let font = unsafe { b.FPDFTextObj_GetFont(obj) };
         let (l, bt, r, t) = frame.rect_to_view(l, bt, r, t);
-        let (_, y) = frame.to_view(m.e, m.f);
+        let (x, y) = frame.to_view(m.e, m.f);
         // Sens du texte ramené à l'affichage : un quart de tour de moins par quart de page.
         let (a, mb, c) = match frame.rot {
             1 => (m.b, -m.a, m.d),
@@ -159,7 +166,7 @@ fn objects(page: &PdfPage) -> Vec<Obj> {
             3 => (-m.b, m.a, -m.d),
             _ => (m.a, m.b, m.c),
         };
-        out.push(Obj { index: i, handle: obj, text, l, b: bt, r, t, y, size, font, horizontal: mb.abs() < 1e-3 && c.abs() < 1e-3 && a > 0.0 });
+        out.push(Obj { index: i, handle: obj, text, l, b: bt, r, t, x, y, size, font, horizontal: mb.abs() < 1e-3 && c.abs() < 1e-3 && a > 0.0 });
     }
     if !tp.is_null() {
         unsafe { b.FPDFText_ClosePage(tp) };
@@ -233,13 +240,14 @@ pub fn lines(page: &PdfPage, index: i32) -> Vec<TextLine> {
                 family,
                 color: [cr as u8, cg as u8, cb as u8],
                 embedded,
+                layout: None,
             }
         })
         .collect()
 }
 
 /// La police contient-elle un glyphe dessiné pour ce caractère ?
-fn has_glyph(b: &dyn PdfiumLibraryBindings, font: FPDF_FONT, c: char, size: f32) -> bool {
+pub(crate) fn has_glyph(b: &dyn PdfiumLibraryBindings, font: FPDF_FONT, c: char, size: f32) -> bool {
     let path = unsafe { b.FPDFFont_GetGlyphPath(font, c as u32, size.max(1.0)) };
     !path.is_null() && unsafe { b.FPDFGlyphPath_CountGlyphSegments(path) } > 0
 }
@@ -427,7 +435,7 @@ pub fn finish(doc: &PdfDocument, page: &PdfPage, fonts: &mut FontCache, r: &Rewr
     regenerate(page)
 }
 
-fn regenerate(page: &PdfPage) -> Result<()> {
+pub(crate) fn regenerate(page: &PdfPage) -> Result<()> {
     if unsafe { raw_bindings().FPDFPage_GenerateContent(page.raw_handle()) } == 0 {
         bail!("contenu de la page non régénéré");
     }

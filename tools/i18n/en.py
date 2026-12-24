@@ -730,7 +730,6 @@ EN = {
     "Vue protégée : activez la modification pour écrire dans la page": "Protected view: enable editing to write in the page",
     "Écrire dans la page (texte modifiable)": "Write in the page (editable text)",
     "Cliquez sur une ligne pour la modifier ; Entrée valide, Échap annule.": "Click a line to edit it; Enter confirms, Esc cancels.",
-    "La page a changé entre-temps : cliquez de nouveau sur la ligne.": "The page changed in the meantime: click the line again.",
     "La police d'origine ne contient pas certains de ces caractères : une police proche a été utilisée.": "The original font lacks some of these characters: a similar font was used.",
     "Le texte n'a pas pu être modifié ({detail}).": "The text could not be edited ({detail}).",
     "Les lignes voisines ne sont pas remises en page : un texte plus long peut en chevaucher un autre.": "Neighbouring lines are not reflowed: longer text may overlap other text.",
@@ -1196,6 +1195,14 @@ EN = {
     "{count} calques masqués": "{count} hidden layers",
     "Filigrane, fond, en-têtes et pieds de page": "Watermark, background, headers and footers",
     "Image : {description}": "Image: {description}",
+    "Cliquez sur un paragraphe pour le modifier ; Entrée valide, Maj+Entrée va à la ligne, Échap annule.": "Click a paragraph to edit it; Enter confirms, Shift+Enter starts a new line, Esc cancels.",
+    "La page a changé entre-temps : cliquez de nouveau sur le texte.": "The page has changed in the meantime: click the text again.",
+    "Le paragraphe est plus long qu'avant : il touche ce qui le suit. « Annuler » revient en arrière.": "The paragraph is longer than before: it runs into what follows it. “Undo” reverts the change.",
+    "Le paragraphe est remis en page dans sa colonne ; ce qui le suit ne bouge pas.": "The paragraph reflows within its column; what follows it does not move.",
+    "Modifier le paragraphe : {text}": "Edit paragraph: {text}",
+    "Rien n'a été modifié : le texte dépasserait le bas de la page. Raccourcissez-le.": "Nothing was changed: the text would run past the bottom of the page. Shorten it.",
+    "Tout le paragraphe (remis en page)": "Whole paragraph (text reflows)",
+    "Une seule ligne": "Single line",
 }
 
 

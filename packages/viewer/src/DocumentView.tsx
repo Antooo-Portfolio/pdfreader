@@ -66,6 +66,7 @@ import {
   X as XIcon,
   Strikethrough,
   Underline,
+  Pilcrow,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_STYLES, hitTest, isMarkupTool, isMultiPoint, KIND_LABELS, SHAPE_KINDS, STAMP_LABELS, STROKE_KINDS, type Tool, type ToolStyle, type ToolStyles, tint, toHex } from "./annot";
@@ -74,7 +75,7 @@ import { FieldPropsDialog, FORM_KINDS, FormBar, useFormEditor } from "./FormEdit
 import { CommentsPanel } from "./CommentsPanel";
 import { CertSignDialog, type SignPlace } from "./CertSignDialog";
 import { SignatureDialog } from "./FillTools";
-import type { DocInfo, SignatureReport, FormFieldKind, LinkTarget, PdfRect, FontFamily, ImageKey, ImageOp, PageImage, SaveResult, TextBlock, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, Attachment, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, ZoomMode } from "./engine";
+import type { DocInfo, SignatureReport, FormFieldKind, LinkTarget, PdfRect, FontFamily, ImageKey, ImageOp, PageImage, SaveResult, TextBlock, TextEditResult, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, Attachment, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, ZoomMode } from "./engine";
 import { PT_TO_CSS } from "./engine";
 import { clampZoom, computeLayout, type DocLayout, fitZoom, groupRows, isContinuous, isSpread, PAGE_GAP, rotateBox, rowAt, unrotatePoint } from "./layout";
 import { CompressDialog } from "./CompressDialog";
@@ -215,8 +216,9 @@ export interface DocActions {
   place: (page: number, x: number, y: number) => void;
   /** Texte écrit dans la page : blocs d'une page (rechargés). */
   pageTexts: (page: number) => Promise<TextBlock[]>;
-  /** Texte existant : lignes d'une page (rechargées). */
+  /** Texte existant : lignes ou paragraphes d'une page (rechargés). */
   textLines: (page: number) => Promise<TextLine[]>;
+  textParagraphs: (page: number) => Promise<TextLine[]>;
   /** Images de la page : ajouter des fichiers, remplacer l'image choisie (sans boîte de fichiers). */
   addImages: (paths: string[]) => Promise<void>;
   replaceImage: (path: string) => Promise<void>;
@@ -282,6 +284,12 @@ const TOOL_LABELS: Record<Exclude<Tool, "select" | "eraser">, string> = {
   image: msg("Images"),
   form: msg("Champs"),
 };
+
+/** Police d'écran pour corriger un texte : la même si elle est installée, sinon une proche. */
+function screenFont(l: TextLine): string {
+  const name = (l.font.split(/[-,]/)[0] ?? "").replace(/(PS)?(MT)?$/, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[^\p{L}\p{N} ]/gu, "");
+  return name ? `"${name}", ${CSS_FAMILY[l.family]}` : CSS_FAMILY[l.family];
+}
 
 /** Polices d'écran proches des polices standard du PDF (aperçu pendant la saisie). */
 const CSS_FAMILY: Record<FontFamily, string> = {
@@ -1439,8 +1447,13 @@ export function DocumentView({
   ptKeys.current = { selectedBlockNow, ptDraft, editBlock, moveBlock, removePageText, selectBlock };
 
   // ------------------------------------------------------------ texte existant (modifier)
-  const [editLines, setEditLines] = useState<Map<number, TextLine[]>>(() => new Map());
+  const [editLines, setEditLines] = useState<Map<number, TextEditResult>>(() => new Map());
   const [lineDraft, setLineDraft] = useState<TextLine | null>(null);
+  /** Texte déjà saisi, rendu à la zone de saisie quand la modification est refusée. */
+  const [typed, setTyped] = useState<string | null>(null);
+  /** Un clic prend tout le paragraphe (remis en page), ou une seule ligne. */
+  const [wholeText, setWholeText] = useState(true);
+  const canReflow = ![...editLines.values()].some((r) => !r.paragraphs);
   const [textUndo, setTextUndo] = useState(false);
   useEffect(() => {
     setEditLines(new Map());
@@ -1449,10 +1462,14 @@ export function DocumentView({
   useEffect(() => {
     if (tool !== "edittext") setLineDraft(null);
   }, [tool]);
+  const startLine = useCallback((l: TextLine) => {
+    setTyped(null);
+    setLineDraft(l);
+  }, []);
   const loadEditLines = useCallback(
     async (p: number) => {
       const r = await engine.textEdit(info.id, p, { kind: "list" }).catch(() => null);
-      if (r) setEditLines((m) => new Map(m).set(p, r.lines));
+      if (r) setEditLines((m) => new Map(m).set(p, r));
     },
     [engine, info.id],
   );
@@ -1460,14 +1477,21 @@ export function DocumentView({
     async (l: TextLine, text: string) => {
       if (text === l.text) return;
       try {
-        const r = await engine.textEdit(info.id, l.page, { kind: "edit", objects: l.objects, expected: l.text, text });
-        setEditLines((m) => new Map(m).set(l.page, r.lines));
+        const r = await engine.textEdit(info.id, l.page, { kind: "edit", objects: l.objects, expected: l.text, text, whole: !!l.layout });
+        setEditLines((m) => new Map(m).set(l.page, r));
         setTextUndo(r.canUndo);
         onAnnotated(l.page);
         if (!r.keptFont) toast({ tone: "info", message: t("La police d'origine ne contient pas certains de ces caractères : une police proche a été utilisée.") });
+        if (r.covers) toast({ tone: "info", message: t("Le paragraphe est plus long qu'avant : il touche ce qui le suit. « Annuler » revient en arrière.") });
       } catch (e) {
         const m = String(e);
-        toast({ tone: "error", message: m.includes("stale") ? t("La page a changé entre-temps : cliquez de nouveau sur la ligne.") : m.includes("page_fragile") ? t("Rien n'a été modifié : dans un document protégé ou très gros, changer ce texte abîmerait d'autres éléments de la page (dégradés, images).") : t("Le texte n'a pas pu être modifié ({detail}).", { detail: m }) });
+        if (m.includes("no_room")) {
+          toast({ tone: "error", message: t("Rien n'a été modifié : le texte dépasserait le bas de la page. Raccourcissez-le.") });
+          setTyped(text);
+          setLineDraft(l);
+          return;
+        }
+        toast({ tone: "error", message: m.includes("stale") ? t("La page a changé entre-temps : cliquez de nouveau sur le texte.") : m.includes("page_fragile") ? t("Rien n'a été modifié : dans un document protégé ou très gros, changer ce texte abîmerait d'autres éléments de la page (dégradés, images).") : t("Le texte n'a pas pu être modifié ({detail}).", { detail: m }) });
         void loadEditLines(l.page);
       }
     },
@@ -2060,6 +2084,7 @@ export function DocumentView({
       place: (p, x, y) => placeRef.current(p, x, y),
       pageTexts: async (p) => (await engine.pageText(info.id, p, { kind: "list" })).blocks,
       textLines: async (p) => (await engine.textEdit(info.id, p, { kind: "list" })).lines,
+      textParagraphs: async (p) => (await engine.textEdit(info.id, p, { kind: "list" })).paragraphs ?? [],
       addImages: (paths) => imgActions.current.addImages(paths),
       replaceImage: (path) => imgActions.current.replaceImage(path),
     });
@@ -2800,9 +2825,19 @@ export function DocumentView({
                 <Button size="sm" variant="ghost" icon={<Undo2 size={16} />} onPress={() => void undoTextEdit()} isDisabled={!textUndo}>
                   {t("Annuler")}
                 </Button>
-                <span className="min-w-0 truncate text-sm text-muted" title={t("Les lignes voisines ne sont pas remises en page : un texte plus long peut en chevaucher un autre.")}>
-                  {t("Cliquez sur une ligne pour la modifier ; Entrée valide, Échap annule.")}
-                </span>
+                <ToolGroup aria-label={t("Modifier")} selectionMode="single" disallowEmptySelection isDisabled={!canReflow} selectedKeys={[wholeText && canReflow ? "paragraph" : "line"]} onSelectionChange={(k) => setWholeText([...k][0] === "paragraph")}>
+                  <ToolButton id="paragraph" label={t("Tout le paragraphe (remis en page)")} icon={<Pilcrow size={16} />} size="sm" />
+                  <ToolButton id="line" label={t("Une seule ligne")} icon={<Minus size={16} />} size="sm" />
+                </ToolGroup>
+                {wholeText && canReflow ? (
+                  <span className="min-w-0 truncate text-sm text-muted" title={t("Le paragraphe est remis en page dans sa colonne ; ce qui le suit ne bouge pas.")}>
+                    {t("Cliquez sur un paragraphe pour le modifier ; Entrée valide, Maj+Entrée va à la ligne, Échap annule.")}
+                  </span>
+                ) : (
+                  <span className="min-w-0 truncate text-sm text-muted" title={t("Les lignes voisines ne sont pas remises en page : un texte plus long peut en chevaucher un autre.")}>
+                    {t("Cliquez sur une ligne pour la modifier ; Entrée valide, Échap annule.")}
+                  </span>
+                )}
               </div>
             }
           />
@@ -3175,9 +3210,9 @@ export function DocumentView({
                       onSetField={(pg, idx, input) => void setField(pg, idx, input)}
                       onSignField={(f) => (f.readOnly ? showSignature(f.name) : void signAt(f.page, 0, 0, "signature", f))}
                       onSignArea={certSignAt}
-                      editLines={editLines.get(i) ?? null}
+                      editLines={(wholeText && editLines.get(i)?.paragraphs) || (editLines.get(i)?.lines ?? null)}
                       editingLine={lineDraft?.page === i ? lineDraft.objects.join(",") : null}
-                      onEditLine={setLineDraft}
+                      onEditLine={startLine}
                       pageTexts={pageTexts.get(i) ?? null}
                       selectedTextId={ptSelected?.page === i ? ptSelected.id : null}
                       onPressText={pressBlock}
@@ -3190,8 +3225,9 @@ export function DocumentView({
                               y: lineDraft.rect[1],
                               size: lineDraft.size,
                               color: toHex(lineDraft.color),
-                              initial: lineDraft.text,
-                              font: { family: CSS_FAMILY[lineDraft.family], bold: lineDraft.bold, italic: lineDraft.italic, cover: lineDraft.rect[2] + 4 },
+                              initial: typed ?? lineDraft.text,
+                              layout: lineDraft.layout,
+                              font: { family: screenFont(lineDraft), bold: lineDraft.bold, italic: lineDraft.italic, cover: lineDraft.rect[2] + 4 },
                             }
                           : ptDraft?.page === i
                           ? {

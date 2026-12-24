@@ -589,7 +589,7 @@ export interface EngineClient {
   exportImage(doc: number, page: number, options: ImageOptions, path: string, unique: boolean): Promise<{ path: string; width: number; height: number; dpi: number; bytes: number }>;
 
   /** Texte existant d'une page : lignes, ou modification d'une ligne (annulable avec les pages). */
-  textEdit(doc: number, page: number, op: TextEditOp): Promise<{ lines: TextLine[]; keptFont: boolean; canUndo: boolean }>;
+  textEdit(doc: number, page: number, op: TextEditOp): Promise<TextEditResult>;
   /** Texte écrit dans le contenu d'une page (pas un commentaire) : liste, ajout / remplacement, suppression. */
   pageText(doc: number, page: number, op: PageTextOp): Promise<{ id: string | null; blocks: TextBlock[] }>;
   /** Organiser les pages du document ouvert (annulable) ; la génération du document change. */
@@ -754,6 +754,29 @@ export interface TextLine {
   family: FontFamily;
   color: Rgb;
   embedded: boolean;
+  /** Paragraphe : sa mise en page (points de la page affichée). Absente : une ligne seule. */
+  layout?: TextLayout;
+}
+export interface TextLayout {
+  align: "left" | "right" | "center" | "justify";
+  /** Bord gauche et largeur de la colonne. */
+  left: number;
+  width: number;
+  /** Retrait de la première ligne. */
+  indent: number;
+  leading: number;
+  /** Première ligne de base, depuis le haut. */
+  baseline: number;
+  lines: number;
+}
+export interface TextEditResult {
+  lines: TextLine[];
+  /** Absents si le document ne peut pas être remis en page (protégé, ou trop gros). */
+  paragraphs: TextLine[] | null;
+  keptFont: boolean;
+  /** Le paragraphe, plus long, recouvre ce qui le suit. */
+  covers: boolean;
+  canUndo: boolean;
 }
 /** Désigne une image du contenu d'une page (matrice de son dessin, rang à matrice égale). */
 export interface ImageKey {
@@ -838,7 +861,7 @@ export interface FormDetectResult {
   canRedo: boolean;
 }
 
-export type TextEditOp = { kind: "list" } | { kind: "edit"; objects: number[]; expected: string; text: string };
+export type TextEditOp = { kind: "list" } | { kind: "edit"; objects: number[]; expected: string; text: string; whole?: boolean };
 
 /** Filigrane, fond, en-têtes et pieds de page. Champs remplacés page par page : {page}, {pages},
  *  {date}, {fichier} (ou {file}). */

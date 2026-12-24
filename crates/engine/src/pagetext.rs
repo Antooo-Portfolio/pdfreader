@@ -57,7 +57,7 @@ pub struct TextBlock {
 /// Polices TrueType déjà intégrées au document (une seule fois chacune).
 pub type FontCache = HashMap<String, usize>;
 
-fn standard_font(s: &TextStyle) -> &'static str {
+pub(crate) fn standard_font(s: &TextStyle) -> &'static str {
     match (s.family, s.bold, s.italic) {
         (Family::Sans, false, false) => "Helvetica",
         (Family::Sans, true, false) => "Helvetica-Bold",
@@ -92,7 +92,7 @@ fn truetype_file(s: &TextStyle) -> &'static str {
 }
 
 /// Caractères couverts par les polices standard (Windows-1252, sans les caractères de contrôle).
-fn standard_encodable(c: char) -> bool {
+pub(crate) fn standard_encodable(c: char) -> bool {
     matches!(c as u32, 0x20..=0x7E | 0xA0..=0xFF) || "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ".contains(c)
 }
 

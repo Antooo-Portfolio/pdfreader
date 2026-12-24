@@ -6,7 +6,7 @@ import { AnnotLayer, NoteEditor } from "./AnnotTools";
 import { FormLayer, TextDraft } from "./FillTools";
 import { type FormEditor, FormFieldsLayer } from "./FormEditor";
 import { PageImagesLayer } from "./PageImagesLayer";
-import { type Annot, type Box, type PdfRect, type ShapeKind, type Field, type FieldInput, type EngineClient, type LinkAction, type PageImage, type PageLink, PT_TO_CSS, type Reading, type Rotation, TILE, type TextBlock, type TextLine, type TextWord, thumbScale } from "./engine";
+import { type Annot, type Box, type PdfRect, type ShapeKind, type Field, type FieldInput, type EngineClient, type LinkAction, type PageImage, type PageLink, PT_TO_CSS, type Reading, type Rotation, TILE, type TextBlock, type TextLayout, type TextLine, type TextWord, thumbScale } from "./engine";
 import { ReadingLayer } from "./ReadingLayer";
 import { type PageBox, rotateBox, rotationTransform } from "./layout";
 
@@ -49,7 +49,7 @@ interface Props {
   onSignField: (f: Field) => void;
   onSignArea?: (page: number, rect: Box, field?: Field) => void;
   /** Texte libre en cours de saisie sur cette page. */
-  textDraft: { x: number; y: number; size: number; color: string; boxWidth?: number; initial?: string; font?: { family: string; bold: boolean; italic: boolean; cover?: number } } | null;
+  textDraft: { x: number; y: number; size: number; color: string; boxWidth?: number; layout?: TextLayout; initial?: string; font?: { family: string; bold: boolean; italic: boolean; cover?: number } } | null;
   /** Texte écrit dans la page (outil « pagetext ») : blocs, bloc choisi, actions. */
   pageTexts?: TextBlock[] | null;
   selectedTextId?: string | null;
@@ -319,6 +319,7 @@ export const PageView = memo(function PageView(p: Props) {
           size={p.textDraft.size}
           color={p.textDraft.color}
           boxWidth={p.textDraft.boxWidth}
+          layout={p.textDraft.layout}
           k={k}
           rotation={rotation}
           pageSize={size}
@@ -551,7 +552,7 @@ function EditLinesLayer({
             role="button"
             tabIndex={-1}
             data-edit-line={key}
-            aria-label={t("Modifier la ligne : {text}", { text: l.text.slice(0, 80) })}
+            aria-label={l.layout ? t("Modifier le paragraphe : {text}", { text: l.text.slice(0, 80) }) : t("Modifier la ligne : {text}", { text: l.text.slice(0, 80) })}
             className="absolute z-(--z-annotation) cursor-text rounded-[2px] outline-1 outline-transparent hover:outline-accent hover:outline-dashed"
             style={{ left: x * k, top: y * k, width: w * k, height: h * k }}
             onPointerDown={(e) => e.stopPropagation()}

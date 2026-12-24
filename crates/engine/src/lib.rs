@@ -240,6 +240,8 @@ pub mod signatures;
 pub mod compress;
 pub mod pagetext;
 pub mod textedit;
+mod embed;
+pub mod paragraph;
 pub mod stamps;
 pub mod structure;
 pub mod frame;

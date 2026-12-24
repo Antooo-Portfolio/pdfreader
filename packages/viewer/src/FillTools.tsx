@@ -5,7 +5,7 @@ import { clsx } from "clsx";
 import { PenLine, Undo2 } from "lucide-react";
 import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
 import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
-import type { Field, FieldInput, Rotation, SavedSignature, SignatureKind } from "./engine";
+import type { Field, FieldInput, Rotation, SavedSignature, SignatureKind, TextLayout } from "./engine";
 import { rotateBox } from "./layout";
 
 /* ---------------------------------------------------------------- champs de formulaire */
@@ -175,6 +175,7 @@ export function TextDraft({
   boxWidth,
   initial = "",
   font,
+  layout,
   onCommit,
   onCancel,
 }: {
@@ -183,6 +184,8 @@ export function TextDraft({
   initial?: string;
   /** Police (texte écrit dans la page) : famille CSS, gras, italique ; fond opaque pour cacher l'ancien texte. */
   font?: { family: string; bold: boolean; italic: boolean; cover?: number };
+  /** Paragraphe : le texte revient à la ligne dans sa colonne, comme il le fera dans la page. */
+  layout?: TextLayout;
   /** Zone de texte : largeur en points ; le texte revient à la ligne dans le cadre. */
   boxWidth?: number;
   size: number;
@@ -211,10 +214,10 @@ export function TextDraft({
   // Zone de texte : hauteur qui suit le contenu renvoyé à la ligne.
   useEffect(() => {
     const el = ref2.current;
-    if (!boxWidth || !el) return;
+    if (!(boxWidth || layout) || !el) return;
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
-  }, [text, boxWidth, ref2]);
+  }, [text, boxWidth, layout, k, ref2]);
   return (
     <textarea
       ref={ref}
@@ -242,7 +245,24 @@ export function TextDraft({
           : "absolute z-(--z-popover) resize-none overflow-hidden rounded-[2px] border border-dashed border-accent bg-transparent p-0 leading-[1.2] outline-none select-text"
       }
       style={
-        boxWidth
+        layout && font
+          ? {
+              left: (dx + layout.left + Math.min(0, layout.indent) - at.x) * k,
+              // Les lettres de la première ligne tombent sur celles de la page.
+              top: (dy + layout.baseline - layout.leading / 2 - size * 0.345 - at.y) * k,
+              width: (layout.width - Math.min(0, layout.indent) + 2) * k,
+              paddingLeft: Math.max(0, -layout.indent) * k,
+              textIndent: layout.indent * k,
+              textAlign: layout.align,
+              lineHeight: `${layout.leading * k}px`,
+              fontSize: size * k,
+              fontFamily: font.family,
+              fontWeight: font.bold ? 700 : 400,
+              fontStyle: font.italic ? "italic" : "normal",
+              color,
+              background: "var(--color-page, #fff)",
+            }
+          : boxWidth
           ? { left: dx * k, top: dy * k, width: boxWidth * k, fontSize: size * k, fontFamily: fieldFont, color, borderColor: color, padding: Math.max(3, size * 0.4) * k }
           : font
             ? {

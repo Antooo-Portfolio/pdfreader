@@ -86,6 +86,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2ocr = await runPhase2Ocr(engine, actions, path);
     steps.phase2redact = await runPhase2Redact(engine, actions, path);
     steps.phase2clean = await runPhase2Clean(engine, actions, path);
+    steps.phase2paragraph = await runPhase2Paragraph(engine, actions, path);
     steps.phase2reading = await runPhase2Reading(engine, actions, path);
     steps.phase2links = await runPhase2Links(engine, actions, path);
     steps.phase2pageimages = await runPhase2PageImages(engine, actions, path);
@@ -1854,6 +1855,9 @@ async function runPhase2TextEdit(engine: EngineClient, actions: AppActions, path
     const a = await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
     await waitFor(() => Array.from(document.querySelectorAll('[data-page-index="0"] img')).find((el) => !el.closest("[hidden]")), 8000);
     a.setTool("edittext");
+    // Ici, une ligne à la fois (les paragraphes ont leur propre partie).
+    (await waitFor(() => visible<HTMLElement>('[data-edittext-bar] button[aria-label="Une seule ligne"]'), 4000)).click();
+    await sleep(100);
 
     step = "police gardée";
     const initial = await replaceLine("Bonjour le monde", "Bonjour monde");
@@ -1906,6 +1910,111 @@ async function runPhase2TextEdit(engine: EngineClient, actions: AppActions, path
   return r;
 }
 
+/** Phase 2, « Modifier le texte », par paragraphe : cadres, zone de saisie à la largeur de la colonne,
+ *  texte remis en page (gras gardé, le reste immobile), saut de ligne, avertissement quand il touche la
+ *  suite, refus qui rend le texte saisi, Ctrl+Z, une seule ligne, enregistré et relu. */
+async function runPhase2Paragraph(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  const visible = <T extends Element>(sel: string) => Array.from(document.querySelectorAll<T>(sel)).find((el) => !el.closest("[hidden]") && !el.closest(".hidden"));
+  const frames = () => Array.from(document.querySelectorAll<HTMLElement>("[data-edit-line]")).filter((el) => !el.closest("[hidden]"));
+  const area = () => visible<HTMLTextAreaElement>('textarea[aria-label="Texte écrit dans la page"]');
+  const toasts = () => document.querySelector('[aria-label="Notifications"]')?.textContent ?? "";
+  const open = async (start: string) => {
+    (await waitFor(() => frames().find((el) => el.getAttribute("aria-label")?.includes(start)), 6000)).click();
+    return await waitFor(area, 4000);
+  };
+  const type = async (ta: HTMLTextAreaElement, text: string) => {
+    setNativeValue(ta, text);
+    await sleep(80 + pauseMs);
+    ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  };
+  let step = "début";
+  try {
+    const work = dir + "paragraphes-a-modifier.pdf";
+    await engine.combine([dir + "paragraphes.pdf"], work, { size: { kind: "a4" }, margin: 0 });
+    const doc = await actions.openPath(work);
+    if (!doc) throw new Error("copie introuvable");
+    const a = await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
+    await waitFor(() => Array.from(document.querySelectorAll('[data-page-index="0"] img')).find((el) => !el.closest("[hidden]")), 8000);
+    a.setTool("edittext");
+
+    step = "paragraphes";
+    const found = await until(async () => (frames().length === 4 ? true : null), 6000);
+    const start = await a.textParagraphs(0);
+    r.found = { frames: frames().length, lines: start.map((p) => p.layout?.lines), align: start.map((p) => p.layout?.align) };
+    checks.found = !!found && start.map((p) => p.layout?.align).join() === "center,left,justify,left";
+    await sleep(pauseMs);
+
+    step = "remis en page";
+    const first = start[1];
+    const second = start[2];
+    if (!first?.layout || !second?.layout) throw new Error("paragraphe absent");
+    const img = await waitFor(() => Array.from(document.querySelectorAll<HTMLElement>('[data-page-index="0"]')).find((el) => !el.closest("[hidden]")));
+    const scale = img.getBoundingClientRect().width / 595.28;
+    const ta = await open("Le présent règlement");
+    const box = ta.getBoundingClientRect();
+    r.area = { value: ta.value === first.text, width: box.width / scale, column: first.layout.width, height: box.height / scale };
+    checks.area = ta.value === first.text && Math.abs(box.width / scale - first.layout.width) < 5 && box.height / scale > first.layout.leading * 2.5 && box.height / scale < first.layout.leading * 4.5;
+    const longer = first.text.replace("lors de son adhésion", "et à chaque visiteur lors de son arrivée");
+    await type(ta, longer);
+    const changed = await until(async () => (await a.textParagraphs(0)).find((p) => p.text === longer) ?? null, 6000);
+    const bold = (await a.textLines(0)).filter((l) => l.bold && l.size < 12).map((l) => l.text);
+    const still = (await a.textParagraphs(0)).find((p) => p.text === second.text);
+    r.changed = { changed: !!changed, bold, layout: changed?.layout };
+    checks.changed = !!changed?.layout && changed.layout.width <= first.layout.width + 1 && bold.join() === "chaque membre" && still?.rect.join() === second.rect.join();
+    await sleep(pauseMs);
+
+    step = "saut de ligne et avertissement";
+    await type(await open("Le présent règlement"), longer.replace(" Toute", "\nToute").replace("dix jours.", "dix jours. Le bureau peut demander un justificatif, et garde une trace écrite de chaque échange pendant toute la durée de l'adhésion, puis encore une année."));
+    const warned = await until(async () => (toasts().includes("touche ce qui le suit") ? true : null), 6000);
+    const split = (await a.textParagraphs(0)).some((p) => p.text.startsWith("Toute demande"));
+    r.covers = { warned, split };
+    checks.covers = !!warned && split;
+    await sleep(pauseMs);
+
+    step = "annuler";
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    const undone = await until(async () => ((await a.textParagraphs(0)).some((p) => p.text === longer) ? true : null), 8000);
+    checks.undo = !!undone;
+
+    step = "trop long";
+    a.setTool("edittext");
+    const much = "mot ".repeat(2500).trim();
+    await type(await open("Le bureau est"), much);
+    const refused = await until(async () => (toasts().includes("dépasserait le bas de la page") ? true : null), 8000);
+    const back = await waitFor(area, 4000);
+    r.refused = { refused, given: back.value.length };
+    checks.refused = !!refused && back.value === much;
+    back.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await sleep(150);
+
+    step = "une seule ligne";
+    (await waitFor(() => visible<HTMLElement>('[data-edittext-bar] button[aria-label="Une seule ligne"]'), 4000)).click();
+    const single = await until(async () => (frames().length > 9 ? true : null), 4000);
+    r.single = frames().length;
+    checks.single = !!single;
+
+    step = "enregistrer et relire";
+    a.setTool("select");
+    const saved = await actions.save(doc.id);
+    await actions.closeDoc(doc.id);
+    await sleep(200);
+    const again = await actions.openPath(work);
+    if (!again) throw new Error("relecture impossible");
+    const a2 = await waitFor(() => (actions.activeId() === again.id ? actions.doc() : null));
+    const texts = (await a2.textParagraphs(0)).map((p) => p.text);
+    checks.reload = saved && texts.length === 4 && texts[1] === longer && texts[2] === second.text;
+    await actions.closeDoc(again.id);
+  } catch (err) {
+    r.error = `${step} : ${String(err)}`;
+  }
+  r.checks = checks;
+  r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 8;
+  return r;
+}
+
 export async function runStage(stage: string, engine: EngineClient, actions: AppActions, first: DocInfo | null) {
   const r: Record<string, unknown> = { stage };
   try {
@@ -1928,6 +2037,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.reading = await runPhase2Reading(engine, actions, path, await engine.e2ePause());
       r.ok = (r.reading as { ok: boolean }).ok;
+    } else if (stage === "paragraphe") {
+      // Seulement la modification d'un paragraphe entier.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.paragraph = await runPhase2Paragraph(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.paragraph as { ok: boolean }).ok;
     } else if (stage === "crash") {
       if (!first) throw new Error("aucun fichier passé en argument");
       const a = await waitFor(() => actions.doc());
