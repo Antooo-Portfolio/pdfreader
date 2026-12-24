@@ -1666,3 +1666,13 @@ de leur place. Une vingtaine d'autres fichiers (Edge, LibreOffice, Word, formula
 japonais, arabe, hébreu) : mêmes nombres de pages. 1 000 pages en 16 s, en version non optimisée. 10 tests du moteur
 et une nouvelle partie du scénario (`--stage word`).
 Vérification complète verte : 131 tests, scénario de 32 parties trois fois.
+
+## Version 0.17.0 — préparation (2026-12-24)
+
+Branche `release-0.17.0` : version, notes, site (fr, en). Contenu : export vers Word, modification du texte par
+paragraphe. À fusionner dans `main` seulement après la publication de la Release (le site cite les nouveautés).
+
+Vérifié sur les setups construits : signature de mise à jour valide, latest.json correct, aucun nom dans
+l'exécutable, mise à niveau 0.16.0 → 0.17.0 (données et lecteur par défaut inchangés), scénario complet trois
+fois sur la version installée et une fois sur le programme du setup hors ligne. La 0.16.0 officielle est remise
+en place ensuite.
