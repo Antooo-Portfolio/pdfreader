@@ -1748,3 +1748,14 @@ imprimé sur du papier : le recto verso d'un livret reste à essayer sur une vra
 Vérifié : impressions réelles vers « Microsoft Print to PDF » relues au pixel (ordre des cases, cases blanches, qualité
 réduite, affiche), une nouvelle partie du scénario (`--stage impression`), captures de la boîte et du livret imprimé.
 Vérification complète verte : 145 tests, scénario de 35 parties trois fois.
+
+## Version 0.18.0 — préparation (2026-12-24)
+
+Branche `release-0.18.0` : version, notes, site (fr, en). Contenu : rogner les pages, propriétés modifiables, numéros
+de page, impression à plusieurs pages par feuille, en livret et en affiche. À fusionner dans `main` seulement après la
+publication de la Release (le site cite les nouveautés).
+
+Vérifié sur les setups construits : signature de mise à jour valide, latest.json correct, aucun nom dans
+l'exécutable, mise à niveau 0.17.0 → 0.18.0 (données et lecteur par défaut inchangés), scénario complet trois
+fois sur la version installée et une fois sur le programme du setup hors ligne. La 0.17.0 officielle est remise
+en place ensuite.
