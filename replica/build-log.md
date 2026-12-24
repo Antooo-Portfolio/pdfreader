@@ -1587,3 +1587,13 @@ sont lues comme des paragraphes.
 Vérifié : 6 tests du moteur (PDF imprimé par Edge, PDF écrits à la main, corpus sans balises) ; fichiers de
 LibreOffice et de Word lus à part ; nouvelle partie du scénario (`--stage lecture`) ; arbre d'accessibilité de
 Windows relevé dans l'application. Non essayé : un vrai lecteur d'écran (NVDA, Narrateur) et l'écoute des voix.
+
+## Version 0.16.0 — préparation (2026-12-24)
+
+Branche `release-0.16.0` : version, notes, site (fr, en). Contenu : ordre de lecture des PDF balisés, correction
+de la sélection sur deux pages. Setups construits pendant la CI de main, terminée verte ensuite sur le même code.
+
+Vérifié sur les setups construits : signature de mise à jour valide, latest.json correct, aucun nom dans
+l'exécutable, mise à niveau 0.15.0 → 0.16.0 (données et lecteur par défaut inchangés), scénario complet trois
+fois sur la version installée et une fois sur le programme du setup hors ligne. La 0.15.0 officielle est remise
+en place ensuite.
