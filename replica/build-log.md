@@ -1553,7 +1553,8 @@ fois sur la version installée et une fois sur le programme du setup hors ligne.
 en place ensuite.
 
 Publiée le 2026-12-24 (Release v0.15.0) : quatre fichiers identiques en ligne, flux de mise à jour correct, y
-compris à l'ancienne adresse, site à jour en français et en anglais.
+compris à l'ancienne adresse, site à jour en français et en anglais. Vraie mise à jour 0.14.0 → 0.15.0 faite
+depuis l'application : installée, puis relancée.
 
 ## Phase 2 — ordre de lecture des PDF balisés (2026-12-24)
 
