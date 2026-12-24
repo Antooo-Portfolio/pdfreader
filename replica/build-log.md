@@ -1552,6 +1552,9 @@ l'exécutable, mise à niveau 0.14.0 → 0.15.0 (données et lecteur par défaut
 fois sur la version installée et une fois sur le programme du setup hors ligne. La 0.14.0 officielle est remise
 en place ensuite.
 
+Publiée le 2026-12-24 (Release v0.15.0) : quatre fichiers identiques en ligne, flux de mise à jour correct, y
+compris à l'ancienne adresse, site à jour en français et en anglais.
+
 ## Phase 2 — ordre de lecture des PDF balisés (2026-12-24)
 
 Branche `phase2-lecture`, créée à partir de `release-0.15.0` (préparée, pas encore publiée).
