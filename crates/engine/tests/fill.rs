@@ -267,3 +267,72 @@ fn form_calculations_and_sandbox() {
     drop(doc);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Tampons personnalisés : texte avec détails, image avec légende, alphabet hors Windows-1252, coin de
+/// page, page tournée ; l'aspect survit à l'enregistrement.
+#[test]
+fn custom_stamps() {
+    let Some(src) = corpus("01-texte-10p.pdf") else {
+        eprintln!("corpus absent : test ignoré");
+        return;
+    };
+    let path = tmp("custom-stamps.pdf", &src);
+    let pdfium = pdfium();
+    let look = |text: &str, details: &str, size: f32| fill::StampLook { text: text.into(), details: details.into(), color: [200, 0, 0], size, frame: true };
+    // Logo : carré bleu opaque de 40 × 20 pixels.
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(40, 20, image::Rgba([0, 0, 220, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    // Pixels d'une couleur dans une zone [x, y, largeur, hauteur], points depuis le haut.
+    let count = |page: &pdfium_render::prelude::PdfPage, r: [f32; 4], is: fn(&[u8]) -> bool| {
+        let img = eng::render_page(page, 1.0).unwrap();
+        let (x0, y0) = (r[0].max(0.0) as i32, r[1].max(0.0) as i32);
+        let (x1, y1) = (((r[0] + r[2]) as i32).min(img.width as i32), ((r[1] + r[3]) as i32).min(img.height as i32));
+        (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|(x, y)| is(&img.rgba[((y * img.width as i32 + x) * 4) as usize..][..4])).count()
+    };
+    let red = |p: &[u8]| p[0] > 150 && p[1] < 90 && p[2] < 90;
+    let blue = |p: &[u8]| p[2] > 180 && p[0] < 60;
+    let (small, big, greek, logo, corner);
+    {
+        let doc = eng::open_typed(&pdfium, &path, None).unwrap();
+        let mut fonts = eng::pagetext::FontCache::new();
+        let mut page = doc.pages().get(0).unwrap();
+        let mut add = |x: f32, y: f32, l: &fill::StampLook, png: &[u8]| fill::add_custom_stamp(&doc, &mut page, &mut fonts, x, y, l, png, "Élodie").unwrap();
+        small = add(150.0, 100.0, &look("Reçu", "", 12.0), &[]);
+        big = add(420.0, 100.0, &look("Reçu", "Élodie · 24 décembre 2026\n\n12 rue des Lilas", 24.0), &[]);
+        greek = add(300.0, 300.0, &look("Εγκρίθηκε", "Иван Петров", 18.0), &[]);
+        logo = add(300.0, 450.0, &look("Mon logo", "SIRET 000 000 000", 120.0), &png);
+        corner = add(0.0, 0.0, &look("Au coin", "", 18.0), &[]);
+        assert!(fill::add_custom_stamp(&doc, &mut page, &mut fonts, 10.0, 10.0, &look("  ", "x", 18.0), &[], "É").is_err(), "sans texte");
+        assert!(fill::add_custom_stamp(&doc, &mut page, &mut fonts, 10.0, 10.0, &look("x", "", 18.0), b"pas une image", "É").is_err(), "image illisible");
+        assert_eq!(fonts.len(), 2, "une police grasse et une maigre intégrées, une seule fois");
+        // Page tournée d'un quart de tour : le tampon reste droit, à l'endroit cliqué.
+        let mut turned = doc.pages().get(1).unwrap();
+        turned.set_rotation(pdfium_render::prelude::PdfPageRenderRotation::Degrees90);
+        let id = fill::add_custom_stamp(&doc, &mut turned, &mut fonts, 400.0, 200.0, &look("Tournée", "détail", 18.0), &[], "É").unwrap();
+        let r = eng::annotations::list(&turned, 1).into_iter().find(|a| a.id == id).unwrap().rect;
+        assert!((r[0] + r[2] / 2.0 - 400.0).abs() < 1.5 && (r[1] + r[3] / 2.0 - 200.0).abs() < 1.5 && r[2] > r[3], "{r:?}");
+        assert!(count(&turned, r, red) > 200);
+        drop(turned);
+        drop(page);
+        eng::save(&doc, &path, true).unwrap();
+    }
+    let doc = eng::open_typed(&pdfium, &path, None).unwrap();
+    let page = doc.pages().get(0).unwrap();
+    let list = eng::annotations::list(&page, 0);
+    let get = |id: &str| list.iter().find(|a| a.id == id).unwrap();
+    assert!([&small, &big, &greek, &logo, &corner].iter().all(|id| get(id).kind == "stamp"));
+    assert_eq!(get(&big).contents, "Reçu — Élodie · 24 décembre 2026 · 12 rue des Lilas");
+    assert_eq!(get(&logo).contents, "Mon logo — SIRET 000 000 000");
+    let (s, b) = (get(&small).rect, get(&big).rect);
+    assert!(b[3] > s[3] * 2.0 && (s[0] + s[2] / 2.0 - 150.0).abs() < 1.5, "{s:?} {b:?}");
+    let c = get(&corner).rect;
+    assert!(c[0] >= -2.0 && c[1] >= -2.0, "ramené dans la page : {c:?}");
+    // Le logo garde ses proportions (120 × 60 points), au-dessus de sa légende rouge.
+    let l = get(&logo).rect;
+    let ink = count(&page, l, blue);
+    assert!((6600..7500).contains(&ink), "logo : {ink} pixels");
+    assert!(count(&page, [l[0] + 6.0, l[1] + l[3] - 20.0, l[2] - 12.0, 14.0], |p| p[0] as i32 > p[1] as i32 + 50) > 60, "légende sous le logo");
+    // Grec et cyrillique : de vraies lettres entre les bords du cadre, pas des cases vides.
+    let g = get(&greek).rect;
+    assert!(count(&page, [g[0] + 8.0, g[1] + 8.0, g[2] - 16.0, g[3] - 16.0], red) > 150, "texte grec");
+}

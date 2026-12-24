@@ -78,6 +78,8 @@ pub enum AnnotOp {
     Delete { id: String },
     Shape { kind: String, points: Vec<[f32; 2]>, color: [u8; 3], opacity: f32, width: f32, fill: Option<[u8; 3]>, author: String },
     Stamp { x: f32, y: f32, preset: String, label: String, subtitle: Option<String>, author: String },
+    /// Tampon personnalisé ; son image PNG, s'il en a une, voyage dans les données binaires.
+    CustomStamp { x: f32, y: f32, look: eng::fill::StampLook, author: String },
     Reply { parent: String, contents: String, author: String },
     Status { id: String, status: Option<String>, marked: Option<bool> },
 }

@@ -6,7 +6,8 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Serialize;
+use pdfreader_engine::fill::StampLook;
+use serde::{Deserialize, Serialize};
 
 pub struct Db(pub Mutex<Connection>);
 
@@ -19,6 +20,16 @@ pub struct Signature {
     pub data: String,
     pub font: Option<String>,
     pub updated_at: i64,
+}
+
+/// Tampon personnalisé : son aspect, et son image (PNG en data URL) s'il n'est pas fait de texte.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomStamp {
+    /// Vide pour un nouveau tampon.
+    pub id: String,
+    #[serde(flatten)]
+    pub look: StampLook,
+    pub image: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -47,6 +58,9 @@ impl Db {
         if version < 1 {
             conn.execute_batch(include_str!("../migrations/0001_init.sql"))?;
             conn.execute_batch("pragma user_version = 1")?;
+        }
+        if version < 2 {
+            conn.execute_batch(concat!("begin;", include_str!("../migrations/0002_stamps.sql"), "pragma user_version = 2; commit;"))?;
         }
         conn.execute_batch("pragma foreign_keys = on")?;
         Ok(Self(Mutex::new(conn)))
@@ -220,6 +234,31 @@ impl Db {
         Ok(())
     }
 
+    /// Tampons personnalisés, du plus ancien au plus récent. Un tampon illisible est ignoré.
+    pub fn stamps(&self) -> rusqlite::Result<Vec<CustomStamp>> {
+        let c = self.0.lock().unwrap();
+        let mut st = c.prepare("select id, look, image from custom_stamps order by created_at, rowid")?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)))?;
+        let rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows.into_iter().filter_map(|(id, look, image)| Some(CustomStamp { id, look: serde_json::from_str(&look).ok()?, image })).collect())
+    }
+
+    /// Ajoute un tampon, ou remplace celui qui porte cet identifiant (sa place ne change pas).
+    pub fn set_stamp(&self, s: &CustomStamp) -> rusqlite::Result<()> {
+        let look = serde_json::to_string(&s.look).unwrap_or_default();
+        self.0.lock().unwrap().execute(
+            "insert into custom_stamps (id, look, image, created_at, updated_at) values (?1, ?2, ?3, ?4, ?4)
+             on conflict(id) do update set look = excluded.look, image = excluded.image, updated_at = excluded.updated_at",
+            params![s.id, look, s.image, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_stamp(&self, id: &str) -> rusqlite::Result<()> {
+        self.0.lock().unwrap().execute("delete from custom_stamps where id = ?1", [id])?;
+        Ok(())
+    }
+
     pub fn reset_preferences(&self) -> rusqlite::Result<()> {
         self.0.lock().unwrap().execute("delete from preferences", [])?;
         Ok(())
@@ -274,5 +313,40 @@ impl Db {
             .ok()
             .flatten()
             .flatten()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Une base d'avant les tampons personnalisés est mise à niveau sans rien perdre.
+    #[test]
+    fn upgrade_keeps_data() {
+        let dir = std::env::temp_dir().join(format!("pdfreader-db-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        {
+            let c = Connection::open(dir.join("pdfreader.db")).unwrap();
+            c.execute_batch(include_str!("../migrations/0001_init.sql")).unwrap();
+            c.execute_batch("pragma user_version = 1; insert into preferences (key, value, updated_at) values ('uiScale', '125', 1)").unwrap();
+        }
+        let look = |text: &str| StampLook { text: text.into(), details: "{nom}\n{date}".into(), color: [190, 30, 45], size: 18.0, frame: true };
+        let db = Db::open(&dir).unwrap();
+        assert_eq!(db.preferences().unwrap()["uiScale"], 125);
+        assert!(db.stamps().unwrap().is_empty());
+        db.set_stamp(&CustomStamp { id: "a".into(), look: look("Reçu"), image: None }).unwrap();
+        db.set_stamp(&CustomStamp { id: "b".into(), look: look("Logo"), image: Some("data:image/png;base64,AAAA".into()) }).unwrap();
+        db.set_stamp(&CustomStamp { id: "a".into(), look: look("Vu"), image: None }).unwrap();
+        drop(db);
+        // Rouverte : la mise à niveau ne se refait pas, l'ordre et les modifications sont gardés.
+        let db = Db::open(&dir).unwrap();
+        let list = db.stamps().unwrap();
+        assert_eq!(list.iter().map(|s| (s.id.as_str(), s.look.text.as_str(), s.image.is_some())).collect::<Vec<_>>(), [("a", "Vu", false), ("b", "Logo", true)]);
+        assert_eq!(list[0].look.details, "{nom}\n{date}");
+        db.delete_stamp("a").unwrap();
+        assert_eq!(db.stamps().unwrap().len(), 1);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

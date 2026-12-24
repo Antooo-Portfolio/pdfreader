@@ -12,6 +12,7 @@ use anyhow::{Context, Result, bail};
 use pdfium_render::prelude::*;
 
 use crate::annotations::pdf_date_now;
+use crate::pagetext::{Family, FontCache, TextStyle};
 
 // Types de champ (fpdf_formfill.h).
 const FIELD_PUSHBUTTON: i32 = 1;
@@ -434,19 +435,20 @@ pub fn add_mark(page: &mut PdfPage, x: f32, y: f32, size: f32, cross: bool, rgb:
     Ok(name)
 }
 
-/// Signature (ou initiales) : image PNG avec transparence, posée dans le rectangle
-/// [x, y, largeur, hauteur] (points depuis le haut).
-pub fn add_image(doc: &PdfDocument, page: &mut PdfPage, rect: [f32; 4], png: &[u8], kind: &str, author: &str) -> Result<String> {
+/// Image PNG décodée, de taille raisonnable.
+fn decode_png(png: &[u8]) -> Result<image::RgbaImage> {
     let img = image::load_from_memory_with_format(png, image::ImageFormat::Png).context("image illisible")?.to_rgba8();
     let (w, h) = img.dimensions();
     if w == 0 || h == 0 || w > 4096 || h > 4096 {
         bail!("taille d'image refusée");
     }
-    let b = raw_bindings();
-    let [x, y, rw, rh] = rect;
-    let page_h = crate::Frame::of(page).height();
-    let a = new_stamp(b, page)?;
-    let name = finish_stamp(&a, kind, if kind == "initials" { "Initiales" } else { "Signature" }, author, (x, page_h - y - rh, x + rw, page_h - y))?;
+    Ok(img)
+}
+
+/// Objet image (transparence comprise) étiré au rectangle [gauche, bas, largeur, hauteur], en points
+/// depuis le bas de la page affichée.
+fn image_object<'a>(b: &'a dyn PdfiumLibraryBindings, doc: &PdfDocument, img: &image::RgbaImage, [x, y, rw, rh]: [f32; 4]) -> Result<Obj<'a>> {
+    let (w, h) = img.dimensions();
     unsafe {
         // FPDFBitmap_BGRA = 4.
         let bmp = b.FPDFBitmap_CreateEx(w as i32, h as i32, 4, std::ptr::null_mut(), 0);
@@ -476,9 +478,21 @@ pub fn add_image(doc: &PdfDocument, page: &mut PdfPage, rect: [f32; 4], png: &[u
             bail!("image refusée par PDFium");
         }
         // Une image occupe le carré unité : on l'étire au rectangle voulu.
-        b.FPDFPageObj_Transform(obj, rw as f64, 0.0, 0.0, rh as f64, x as f64, (page_h - y - rh) as f64);
-        append(&a, Obj { b, h: obj })?;
+        b.FPDFPageObj_Transform(obj, rw as f64, 0.0, 0.0, rh as f64, x as f64, y as f64);
+        Ok(Obj { b, h: obj })
     }
+}
+
+/// Signature (ou initiales) : image PNG avec transparence, posée dans le rectangle
+/// [x, y, largeur, hauteur] (points depuis le haut).
+pub fn add_image(doc: &PdfDocument, page: &mut PdfPage, rect: [f32; 4], png: &[u8], kind: &str, author: &str) -> Result<String> {
+    let img = decode_png(png)?;
+    let b = raw_bindings();
+    let [x, y, rw, rh] = rect;
+    let page_h = crate::Frame::of(page).height();
+    let a = new_stamp(b, page)?;
+    let name = finish_stamp(&a, kind, if kind == "initials" { "Initiales" } else { "Signature" }, author, (x, page_h - y - rh, x + rw, page_h - y))?;
+    append(&a, image_object(b, doc, &img, [x, page_h - y - rh, rw, rh])?)?;
     Ok(name)
 }
 
@@ -701,55 +715,108 @@ fn rounded_rect(b: &dyn PdfiumLibraryBindings, l: f32, bt: f32, r: f32, t: f32, 
 /// Tampon prédéfini centré en (`x`, `y`) depuis le haut : `label` (déjà traduit) en capitales,
 /// `subtitle` facultatif (nom et date). Renvoie l'identifiant du commentaire.
 #[allow(clippy::too_many_arguments)]
-pub fn add_preset_stamp(doc: &PdfDocument, page: &mut PdfPage, x: f32, y: f32, preset: &str, label: &str, subtitle: Option<&str>, author: &str) -> Result<String> {
-    let Some(&(_, pdf_name, rgb)) = PRESETS.iter().find(|p| p.0 == preset) else { bail!("tampon inconnu : {preset}") };
-    let label: String = label.trim().chars().take(40).collect::<String>().to_uppercase();
-    if label.is_empty() {
-        bail!("tampon sans texte");
-    }
-    let subtitle = subtitle.map(|s| s.trim().chars().take(80).collect::<String>()).filter(|s| !s.is_empty());
-    let b = raw_bindings();
-    let page_h = crate::Frame::of(page).height();
-    let (size, small) = (18.0f32, 8.0f32);
-    let pad = 8.0f32;
-    let tw = text_width_in(b, doc, &label, size, "Helvetica-Bold");
-    let sw = subtitle.as_deref().map(|s| text_width_in(b, doc, s, small, "Helvetica")).unwrap_or(0.0);
-    let w = tw.max(sw) + pad * 2.0;
-    let h = size + pad * 2.0 + if subtitle.is_some() { small + 3.0 } else { 0.0 };
-    let (cx, cy) = (x, page_h - y);
-    let (l, bt) = (cx - w / 2.0, cy - h / 2.0);
-    let (r, t) = (l + w, bt + h);
-    let mut objs = vec![rounded_rect(b, l, bt, r, t, 5.0, rgb, 2.0)?, rounded_rect(b, l + 3.0, bt + 3.0, r - 3.0, t - 3.0, 3.0, rgb, 0.75)?];
-    let mut line = |text: &str, font: &str, sz: f32, width: f32, base: f32| -> Result<()> {
-        let hobj = unsafe { b.FPDFPageObj_NewTextObj(doc.raw_handle(), font, sz) };
-        if hobj.is_null() {
-            bail!("police indisponible");
-        }
-        let wt = wide(text);
-        unsafe {
-            b.FPDFText_SetText(hobj, wt.as_ptr() as _);
-            b.FPDFPageObj_SetFillColor(hobj, rgb[0] as u32, rgb[1] as u32, rgb[2] as u32, 255);
-            b.FPDFPageObj_Transform(hobj, 1.0, 0.0, 0.0, 1.0, (cx - width / 2.0) as f64, base as f64);
-        }
-        objs.push(hobj);
-        Ok(())
-    };
-    line(&label, "Helvetica-Bold", size, tw, t - pad - size * 0.8)?;
-    if let Some(sub) = subtitle.as_deref() {
-        line(sub, "Helvetica", small, sw, bt + pad - 1.0)?;
-    }
-    let a = new_stamp(b, page)?;
-    let contents = match subtitle.as_deref() {
-        Some(sub) => format!("{label} — {sub}"),
-        None => label.clone(),
-    };
-    let name = finish_stamp(&a, "preset", &contents, author, (l - 1.0, bt - 1.0, r + 1.0, t + 1.0))?;
-    unsafe { b.FPDFAnnot_SetStringValue_str(a.h, "PDFReaderPreset", preset) };
+pub fn add_preset_stamp(doc: &PdfDocument, page: &mut PdfPage, fonts: &mut FontCache, x: f32, y: f32, preset: &str, label: &str, subtitle: Option<&str>, author: &str) -> Result<String> {
+    let Some(&(_, pdf_name, color)) = PRESETS.iter().find(|p| p.0 == preset) else { bail!("tampon inconnu : {preset}") };
+    let look = StampLook { text: label.to_uppercase(), details: subtitle.unwrap_or_default().to_string(), color, size: 18.0, frame: true };
+    let (a, name) = draw_stamp(doc, page, fonts, x, y, "preset", &look, None, author)?;
+    unsafe { a.b.FPDFAnnot_SetStringValue_str(a.h, "PDFReaderPreset", preset) };
     // /Name est un nom PDF ; l'API ne sait écrire que des chaînes : on garde le nom standard
     // dans une clé privée lisible (les autres lecteurs utilisent l'apparence, toujours présente).
-    unsafe { b.FPDFAnnot_SetStringValue_str(a.h, "PDFReaderStampName", pdf_name) };
-    for hobj in objs {
-        append(&a, Obj { b, h: hobj })?;
-    }
+    unsafe { a.b.FPDFAnnot_SetStringValue_str(a.h, "PDFReaderStampName", pdf_name) };
     Ok(name)
+}
+
+/// Aspect d'un tampon : texte principal, lignes plus petites dessous, couleur, cadre.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct StampLook {
+    pub text: String,
+    /// Lignes sous le texte (ou sous l'image), séparées par des retours à la ligne.
+    pub details: String,
+    pub color: [u8; 3],
+    /// Taille du texte principal, ou largeur de l'image, en points.
+    pub size: f32,
+    pub frame: bool,
+}
+
+/// Lignes de détail gardées sur un tampon.
+const DETAIL_LINES: usize = 5;
+
+/// Tampon personnalisé centré en (`x`, `y`) depuis le haut : texte, ou image PNG si `png` n'est pas
+/// vide (`look.text` n'est alors que son nom). Renvoie l'identifiant du commentaire.
+#[allow(clippy::too_many_arguments)]
+pub fn add_custom_stamp(doc: &PdfDocument, page: &mut PdfPage, fonts: &mut FontCache, x: f32, y: f32, look: &StampLook, png: &[u8], author: &str) -> Result<String> {
+    let img = if png.is_empty() { None } else { Some(decode_png(png)?) };
+    Ok(draw_stamp(doc, page, fonts, x, y, "custom", look, img.as_ref(), author)?.1)
+}
+
+/// Dessine un tampon centré en (`x`, `y`), ramené dans la page s'il en dépassait.
+#[allow(clippy::too_many_arguments)]
+fn draw_stamp(doc: &PdfDocument, page: &mut PdfPage, fonts: &mut FontCache, x: f32, y: f32, kind: &str, look: &StampLook, img: Option<&image::RgbaImage>, author: &str) -> Result<(Annot<'static>, String)> {
+    let clean = |s: &str, max: usize| s.chars().filter(|c| !c.is_control()).take(max).collect::<String>().trim().to_string();
+    let title = clean(&look.text, 60);
+    if title.is_empty() {
+        bail!("tampon sans texte");
+    }
+    let details: Vec<String> = look.details.lines().map(|l| clean(l, 100)).filter(|l| !l.is_empty()).take(DETAIL_LINES).collect();
+    let b = raw_bindings();
+    let frame = crate::Frame::of(page);
+    let (page_w, page_h) = (frame.width(), frame.height());
+    // Proportions d'un tampon de 18 points : détails de 8 points, marge de 8, interligne de 11.
+    let size = if img.is_some() { 18.0 } else { look.size.clamp(6.0, 144.0) };
+    let k = size / 18.0;
+    let (small, pad, leading) = (8.0 * k, if look.frame { 8.0 * k } else { 1.0 }, 11.0 * k);
+    let style = |size: f32, bold: bool| TextStyle { family: Family::Sans, bold, italic: false, size, color: look.color };
+    // Objets construits à l'origine, puis centrés une fois la largeur connue : (objet, gauche, droite).
+    let mut lines: Vec<(FPDF_PAGEOBJECT, f32, f32)> = Vec::new();
+    let mut line = |text: &str, st: &TextStyle| -> Result<()> {
+        let h = crate::pagetext::new_text_object(doc, fonts, text, st)?;
+        let (l, _, r, _) = Obj { b, h }.bounds();
+        lines.push((h, l, r));
+        Ok(())
+    };
+    if img.is_none() {
+        line(&title, &style(size, true))?;
+    }
+    for d in &details {
+        line(d, &style(small, false))?;
+    }
+    let widest = lines.iter().map(|(_, l, r)| r - l).fold(0.0f32, f32::max);
+    // Image : la largeur demandée, réduite s'il le faut pour tenir dans la page avec ses détails.
+    let under = leading * details.len() as f32;
+    let picture = img.map(|i| {
+        let ratio = i.height() as f32 / i.width() as f32;
+        let w = look.size.clamp(10.0, 2000.0).min(page_w - pad * 2.0).min((page_h - pad * 2.0 - under) / ratio).max(1.0);
+        (i, w, w * ratio)
+    });
+    let (body_w, body_h) = picture.map_or((0.0, size), |(_, w, h)| (w, h));
+    let w = widest.max(body_w) + pad * 2.0;
+    let h = body_h + under + pad * 2.0;
+    // Centré sur le point cliqué, sans sortir de la page.
+    let inside = |c: f32, len: f32, max: f32| (c - len / 2.0).min(max - len).max(0.0);
+    let (l, bt) = (inside(x, w, page_w), page_h - inside(y, h, page_h) - h);
+    let (r, t) = (l + w, bt + h);
+    let mut objs: Vec<Obj> = Vec::new();
+    if look.frame {
+        objs.push(Obj { b, h: rounded_rect(b, l, bt, r, t, 5.0 * k, look.color, 2.0 * k)? });
+        objs.push(Obj { b, h: rounded_rect(b, l + 3.0 * k, bt + 3.0 * k, r - 3.0 * k, t - 3.0 * k, 3.0 * k, look.color, 0.75 * k)? });
+    }
+    if let Some((i, iw, ih)) = picture {
+        objs.push(image_object(b, doc, i, [l + (w - iw) / 2.0, t - pad - ih, iw, ih])?);
+    }
+    // Lignes de base : le texte principal en haut, les détails remontent depuis le bas.
+    let count = details.len();
+    let first_detail = lines.len() - count;
+    for (n, (hobj, ol, or)) in lines.into_iter().enumerate() {
+        let base = if n < first_detail { t - pad - size * 0.8 } else { bt + pad - k + leading * (count - 1 - (n - first_detail)) as f32 };
+        unsafe { b.FPDFPageObj_Transform(hobj, 1.0, 0.0, 0.0, 1.0, (l + (w - (or - ol)) / 2.0 - ol) as f64, base as f64) };
+        objs.push(Obj { b, h: hobj });
+    }
+    let a = new_stamp(b, page)?;
+    let contents = if details.is_empty() { title } else { format!("{title} — {}", details.join(" · ")) };
+    let edge = if look.frame { k.max(1.0) } else { 0.0 };
+    let name = finish_stamp(&a, kind, &contents, author, (l - edge, bt - edge, r + edge, t + edge))?;
+    for obj in objs {
+        append(&a, obj)?;
+    }
+    Ok((a, name))
 }

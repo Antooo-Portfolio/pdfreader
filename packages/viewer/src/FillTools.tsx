@@ -337,7 +337,8 @@ async function typedToPng(text: string): Promise<string | null> {
   return cropToPng(c);
 }
 
-async function imageToPng(file: File, removeWhite: boolean): Promise<string | null> {
+/** Image choisie, réduite et recadrée sur son contenu ; `removeWhite` : le papier devient transparent. */
+export async function imageToPng(file: File, removeWhite: boolean): Promise<string | null> {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();

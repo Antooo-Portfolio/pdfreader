@@ -329,6 +329,23 @@ export type FieldInput = { kind: "text"; value: string } | { kind: "checked"; ch
 
 export type SignatureKind = "signature" | "initials";
 
+/** Tampon personnalisé, gardé sur cet ordinateur. Le texte et les détails peuvent contenir des champs
+ *  ({nom}, {date}, {heure}, {fichier}), remplis quand on le pose. */
+export interface CustomStamp {
+  /** Vide pour un nouveau tampon. */
+  id: string;
+  /** Texte principal ; pour une image, son nom. */
+  text: string;
+  /** Petites lignes sous le texte ou l'image. */
+  details: string;
+  color: Rgb;
+  /** Taille du texte principal, ou largeur de l'image, en points. */
+  size: number;
+  frame: boolean;
+  /** Image PNG (data URL), ou null pour un tampon de texte. */
+  image: string | null;
+}
+
 export interface SavedSignature {
   kind: SignatureKind;
   method: "typed" | "drawn" | "image";
@@ -511,6 +528,12 @@ export interface EngineClient {
   addShape(doc: number, page: number, kind: ShapeKind, points: [number, number][], color: Rgb, opacity: number, width: number, fill: Rgb | null): Promise<AnnotResult>;
   /** Tampon prédéfini centré en (x, y) ; `label` déjà traduit, `subtitle` facultatif (nom, date). */
   addStamp(doc: number, page: number, x: number, y: number, preset: StampPreset, label: string, subtitle: string | null): Promise<AnnotResult>;
+  customStamps(): Promise<CustomStamp[]>;
+  /** Ajoute ou modifie un tampon personnalisé ; renvoie son identifiant. */
+  saveCustomStamp(stamp: CustomStamp): Promise<string>;
+  deleteCustomStamp(id: string): Promise<void>;
+  /** Tampon personnalisé centré en (x, y) ; textes aux champs déjà remplis. */
+  addCustomStamp(doc: number, page: number, x: number, y: number, id: string, text: string, details: string): Promise<AnnotResult>;
   addReply(doc: number, page: number, parent: string, contents: string): Promise<AnnotResult>;
   /** Statut ("" : aucun) et coche ; null : inchangé. */
   setStatus(doc: number, page: number, id: string, status: ReviewStatus | "" | null, marked: boolean | null): Promise<AnnotResult>;
