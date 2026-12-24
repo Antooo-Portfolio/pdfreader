@@ -1,5 +1,5 @@
 import type { AppActions } from "./App";
-import { type Annot, type DocInfo, type EngineClient, type EngineRestart, isOpenError } from "./engine";
+import { type Annot, type DocInfo, type EngineClient, type EngineRestart, isOpenError, type WordReport } from "./engine";
 import { parseRange, subset } from "./prefs";
 import { matcher } from "./SearchPanel";
 import { selectionToPageRects } from "./selection";
@@ -88,6 +88,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2clean = await runPhase2Clean(engine, actions, path);
     steps.phase2paragraph = await runPhase2Paragraph(engine, actions, path);
     steps.phase2reading = await runPhase2Reading(engine, actions, path);
+    steps.phase2word = await runPhase2Word(engine, actions, path);
     steps.phase2links = await runPhase2Links(engine, actions, path);
     steps.phase2pageimages = await runPhase2PageImages(engine, actions, path);
     steps.phase2forms = await runPhase2Forms(engine, actions, path);
@@ -2015,6 +2016,113 @@ async function runPhase2Paragraph(engine: EngineClient, actions: AppActions, pat
   return r;
 }
 
+/** Phase 2, « Exporter vers Word » : fenêtre, pages choisies, avancement, arrêt entre deux pages,
+ *  message d'une page numérisée, refus d'un document dont la copie est interdite. Le choix du fichier
+ *  (fenêtre de Windows) est remplacé le temps du parcours. */
+async function runPhase2Word(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  const visible = <T extends Element>(sel: string) => Array.from(document.querySelectorAll<T>(sel)).filter((el) => !el.closest("[hidden]") && !el.closest(".hidden"));
+  const toasts = () => document.querySelector('[aria-label="Notifications"]')?.textContent ?? "";
+  const dialog = () => document.querySelector<HTMLElement>("[data-export-word]")?.closest<HTMLElement>('[role="dialog"]') ?? null;
+  const button = (name: string) => Array.from(dialog()?.querySelectorAll<HTMLButtonElement>("button") ?? []).find((b) => b.textContent?.trim() === name);
+  const { exportWord, pickWordPath } = engine;
+  let target = "";
+  let calls: string[] = [];
+  let report: WordReport | null = null;
+  let onStep: (kind: string) => void = () => {};
+  engine.pickWordPath = async () => target;
+  engine.exportWord = async (doc, step) => {
+    const out = await exportWord(doc, step);
+    calls.push(step.kind);
+    if (out) report = out;
+    onStep(step.kind);
+    return out;
+  };
+  /** Ouvre un fichier et la fenêtre d'export. */
+  const start = async (name: string) => {
+    const doc = await actions.openPath(dir + name);
+    if (!doc) throw new Error(name + " introuvable");
+    await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
+    (await waitFor(() => visible<HTMLButtonElement>('button[aria-label="Exporter vers Word"]').find((b) => !b.disabled), 6000)).click();
+    await waitFor(dialog, 4000);
+    [calls, report] = [[], null];
+    await sleep(100 + pauseMs);
+    return doc;
+  };
+  let step = "document balisé";
+  try {
+    const tagged = await start("balise.pdf");
+    target = dir + "balise.docx";
+    r.choices = dialog()?.querySelectorAll('input[type="radio"]').length;
+    (await waitFor(() => button("Exporter…"), 3000)).click();
+    const said = await until(async () => (toasts().includes("Document Word enregistré : « balise.docx »") ? true : null), 15000);
+    const first = report as WordReport | null;
+    r.tagged = { calls, report: first, said };
+    checks.exported = !!said && !dialog() && calls.join() === "start,page,finish" && first?.pages === 1 && first.tables === 1 && first.chars > 300 && first.bytes > 2000 && r.choices === 3;
+    checks.open = toasts().includes("Ouvrir");
+    await sleep(pauseMs);
+    await actions.closeDoc(tagged.id);
+
+    step = "arrêt entre deux pages";
+    const long = await start("01-texte-10p.pdf");
+    target = dir + "arrete.docx";
+    onStep = (kind) => {
+      if (kind === "page") button("Arrêter")?.click();
+    };
+    (await waitFor(() => button("Exporter…"), 3000)).click();
+    const stopped = await until(async () => (toasts().includes("aucun fichier n'a été écrit") ? true : null), 15000);
+    onStep = () => {};
+    // Un fichier jamais écrit ne s'ouvre pas.
+    const unknown = await engine.openWord(target).then(() => "ouvert", (e) => String(e));
+    r.stopped = { calls, stopped, unknown };
+    checks.stopped = !!stopped && calls.at(-1) === "cancel" && !calls.includes("finish") && calls.length < 11 && unknown.includes("inconnu");
+
+    step = "quelques pages";
+    (await waitFor(() => visible<HTMLButtonElement>('button[aria-label="Exporter vers Word"]').find((b) => !b.disabled), 4000)).click();
+    await waitFor(dialog, 4000);
+    [calls, report] = [[], null];
+    target = dir + "pages-2-4.docx";
+    (await waitFor(() => Array.from(dialog()?.querySelectorAll<HTMLInputElement>('input[type="radio"]') ?? []).at(-1), 3000)).click();
+    setNativeValue(await waitFor(() => dialog()?.querySelector<HTMLInputElement>('input[aria-label="Pages à exporter"]'), 3000), "2-4");
+    (await waitFor(() => Array.from(dialog()?.querySelectorAll<HTMLButtonElement>("button") ?? []).find((b) => b.textContent?.trim() === "Exporter…" && !b.disabled), 3000)).click();
+    await until(async () => (report ? true : null), 15000);
+    const some = report as WordReport | null;
+    r.some = { calls, report: some };
+    checks.some = some?.pages === 3 && some.chars > 3000;
+    await until(async () => (dialog() ? null : true), 4000);
+    await actions.closeDoc(long.id);
+
+    step = "page numérisée";
+    const scan = await start("06-scan-sans-texte.pdf");
+    target = dir + "scan.docx";
+    (await waitFor(() => button("Exporter…"), 3000)).click();
+    const image = await until(async () => (toasts().includes("ses pages sont des images") ? true : null), 20000);
+    r.scan = { report, image };
+    checks.scan = !!image && (report as WordReport | null)?.scanned === 1;
+    await actions.closeDoc(scan.id);
+
+    step = "copie interdite";
+    const locked = await actions.openPath(dir + "09-chiffre-aes256.pdf", "test1234");
+    if (!locked) throw new Error("document protégé non ouvert");
+    await waitFor(() => (actions.activeId() === locked.id ? true : null), 4000);
+    const off = await until(async () => (visible<HTMLButtonElement>('button[aria-label="Export vers Word désactivé par l\'auteur"]')[0]?.disabled ? true : null), 4000);
+    const refused = await exportWord(locked.id, { kind: "start", target: dir + "fuite.docx" }).then(() => "accepté", (e) => String(e));
+    const wrong = await exportWord(locked.id, { kind: "start", target: dir + "fuite.exe" }).then(() => "accepté", (e) => String(e));
+    await actions.closeDoc(locked.id);
+    r.refused = { off, refused, wrong };
+    checks.refused = !!off && refused.includes("copy_forbidden") && wrong.includes("fichier Word attendu");
+  } catch (err) {
+    r.error = `${step} : ${String(err)}`;
+  } finally {
+    Object.assign(engine, { exportWord, pickWordPath });
+  }
+  r.checks = checks;
+  r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length === 6;
+  return r;
+}
+
 export async function runStage(stage: string, engine: EngineClient, actions: AppActions, first: DocInfo | null) {
   const r: Record<string, unknown> = { stage };
   try {
@@ -2043,6 +2151,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.paragraph = await runPhase2Paragraph(engine, actions, path, await engine.e2ePause());
       r.ok = (r.paragraph as { ok: boolean }).ok;
+    } else if (stage === "word") {
+      // Seulement l'export vers Word.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.word = await runPhase2Word(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.word as { ok: boolean }).ok;
     } else if (stage === "crash") {
       if (!first) throw new Error("aucun fichier passé en argument");
       const a = await waitFor(() => actions.doc());

@@ -1634,3 +1634,35 @@ Vérifié : 5 tests du moteur (page écrite à la main, justification, repères 
 (Word, LibreOffice, Edge, documents livrés avec Acrobat) : 638 modifications, rien ne bouge hors du paragraphe, un seul
 refus, faute de place en bas de page ; nouvelle partie du scénario (`--stage paragraphe`).
 Vérification complète verte : 121 tests, scénario de 31 parties trois fois.
+
+## Phase 2 — export vers Word (2026-12-24)
+
+Branche `phase2-word`, créée à partir de `main` (paragraphes fusionnés).
+
+Un bouton « Exporter vers Word » écrit un .docx modifiable, sans connexion et sans avoir besoin de Word.
+
+- `word.rs` lit la page (textes, traits, aplats, images) et en tire une structure : colonnes, paragraphes (ceux de
+  `paragraph.rs`), titres, listes, tableaux tracés ou seulement alignés, en-têtes et pieds de page répétés. Un titre
+  déclaré dans les balises du PDF garde son niveau.
+- `docx.rs` écrit le fichier : styles, numérotation, sections, tableaux, images. Les interlignes et les largeurs sont
+  calculés comme Word les calcule, pour que les lignes et les pages tombent au même endroit.
+- `embed.rs` choisit la police installée la plus proche (mêmes largeurs, graisse, capitales dessinées).
+- L'export porte sur une copie du document : les champs remplis deviennent du texte, les calques masqués sont retirés.
+  Les pages sont lues une à une ; « Arrêter » n'écrit rien. Un fichier déjà ouvert dans Word est signalé tout de suite.
+- « Ouvrir » ne lance que les fichiers que l'application vient d'écrire.
+
+Corrigé en route, grâce aux essais : contenu des calques masqués exporté, arabe et hébreu écrits à l'envers, indices
+et exposants mis sur leur propre ligne, cases dessinées une à une prises pour des colonnes. Le regroupement des lignes
+et des indices profite aussi à « Modifier le texte ».
+
+Limites : police absente de l'ordinateur remplacée par une proche (quelques lignes peuvent alors se décaler) ; texte
+penché et schémas repris en image ; commentaires laissés de côté ; page numérisée en image tant que son texte n'est
+pas reconnu ; fichiers de 512 Mo au plus. Les tableaux et colonnes sont devinés : une mise en page inhabituelle peut
+demander des retouches.
+
+Vérifié : fichiers ouverts dans Word 16, réenregistrés en PDF puis comparés aux originaux. Cinq documents livrés avec
+Acrobat (8 pages chacun) : mêmes nombres de pages, 93 à 100 % des mots sur la bonne page, 70 à 98 % à moins de 4 mm
+de leur place. Une vingtaine d'autres fichiers (Edge, LibreOffice, Word, formulaires, pages tournées, chinois,
+japonais, arabe, hébreu) : mêmes nombres de pages. 1 000 pages en 16 s, en version non optimisée. 10 tests du moteur
+et une nouvelle partie du scénario (`--stage word`).
+Vérification complète verte : 131 tests, scénario de 32 parties trois fois.

@@ -67,14 +67,14 @@ fn close(a: &[f32; 6], b: &[f32; 6]) -> bool {
     a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 0.02 + 2e-4 * x.abs().max(y.abs()))
 }
 
-fn object_matrix(b: &dyn PdfiumLibraryBindings, o: FPDF_PAGEOBJECT) -> Matrix {
+pub(crate) fn object_matrix(b: &dyn PdfiumLibraryBindings, o: FPDF_PAGEOBJECT) -> Matrix {
     let mut m = FS_MATRIX { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 };
     unsafe { b.FPDFPageObj_GetMatrix(o, &mut m) };
     [m.a as f64, m.b as f64, m.c as f64, m.d as f64, m.e as f64, m.f as f64]
 }
 
 /// `r` réduit à ce que laissent voir les découpes de l'objet (rectangles englobants).
-fn clipped(b: &dyn PdfiumLibraryBindings, o: FPDF_PAGEOBJECT, to_page: &Matrix, mut r: [f64; 4]) -> [f64; 4] {
+pub(crate) fn clipped(b: &dyn PdfiumLibraryBindings, o: FPDF_PAGEOBJECT, to_page: &Matrix, mut r: [f64; 4]) -> [f64; 4] {
     let clip = unsafe { b.FPDFPageObj_GetClipPath(o) };
     if clip.is_null() {
         return r;
@@ -169,7 +169,7 @@ pub(crate) struct Picture {
 }
 
 /// Nombre de composantes d'un JPEG (segment SOF).
-fn jpeg_components(b: &[u8]) -> Option<u8> {
+pub(crate) fn jpeg_components(b: &[u8]) -> Option<u8> {
     let mut i = 2;
     loop {
         while *b.get(i)? != 0xFF {

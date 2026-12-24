@@ -1203,6 +1203,20 @@ EN = {
     "Rien n'a été modifié : le texte dépasserait le bas de la page. Raccourcissez-le.": "Nothing was changed: the text would run past the bottom of the page. Shorten it.",
     "Tout le paragraphe (remis en page)": "Whole paragraph (text reflows)",
     "Une seule ligne": "Single line",
+    "Aucun programme n'a pu ouvrir ce fichier Word.": "No program could open this Word file.",
+    "Ce fichier est ouvert dans un autre programme. Fermez-le, puis recommencez.": "This file is open in another program. Close it, then try again.",
+    "Document Word": "Word document",
+    "Document Word enregistré : « {name} ».": "Word document saved: “{name}”.",
+    "Export arrêté : aucun fichier n'a été écrit.": "Export stopped: no file was written.",
+    "Export vers Word désactivé par l'auteur": "Export to Word disabled by the author",
+    "Exporter les pages choisies vers Word": "Export selected pages to Word",
+    "Exporter vers Word": "Export to Word",
+    "L'auteur de ce document interdit la copie de son contenu, et donc son export vers Word.": "The author of this document does not allow copying its content, so it cannot be exported to Word.",
+    "L'export a été interrompu. Recommencez.": "The export was interrupted. Try again.",
+    "Le texte, les tableaux et les images deviennent modifiables dans Word. Les commentaires ne sont pas repris, et la mise en page peut légèrement changer.": "Text, tables and images become editable in Word. Comments are not included, and the layout may change slightly.",
+    "« {name} » est enregistré, mais ses pages sont des images : reconnaissez d'abord le texte du PDF pour pouvoir le modifier dans Word.": "“{name}” is saved, but its pages are images: recognize the text of the PDF first to be able to edit it in Word.",
+    "« {name} » est enregistré. Pages numérisées, restées en image : {count}. Reconnaissez d'abord leur texte pour pouvoir le modifier dans Word.": "“{name}” is saved. Scanned pages kept as images: {count}. Recognize their text first to be able to edit it in Word.",
+    "Ce fichier est trop gros pour être exporté vers Word (512 Mo au plus). Extrayez d'abord les pages voulues dans un nouveau fichier.": "This file is too large to export to Word (512 MB at most). Extract the pages you need into a new file first.",
 }
 
 

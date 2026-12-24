@@ -46,30 +46,30 @@ pub struct Found {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct R {
-    x0: f32,
-    y0: f32,
-    x1: f32,
-    y1: f32,
+pub(crate) struct R {
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
 }
 
 impl R {
-    fn w(&self) -> f32 {
+    pub fn w(&self) -> f32 {
         self.x1 - self.x0
     }
-    fn h(&self) -> f32 {
+    pub fn h(&self) -> f32 {
         self.y1 - self.y0
     }
-    fn mid(&self) -> (f32, f32) {
+    pub fn mid(&self) -> (f32, f32) {
         ((self.x0 + self.x1) / 2.0, (self.y0 + self.y1) / 2.0)
     }
-    fn holds(&self, (x, y): (f32, f32)) -> bool {
+    pub fn holds(&self, (x, y): (f32, f32)) -> bool {
         x > self.x0 && x < self.x1 && y > self.y0 && y < self.y1
     }
-    fn common(&self, o: &R) -> f32 {
+    pub fn common(&self, o: &R) -> f32 {
         (self.x1.min(o.x1) - self.x0.max(o.x0)).max(0.0) * (self.y1.min(o.y1) - self.y0.max(o.y0)).max(0.0)
     }
-    fn area(&self) -> f32 {
+    pub fn area(&self) -> f32 {
         self.w() * self.h()
     }
     /// Largeur partagée avec `o`.
@@ -80,10 +80,10 @@ impl R {
 
 /// Trait horizontal (`at` : y) ou vertical (`at` : x), de `a` à `b`.
 #[derive(Debug, Clone, Copy)]
-struct Line {
-    at: f32,
-    a: f32,
-    b: f32,
+pub(crate) struct Line {
+    pub at: f32,
+    pub a: f32,
+    pub b: f32,
 }
 
 impl Line {
@@ -259,12 +259,12 @@ impl Reader<'_> {
     }
 }
 
-fn bounds(p: &[(f32, f32)]) -> R {
+pub(crate) fn bounds(p: &[(f32, f32)]) -> R {
     p.iter().fold(R { x0: f32::MAX, y0: f32::MAX, x1: f32::MIN, y1: f32::MIN }, |r, &(x, y)| R { x0: r.x0.min(x), y0: r.y0.min(y), x1: r.x1.max(x), y1: r.y1.max(y) })
 }
 
 /// Réunit les traits alignés qui se touchent (bordures de cellules voisines, tirets).
-fn joined(mut l: Vec<Line>) -> Vec<Line> {
+pub(crate) fn joined(mut l: Vec<Line>) -> Vec<Line> {
     l.sort_by(|p, q| p.at.total_cmp(&q.at));
     let mut out: Vec<Line> = Vec::new();
     let mut i = 0;
@@ -519,7 +519,7 @@ fn is_signature(label: &str) -> bool {
 /* ------------------------------------------------------------------ cadres */
 
 /// Plus petits cadres fermés par les traits ; aucun si le dessin est trop serré pour un formulaire.
-fn cells(h: &[Line], v: &[Line]) -> Vec<R> {
+pub(crate) fn cells(h: &[Line], v: &[Line]) -> Vec<R> {
     let mut out = Vec::new();
     let mut steps = 0;
     for (ti, t) in h.iter().enumerate() {
@@ -553,7 +553,7 @@ fn cells(h: &[Line], v: &[Line]) -> Vec<R> {
 }
 
 /// Numéro du tableau de chaque cadre : ceux qui se touchent vont ensemble.
-fn tables(c: &[R]) -> Vec<usize> {
+pub(crate) fn tables(c: &[R]) -> Vec<usize> {
     let mut id: Vec<usize> = (0..c.len()).collect();
     fn root(id: &mut [usize], mut i: usize) -> usize {
         while id[i] != i {

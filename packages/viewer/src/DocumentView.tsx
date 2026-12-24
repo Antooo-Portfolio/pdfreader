@@ -19,6 +19,7 @@ import {
   Columns2,
   BookOpen,
   Bold,
+  FileType,
   FilePenLine,
   Undo2,
   ImageDown,
@@ -85,6 +86,7 @@ import { OcrDialog } from "./OcrDialog";
 import { RedactConfirmDialog, RedactSearchDialog } from "./RedactTools";
 import { LinkDialog } from "./LinkDialog";
 import { ExportImageDialog } from "./ExportImageDialog";
+import { ExportWordDialog } from "./ExportWordDialog";
 import { OrganizeView } from "./OrganizeView";
 import { ProtectDialog } from "./ProtectDialog";
 import { PageView } from "./PageView";
@@ -825,6 +827,7 @@ export function DocumentView({
   const [pageHistory, setPageHistory] = useState({ canUndo: false, canRedo: false });
   /** Boîte « Exporter en image » : pages choisies dans l'organisation, s'il y en a. */
   const [exportImage, setExportImage] = useState<{ chosen?: number[] } | null>(null);
+  const [exportWord, setExportWord] = useState<{ chosen?: number[] } | null>(null);
   const [protecting, setProtecting] = useState(false);
   const [compressing, setCompressing] = useState(false);
   const [cleaning, setCleaning] = useState(false);
@@ -2370,6 +2373,7 @@ export function DocumentView({
           onChanged={onPagesChanged}
           onOpenPath={onOpenPath}
           onExportImage={perms.copy ? (chosen) => setExportImage({ chosen }) : undefined}
+          onExportWord={perms.copy ? (chosen) => setExportWord({ chosen }) : undefined}
           onClose={(p) => {
             setOrganizing(false);
             if (p) requestAnimationFrame(() => jump(p));
@@ -2513,6 +2517,12 @@ export function DocumentView({
             icon={<LayoutGrid size={18} />}
             onPress={() => setOrganizing(true)}
             isDisabled={!canOrganize}
+          />
+          <IconButton
+            label={perms.copy ? t("Exporter vers Word") : t("Export vers Word désactivé par l'auteur")}
+            icon={<FileType size={18} />}
+            onPress={() => setExportWord({})}
+            isDisabled={!perms.copy}
           />
           <IconButton
             label={perms.copy ? t("Exporter en image") : t("Export en image désactivé par l'auteur")}
@@ -3448,6 +3458,7 @@ export function DocumentView({
       )}
       {protecting && <ProtectDialog engine={engine} info={info} onDone={onProtected} onClose={() => setProtecting(false)} />}
       {exportImage && <ExportImageDialog engine={engine} info={info} currentPage={page} chosen={exportImage.chosen} onClose={() => setExportImage(null)} />}
+      {exportWord && <ExportWordDialog engine={engine} info={info} currentPage={page} chosen={exportWord.chosen} onRecognize={canEditContent ? () => setOcring(true) : undefined} onClose={() => setExportWord(null)} />}
       {certPlace && (
         <CertSignDialog
           engine={engine}

@@ -23,6 +23,7 @@ import {
   ChevronLeft,
   ChevronRight,
   FileOutput,
+  FileType,
   FilePlus2,
   ImageDown,
   Redo2,
@@ -97,6 +98,7 @@ export function OrganizeView({
   onChanged,
   onOpenPath,
   onExportImage,
+  onExportWord,
   onClose,
 }: {
   engine: EngineClient;
@@ -111,6 +113,7 @@ export function OrganizeView({
   onOpenPath: (path: string) => void;
   /** Exporter les pages choisies en image (absent si l'auteur interdit la copie). */
   onExportImage?: (chosen: number[]) => void;
+  onExportWord?: (chosen: number[]) => void;
   /** Retour à la lecture, éventuellement sur une page (à partir de 1). */
   onClose: (page?: number) => void;
 }) {
@@ -518,6 +521,9 @@ export function OrganizeView({
           onPress={() => void extract()}
           isDisabled={!chosen.length || busy}
         />
+        {onExportWord && (
+          <IconButton label={t("Exporter les pages choisies vers Word")} icon={<FileType size={18} />} onPress={() => onExportWord(chosen)} isDisabled={!chosen.length || busy} />
+        )}
         {onExportImage && (
           <IconButton label={t("Exporter les pages choisies en image")} icon={<ImageDown size={18} />} onPress={() => onExportImage(chosen)} isDisabled={!chosen.length || busy} />
         )}
