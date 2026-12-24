@@ -1,8 +1,10 @@
-/** S15 : propriétés du document (lecture seule) — description, avancé, sécurité, polices. */
-import { Button, Dialog, locale, Spinner, t } from "@pdfreader/ui";
+/** S15 : propriétés du document — description (titre, auteur, sujet et mots-clés modifiables), avancé,
+ *  sécurité, polices. */
+import { Button, Dialog, locale, Spinner, t, TextField } from "@pdfreader/ui";
 import { useEffect, useState } from "react";
 import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
 import { parsePdfDate } from "./annot";
+import type { DocActions } from "./DocumentView";
 import type { DocInfo, DocProperties, EngineClient } from "./engine";
 
 const TAB = "focus-ring-inset -mb-px cursor-default border-b-2 border-transparent px-3 py-2 text-base text-muted data-hovered:text-fg data-selected:border-accent data-selected:text-fg";
@@ -65,7 +67,15 @@ function Rows({ rows }: { rows: [string, string][] }) {
   );
 }
 
-export function PropertiesDialog({ engine, info, onClose }: { engine: EngineClient; info: DocInfo; onClose: () => void }) {
+type Description = Pick<DocProperties, "title" | "author" | "subject" | "keywords">;
+const FIELDS = ["title", "author", "subject", "keywords"] as const;
+const MAX_LENGTH = 500;
+
+export function PropertiesDialog({ engine, info, actions, onClose }: { engine: EngineClient; info: DocInfo; actions: Pick<DocActions, "editDocument" | "isProtected"> | null; onClose: () => void }) {
+  /** Champs modifiés ; les autres montrent ce que contient le document. */
+  const [draft, setDraft] = useState<Partial<Description>>({});
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
   const [props, setProps] = useState<DocProperties | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -79,6 +89,28 @@ export function PropertiesDialog({ engine, info, onClose }: { engine: EngineClie
   const folder = info.path.slice(0, Math.max(0, info.path.length - info.name.length)).replace(/[\\/]$/, "");
   const yes = (b: boolean) => (b ? t("Oui") : t("Non"));
   const p = info.permissions;
+  const locked = !info.bookmarksEditable
+    ? t("Ce document est protégé par un mot de passe : retirez d'abord la protection (Protéger) pour changer ses propriétés.")
+    : !p.modify
+      ? t("L'auteur de ce document interdit d'en modifier le contenu.")
+      : !actions || actions.isProtected()
+        ? t("Vue protégée : activez la modification pour changer les propriétés.")
+        : null;
+  const changed = !!props && FIELDS.some((k) => draft[k] !== undefined && draft[k]?.trim() !== props[k]);
+  const names: Record<keyof Description, string> = { title: t("Titre"), author: t("Auteur"), subject: t("Sujet"), keywords: t("Mots-clés") };
+  const apply = async () => {
+    if (!props || !actions || !changed || busy) return;
+    setBusy(true);
+    setRefused(null);
+    try {
+      const { title, author, subject, keywords } = { ...props, ...draft };
+      await actions.editDocument({ kind: "describe", description: { title, author, subject, keywords } });
+      onClose();
+    } catch (e) {
+      setRefused(t("L'opération a échoué : {detail}", { detail: String(e) }));
+      setBusy(false);
+    }
+  };
   const allowed = (b: boolean) => (b ? t("Autorisé") : t("Interdit"));
 
   return (
@@ -87,11 +119,22 @@ export function PropertiesDialog({ engine, info, onClose }: { engine: EngineClie
       size="lg"
       isOpen
       onOpenChange={(o) => !o && onClose()}
-      footer={(close) => (
-        <Button variant="primary" onPress={close}>
-          {t("Fermer")}
-        </Button>
-      )}
+      footer={(close) =>
+        changed ? (
+          <>
+            <Button onPress={close} isDisabled={busy}>
+              {t("Annuler")}
+            </Button>
+            <Button variant="primary" onPress={() => void apply()} isPending={busy}>
+              {t("Appliquer")}
+            </Button>
+          </>
+        ) : (
+          <Button variant="primary" onPress={close}>
+            {t("Fermer")}
+          </Button>
+        )
+      }
     >
       {!props ? (
         <div className="flex items-center gap-2 py-6 text-muted" role="status">
@@ -113,21 +156,46 @@ export function PropertiesDialog({ engine, info, onClose }: { engine: EngineClie
               {t("Polices")}
             </Tab>
           </TabList>
-          <TabPanel id="description" className="outline-none">
+          <TabPanel id="description" className="flex flex-col gap-4 outline-none">
+            {!locked && (
+              <form
+                className="grid grid-cols-2 gap-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void apply();
+                }}
+              >
+                {FIELDS.map((k) => (
+                  <TextField
+                    key={k}
+                    label={names[k]}
+                    description={k === "keywords" ? t("Séparés par des virgules.") : undefined}
+                    value={draft[k] ?? props[k]}
+                    onChange={(v) => setDraft((d) => ({ ...d, [k]: v }))}
+                    maxLength={MAX_LENGTH}
+                    isDisabled={busy}
+                  />
+                ))}
+                <button type="submit" hidden aria-hidden tabIndex={-1} />
+              </form>
+            )}
+            {refused && (
+              <p role="alert" className="text-sm text-danger">
+                {refused}
+              </p>
+            )}
             <Rows
               rows={[
                 [t("Fichier"), info.name],
                 [t("Dossier"), folder],
-                [t("Titre"), props.title],
-                [t("Auteur"), props.author],
-                [t("Sujet"), props.subject],
-                [t("Mots-clés"), props.keywords],
+                ...(locked ? FIELDS.map((k): [string, string] => [names[k], props[k]]) : []),
                 [t("Créé le"), props.created ? longDate(props.created) : ""],
                 [t("Modifié le"), props.modified ? longDate(props.modified) : ""],
                 [t("Application"), props.creator],
                 [t("Producteur PDF"), props.producer],
               ]}
             />
+            {locked && <p className="text-sm text-muted">{locked}</p>}
           </TabPanel>
           <TabPanel id="advanced" className="outline-none">
             <Rows

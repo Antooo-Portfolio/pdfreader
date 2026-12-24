@@ -1,5 +1,5 @@
 import type { AppActions } from "./App";
-import { type Annot, type DocInfo, type EngineClient, type EngineRestart, isOpenError, type WordReport } from "./engine";
+import { type Annot, type DocInfo, type EngineClient, type EngineRestart, isOpenError, type PageOp, type WordReport } from "./engine";
 import { parseRange, subset } from "./prefs";
 import { matcher } from "./SearchPanel";
 import { selectionToPageRects } from "./selection";
@@ -98,6 +98,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2verify = await runPhase2Verify(engine, actions, path);
     steps.phase2replace = await runPhase2Replace(engine, actions, path);
     steps.phase2crop = await runPhase2Crop(engine, actions, path);
+    steps.phase2labels = await runPhase2Labels(engine, actions, path);
     steps.ok =
       m1 &&
       (steps.m2 as { ok: boolean }).ok &&
@@ -132,7 +133,8 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2replace as { ok: boolean }).ok &&
       (steps.phase2paragraph as { ok: boolean }).ok &&
       (steps.phase2word as { ok: boolean }).ok &&
-      (steps.phase2crop as { ok: boolean }).ok;
+      (steps.phase2crop as { ok: boolean }).ok &&
+      (steps.phase2labels as { ok: boolean }).ok;
   } catch (e) {
     steps.error = String(e);
     steps.ok = false;
@@ -758,7 +760,9 @@ async function runM3Reading(engine: EngineClient, actions: AppActions, path: str
     // Propriétés du document (Ctrl+D).
     key("d", { ctrlKey: true });
     const props = await waitFor(() => document.querySelector("[data-properties]"), 6000);
-    const desc = await waitFor(() => (props.textContent?.includes("Corpus PDFReader") ? props.textContent : null), 4000).catch(() => props.textContent ?? "");
+    // Titre, auteur… sont dans des champs modifiables.
+    const written = () => (props.textContent ?? "") + Array.from(props.querySelectorAll("input")).map((x) => ` ${x.value}`).join("");
+    const desc = await waitFor(() => (written().includes("Corpus PDFReader") ? written() : null), 4000).catch(written);
     const fontsTab = Array.from(props.querySelectorAll('[role="tab"]')).find((x) => x.textContent === "Polices") as HTMLElement | undefined;
     fontsTab?.click();
     const fonts = await waitFor(() => props.querySelector('[aria-label="Polices"]')?.querySelectorAll("li").length || null, 3000).catch(() => 0);
@@ -2167,6 +2171,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.crop = await runPhase2Crop(engine, actions, path, await engine.e2ePause());
       r.ok = (r.crop as { ok: boolean }).ok;
+    } else if (stage === "numeros") {
+      // Seulement les propriétés et les numéros de page.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.labels = await runPhase2Labels(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.labels as { ok: boolean }).ok;
     } else if (stage === "crash") {
       if (!first) throw new Error("aucun fichier passé en argument");
       const a = await waitFor(() => actions.doc());
@@ -3560,6 +3570,121 @@ async function runPhase2Replace(engine: EngineClient, actions: AppActions, path:
 }
 
 /** Rogner des pages : cadre tiré à la souris, marges au clavier, bords blancs, texte masqué, retour. */
+async function runPhase2Labels(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  const visible = <E extends HTMLElement>(css: string, root: ParentNode = document) => Array.from(root.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]") && !e.closest(".hidden"));
+  const dialog = () => visible("[data-numbering-dialog], [data-properties]")[0]?.closest<HTMLElement>('[role="dialog"]') ?? null;
+  const find = (label: string, root: ParentNode = document) => visible<HTMLButtonElement>("button", root).find((b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === label && !b.disabled);
+  const click = async (label: string, root = () => document as ParentNode | null) => (await waitFor(() => find(label, root() ?? document), 6000)).click();
+  const field = (label: string) => Array.from(dialog()?.querySelectorAll("input") ?? []).find((i) => Array.from(i.labels ?? []).some((l) => l.textContent?.trim() === label)) ?? null;
+  const type = async (label: string, v: string) => {
+    const el = await waitFor(() => field(label), 3000);
+    el.focus();
+    setNativeValue(el, v);
+    el.blur();
+    await sleep(60);
+  };
+  let step = "documents";
+  try {
+    const work = dir + "a-numeroter.pdf";
+    await engine.combine([dir + "01-texte-10p.pdf"], work, { size: { kind: "a4" }, margin: 0 });
+    const doc = await actions.openPath(work);
+    if (!doc) throw new Error("document introuvable");
+    const d = await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
+    const info = () => actions.openDocs().find((x) => x.id === doc.id);
+    const labels = () => info()?.labels?.join(" ") ?? "aucun";
+    const is = (want: string) => waitFor(() => (labels() === want ? true : null), 8000).catch(() => false);
+    checks.none = labels() === "aucun";
+
+    step = "propriétés";
+    const open = async () => {
+      actions.setPropertiesOpen(true);
+      await waitFor(() => field("Titre"), 6000);
+    };
+    await open();
+    checks.untouched = !!find("Fermer", dialog()!) && !find("Appliquer", dialog()!);
+    await type("Titre", "Rapport d'été <2026>");
+    await type("Mots-clés", "bail, loyer");
+    await sleep(pauseMs);
+    await click("Appliquer", dialog);
+    await waitFor(() => (!dialog() && info()?.title === "Rapport d'été <2026>" ? true : null), 8000);
+    const p = await engine.properties(doc.id);
+    r.described = { title: p.title, keywords: p.keywords };
+    checks.described = p.keywords === "bail, loyer" && !!info()?.dirty;
+
+    step = "numéroter";
+    await click("Organiser les pages");
+    const organize = () => visible("[data-organize]")[0] ?? null;
+    await waitFor(() => (organize()?.querySelectorAll("[role='row']").length === 10 ? true : null), 6000);
+    await click("Numéroter les pages", organize);
+    await waitFor(dialog, 4000);
+    checks.whole = field("Pages à numéroter")?.value === "1-10";
+    await type("Pages à numéroter", "1-3");
+    checks.sample = dialog()?.querySelector("[data-numbering-sample]")?.textContent === "Aperçu : i, ii, iii";
+    await sleep(pauseMs);
+    await click("Numéroter", dialog);
+    checks.numbered = !!(await is("i ii iii 1 2 3 4 5 6 7")) && !dialog();
+    const cells = () => Array.from(organize()?.querySelectorAll("[data-page-label]") ?? []).map((e) => e.textContent);
+    checks.grid = cells()[1] === "ii (2)" && cells()[3] === "1 (4)";
+    await sleep(pauseMs);
+
+    step = "annuler et rétablir";
+    await click("Annuler", organize);
+    const undone = !!(await is("aucun"));
+    await click("Rétablir", organize);
+    checks.undo = undone && !!(await is("i ii iii 1 2 3 4 5 6 7"));
+    await click("Terminer", organize);
+    // La notification des propriétés est encore là : son bouton n'annule pas la numérotation, faite depuis.
+    const notices = () => document.querySelector<HTMLElement>('[aria-label="Notifications"]');
+    find("Annuler", notices() ?? document.createElement("div"))?.click();
+    checks.notice = !!(await waitFor(() => (notices()?.textContent?.includes("encore été modifié depuis") ? true : null), 3000).catch(() => false)) && labels() === "i ii iii 1 2 3 4 5 6 7";
+
+    step = "aller à un numéro";
+    const box = () => visible<HTMLInputElement>('input[aria-label^="Numéro de page affiché"]')[0];
+    const goTo = async (v: string, page: number) => {
+      const el = await waitFor(box, 4000);
+      el.focus();
+      setNativeValue(el, v);
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      return !!(await waitFor(() => (d.currentPage() === page ? true : null), 4000).catch(() => false));
+    };
+    // « 2 » désigne la page numérotée 2, pas la deuxième ; « 10 » n'est pas un numéro : dixième page.
+    checks.goto = (await goTo("2", 5)) && (await goTo("III", 3)) && (await goTo("10", 10)) && (await goTo("ii", 2));
+    await sleep(150);
+    checks.box = box()?.value === "ii";
+    const el = box()!;
+    el.focus();
+    setNativeValue(el, "zz");
+    el.blur();
+    await sleep(150);
+    checks.unknown = box()?.value === "ii" && d.currentPage() === 2;
+    d.openPanel("thumbnails");
+    checks.thumbs = !!(await waitFor(() => document.querySelector('[data-thumb="2"][aria-label="Page ii (2 sur 10)"]'), 4000).catch(() => null));
+    await sleep(pauseMs);
+
+    step = "enregistrer et rouvrir";
+    checks.saved = (await actions.save(doc.id)) === true;
+    await actions.closeDoc(doc.id);
+    const again = await engine.open(work);
+    const kept = await engine.properties(again.id);
+    checks.reopened = again.labels?.join(" ") === "i ii iii 1 2 3 4 5 6 7" && kept.title === "Rapport d'été <2026>" && kept.keywords === "bail, loyer";
+
+    step = "les numéros suivent les pages";
+    const after = async (op: PageOp) => (await engine.pages(again.id, op)).info.labels?.join(" ") ?? "aucun";
+    r.follow = [await after({ kind: "delete", pages: [0] }), await after({ kind: "undo" }), await after({ kind: "move", pages: [0], before: 10 })];
+    checks.follow = (r.follow as string[]).join("|") === "i ii 1 2 3 4 5 6 7|i ii iii 1 2 3 4 5 6 7|i ii 1 2 3 4 5 6 7 iii";
+    checks.reset = (await engine.editDocument(again.id, { kind: "number", numbering: null })).info.labels === null;
+    engine.close(again.id);
+  } catch (e) {
+    r.error = `${step} : ${String(e)}`;
+  }
+  r.checks = checks;
+  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 17;
+  return r;
+}
+
 async function runPhase2Crop(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
   const r: Record<string, unknown> = {};
   const checks: Record<string, boolean> = {};

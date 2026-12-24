@@ -116,6 +116,7 @@ export const tauriEngine: EngineClient = {
   formDetect: (doc, page, bases, choice) => invoke("doc_form_detect", { doc, page, bases, choice }),
   compare: (old, other) => invoke("doc_compare", { doc: old, other }),
   compareLook: (old, other, oldPage, newPage) => invoke("doc_compare_look", { doc: old, other, old: oldPage, new: newPage }),
+  editDocument: (doc, op) => invoke("doc_edit_document", { doc, op }),
   editLink: (doc, op) => invoke("doc_edit_link", { doc, op }),
   clean: (doc, options, path) => invoke("doc_clean", { doc, options, path }),
   exportText: (doc, pages, path) => invoke("doc_export_text", { doc, pages, path }),

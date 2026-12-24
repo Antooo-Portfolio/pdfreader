@@ -601,6 +601,12 @@ async fn doc_edit_link(doc: u32, op: pdfreader_engine::links::LinkOp, engine: St
     engine.ask(Request::EditLink { doc, op }).await
 }
 
+/// Propriétés du document (titre, auteur…) ou numéros des pages.
+#[tauri::command]
+async fn doc_edit_document(doc: u32, op: protocol::DocOp, engine: State<'_, Engine>) -> Result<Value, String> {
+    engine.ask(Request::EditDocument { doc, op }).await
+}
+
 /// Images d'une page : liste, ajout, placement, rotation, remplacement, suppression.
 #[tauri::command]
 async fn doc_page_images(doc: u32, page: i32, op: Option<pdfreader_engine::pageimages::ImageOp>, engine: State<'_, Engine>) -> Result<Value, String> {
@@ -1269,6 +1275,7 @@ fn main() {
             doc_ocr,
             doc_redact,
             doc_edit_link,
+            doc_edit_document,
             doc_page_images,
             doc_form_edit,
             doc_form_detect,

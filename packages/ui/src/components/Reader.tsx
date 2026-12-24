@@ -4,7 +4,7 @@ import { CaseSensitive, ChevronDown, ChevronUp, MessageSquare, Minus, Plus, Undo
 import { type PointerEvent, type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import { Group, Heading, Input, Button as RACButton, SearchField as RACSearchField, Tab, TabList, TabPanel, Tabs } from "react-aria-components";
 import { Button, IconButton, ToolButton } from "./Button";
-import { NumberField } from "./Fields";
+import { NumberField, TextField } from "./Fields";
 import { Menu, MenuItem, MenuSeparator, MenuTrigger } from "./Overlays";
 
 /* ---------------------------- Zoom ---------------------------- */
@@ -56,21 +56,63 @@ export function ZoomControl({ value, onChange, onFit, fit }: { value: number; on
 
 /* ---------------------------- Navigation de pages ---------------------------- */
 
-export function PageNavigator({ page, total, onChange }: { page: number; total: number; onChange: (p: number) => void }) {
+/** Page (à partir de 1) d'une saisie : numéro affiché d'abord (« iii », « A-2 »), sinon rang dans le document. */
+export function pageOfLabel(text: string, labels: readonly string[]): number | null {
+  const q = text.trim();
+  if (!q) return null;
+  const same = labels.indexOf(q);
+  const i = same >= 0 ? same : labels.findIndex((l) => l.trim().toLowerCase() === q.toLowerCase());
+  if (i >= 0) return i + 1;
+  const n = /^\d+$/.test(q) ? Number(q) : 0;
+  return n >= 1 && n <= labels.length ? n : null;
+}
+
+/** Champ des documents qui ont leurs propres numéros (i, ii, 1, 2…). */
+function LabelField({ page, labels, onChange }: { page: number; labels: readonly string[]; onChange: (p: number) => void }) {
+  const shown = labels[page - 1] ?? "";
+  const [text, setText] = useState(shown);
+  useEffect(() => setText(shown), [shown, page]);
+  const commit = () => {
+    if (text === shown) return;
+    const to = pageOfLabel(text, labels);
+    if (to !== null && to !== page) onChange(to);
+    else setText(shown);
+  };
+  return (
+    <TextField
+      aria-label={t("Numéro de page affiché, page {page} sur {total}", { page, total: labels.length })}
+      size="sm"
+      value={text}
+      onChange={setText}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") commit();
+        else if (e.key === "Escape") setText(shown);
+      }}
+      className="w-20"
+    />
+  );
+}
+
+export function PageNavigator({ page, total, labels, onChange }: { page: number; total: number; /** Numéros affichés, s'ils ne sont pas 1, 2, 3… */ labels?: readonly string[] | null; onChange: (p: number) => void }) {
   return (
     <Group aria-label={t("Navigation dans les pages")} className="flex items-center gap-1">
       <IconButton label={t("Page précédente")} shortcut="Ctrl+PageUp" icon={<ChevronUp size={18} />} isDisabled={page <= 1} onPress={() => onChange(page - 1)} />
-      <NumberField
-        aria-label={t("Numéro de page, sur {total}", { total })}
-        value={page}
-        onChange={(v) => !Number.isNaN(v) && onChange(Math.min(total, Math.max(1, v)))}
-        minValue={1}
-        maxValue={total}
-        hideStepper
-        className="w-14"
-      />
-      <span className="text-sm text-muted tabular-nums" aria-hidden>
-        {t("sur {total}", { total })}
+      {labels ? (
+        <LabelField page={page} labels={labels} onChange={onChange} />
+      ) : (
+        <NumberField
+          aria-label={t("Numéro de page, sur {total}", { total })}
+          value={page}
+          onChange={(v) => !Number.isNaN(v) && onChange(Math.min(total, Math.max(1, v)))}
+          minValue={1}
+          maxValue={total}
+          hideStepper
+          className="w-14"
+        />
+      )}
+      <span className="text-sm whitespace-nowrap text-muted tabular-nums" aria-hidden>
+        {labels ? t("({page} sur {total})", { page, total }) : t("sur {total}", { total })}
       </span>
       <IconButton label={t("Page suivante")} shortcut="Ctrl+PageDown" icon={<ChevronDown size={18} />} isDisabled={page >= total} onPress={() => onChange(page + 1)} />
     </Group>

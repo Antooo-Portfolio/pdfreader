@@ -76,7 +76,7 @@ import { FieldPropsDialog, FORM_KINDS, FormBar, useFormEditor } from "./FormEdit
 import { CommentsPanel } from "./CommentsPanel";
 import { CertSignDialog, type SignPlace } from "./CertSignDialog";
 import { SignatureDialog } from "./FillTools";
-import type { DocInfo, SignatureReport, FormFieldKind, LinkTarget, PdfRect, FontFamily, ImageKey, ImageOp, PageImage, SaveResult, TextBlock, TextEditResult, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, Attachment, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, ZoomMode } from "./engine";
+import type { DocInfo, DocOp, SignatureReport, FormFieldKind, LinkTarget, PdfRect, FontFamily, ImageKey, ImageOp, PageImage, SaveResult, TextBlock, TextEditResult, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, Attachment, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, ZoomMode } from "./engine";
 import { PT_TO_CSS } from "./engine";
 import { clampZoom, computeLayout, type DocLayout, fitZoom, groupRows, isContinuous, isSpread, PAGE_GAP, rotateBox, rowAt, unrotatePoint } from "./layout";
 import { CompressDialog } from "./CompressDialog";
@@ -206,6 +206,8 @@ export interface DocActions {
   reading: () => number | null;
   /** Vue protégée active. */
   isProtected: () => boolean;
+  /** Propriétés ou numéros de pages ; lève l'erreur du moteur. */
+  editDocument: (op: DocOp) => Promise<void>;
   enableEditing: () => void;
   createShape: (page: number, kind: ShapeKind, points: [number, number][], fill: boolean) => Promise<string | null>;
   placeStamp: (page: number, x: number, y: number, preset: StampPreset, withDate: boolean) => Promise<string | null>;
@@ -1511,6 +1513,41 @@ export function DocumentView({
     }
   }, [engine, info.id, onPagesChanged]);
   const undoTextRef = useRef(undoTextEdit);
+  const editsRef = useRef(doc.edits);
+  editsRef.current = doc.edits;
+  /** Bouton « Annuler » d'une notification : elle peut rester affichée pendant d'autres modifications,
+   *  il ne doit alors pas annuler la plus récente à la place de la sienne. */
+  const undoAction = useCallback(
+    (canUndo: boolean) => {
+      if (!canUndo) return undefined;
+      let at: number | null = null;
+      // Le nombre de modifications tient compte de celle-ci une fois l'écran à jour.
+      window.setTimeout(() => (at = editsRef.current), 250);
+      return {
+        label: t("Annuler"),
+        onAction: () => {
+          if (at === null || at === editsRef.current) void undoTextRef.current();
+          else toast({ tone: "info", message: t("Le document a encore été modifié depuis. Pour revenir en arrière étape par étape, ouvrez Organiser les pages et utilisez Annuler.") });
+        },
+      };
+    },
+    [toast],
+  );
+  const editDocument = useCallback(
+    async (op: DocOp) => {
+      const r = await engine.editDocument(info.id, op);
+      onPagesChanged(r.info);
+      setPageHistory({ canUndo: r.canUndo, canRedo: r.canRedo });
+      setTextUndo(r.canUndo);
+      if (op.kind === "describe")
+        toast({
+          tone: "success",
+          message: t("Propriétés modifiées. Enregistrez le document pour les garder."),
+          action: undoAction(r.canUndo),
+        });
+    },
+    [engine, info.id, onPagesChanged, toast, undoAction],
+  );
 
   // ------------------------------------------------------------ images de la page
   const [pageImages, setPageImagesState] = useState<Map<number, PageImage[]>>(() => new Map());
@@ -1564,7 +1601,7 @@ export function DocumentView({
           setImgSel(r.selected === null ? null : { page: job.page, index: r.selected });
           setPageHistory({ canUndo: r.canUndo, canRedo: r.canRedo });
           setTextUndo(r.canUndo);
-          if (message) toast({ tone: "success", message, action: r.canUndo ? { label: t("Annuler"), onAction: () => void undoTextRef.current() } : undefined });
+          if (message) toast({ tone: "success", message, action: undoAction(r.canUndo) });
         } catch (e) {
           const m = String(e);
           toast({
@@ -1590,7 +1627,7 @@ export function DocumentView({
       });
       return imgQueue.current;
     },
-    [engine, info.id, onPagesChanged, toast],
+    [engine, info.id, onPagesChanged, toast, undoAction],
   );
   const imageAt = (page: number, index: number) => imagesRef.current.get(page)?.[index];
   const keyOf = ({ group, matrix, nth }: PageImage): ImageKey => ({ group, matrix, nth });
@@ -1697,7 +1734,7 @@ export function DocumentView({
     info,
     active: tool === "form",
     rotation,
-    notify: (tone, message, undoable) => toast({ tone, message, action: undoable ? { label: t("Annuler"), onAction: () => void undoTextRef.current() } : undefined }),
+    notify: (tone, message, undoable) => toast({ tone, message, action: undoAction(undoable) }),
     onChanged: onPagesChanged,
     onHistory: (canUndo, canRedo) => {
       setPageHistory({ canUndo, canRedo });
@@ -1754,7 +1791,7 @@ export function DocumentView({
         toast({
           tone: "success",
           message: target === null ? t("Lien supprimé.") : d.existing ? t("Lien modifié.") : t("Lien créé."),
-          action: r.canUndo ? { label: t("Annuler"), onAction: () => void undoTextRef.current() } : undefined,
+          action: undoAction(r.canUndo),
         });
       } catch (e) {
         const m = String(e);
@@ -1777,7 +1814,7 @@ export function DocumentView({
         setLinkBusy(false);
       }
     },
-    [engine, info.id, linkDraft, onPagesChanged, toast],
+    [engine, info.id, linkDraft, onPagesChanged, toast, undoAction],
   );
 
   // ------------------------------------------------------------ caviarder
@@ -1817,7 +1854,7 @@ export function DocumentView({
       toast({
         tone: "success",
         message: zones === 1 ? t("Caviardage appliqué. Enregistrez pour qu'il soit définitif.") : t("Caviardage appliqué à {zones} zones. Enregistrez pour qu'il soit définitif.", { zones }),
-        action: r.canUndo ? { label: t("Annuler"), onAction: () => void undoTextRef.current() } : undefined,
+        action: undoAction(r.canUndo),
       });
     } catch (e) {
       const m = String(e);
@@ -1833,7 +1870,7 @@ export function DocumentView({
     } finally {
       setRedactBusy(false);
     }
-  }, [engine, info.id, redactMarks, markCount, onPagesChanged, toast]);
+  }, [engine, info.id, redactMarks, markCount, onPagesChanged, toast, undoAction]);
   undoTextRef.current = undoTextEdit;
 
   const placeRef = useRef<(p: number, x: number, y: number) => void>(() => undefined);
@@ -2076,6 +2113,7 @@ export function DocumentView({
       stopReading,
       reading: () => speechRef.current?.page ?? null,
       isProtected: () => protectedRef.current,
+      editDocument,
       enableEditing: () => setProtectedOn(false),
       createShape: (p, kind, points, fill) => createShape(p, points, kind, fill),
       placeStamp: (p, x, y, preset, dated) => placeStamp(p, x, y, preset, dated),
@@ -2623,7 +2661,7 @@ export function DocumentView({
           <ToolbarSeparator />
           <IconButton label={t("Vue précédente")} shortcut="Alt+←" icon={<ArrowLeft size={18} />} onPress={goBack} isDisabled={historyLen[0] === 0} />
           <IconButton label={t("Vue suivante")} shortcut="Alt+→" icon={<ArrowRight size={18} />} onPress={goForward} isDisabled={historyLen[1] === 0} />
-          <PageNavigator page={page} total={info.pageCount} onChange={(p) => jump(p)} />
+          <PageNavigator page={page} total={info.pageCount} labels={info.labels} onChange={(p) => jump(p)} />
           <ToolbarSeparator />
           <ZoomControl value={Math.round(zoom * 100)} onChange={(v) => zoomTo(v / 100)} onFit={fit} fit={zoomMode === "custom" ? null : zoomMode} />
           <MenuTrigger>
@@ -3296,7 +3334,7 @@ export function DocumentView({
               )}
             >
               <IconButton label={t("Vue précédente")} shortcut="Alt+←" icon={<ArrowLeft size={18} />} onPress={goBack} isDisabled={historyLen[0] === 0} />
-              <PageNavigator page={page} total={info.pageCount} onChange={(p) => jump(p)} />
+              <PageNavigator page={page} total={info.pageCount} labels={info.labels} onChange={(p) => jump(p)} />
               {!fullscreen && <ZoomControl value={Math.round(zoom * 100)} onChange={(v) => zoomTo(v / 100)} onFit={fit} fit={zoomMode === "custom" ? null : zoomMode} />}
               <ToolbarSeparator />
               <IconButton
@@ -3438,7 +3476,7 @@ export function DocumentView({
             setPageHistory({ canUndo: r.canUndo, canRedo: r.canRedo });
             setTextUndo(r.canUndo);
             if (words > 0) setScannedClosed(true);
-            toast({ tone: words > 0 ? "success" : "info", message, action: r.canUndo ? { label: t("Annuler"), onAction: () => void undoTextRef.current() } : undefined });
+            toast({ tone: words > 0 ? "success" : "info", message, action: undoAction(r.canUndo) });
           }}
           onClose={() => setOcring(false)}
         />
@@ -3451,7 +3489,7 @@ export function DocumentView({
             if (r.info) onPagesChanged(r.info);
             setPageHistory({ canUndo: r.canUndo, canRedo: r.canRedo });
             setTextUndo(r.canUndo);
-            toast({ tone: "success", message, action: r.canUndo ? { label: t("Annuler"), onAction: () => void undoTextRef.current() } : undefined });
+            toast({ tone: "success", message, action: undoAction(r.canUndo) });
           }}
           onClose={() => setStamping(false)}
         />

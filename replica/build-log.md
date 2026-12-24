@@ -1706,3 +1706,24 @@ dit et renvoie vers Caviarder).
 
 Vérifié : 6 tests du moteur, une nouvelle partie du scénario (`--stage rogner`), captures de la boîte.
 Vérification complète verte : 137 tests, scénario de 33 parties trois fois.
+
+## Phase 2 — propriétés et numéros de page (2026-12-24)
+
+Branche `phase2-proprietes`, créée à partir de `phase2-rogner` (pas encore fusionnée).
+
+- « Propriétés du document » (Ctrl+D) : titre, auteur, sujet et mots-clés se modifient (`metadata.rs`). Ils sont écrits
+  dans /Info et, quand le document en a, dans les métadonnées XMP, sans toucher au reste (marque PDF/A, historique).
+- « Organiser les pages » → « Numéroter les pages » (`labels.rs`) : i, ii, iii pour les pages de garde puis 1, 2, 3,
+  lettres, préfixe, premier numéro, retour à 1, 2, 3… Rien n'est imprimé sur les pages.
+- Les documents déjà numérotés ainsi affichent enfin leurs numéros dans la barre d'outils, les vignettes et
+  « Organiser les pages ». Taper « iii » ou « A-2 » va à cette page ; un nombre qui n'est pas un numéro reste un rang.
+- Pages supprimées, déplacées ou insérées : chaque suite garde ses pages et se renumérote à la file.
+
+Corrigé en route : le bouton « Annuler » d'une notification restée affichée annulait la dernière modification, même
+si elle n'était pas la sienne. Il le dit maintenant au lieu d'annuler autre chose.
+
+Limites : les plages de pages (imprimer, extraire, rogner…) se donnent toujours en rangs, rappelés entre parenthèses ;
+document protégé par un mot de passe : retirer d'abord la protection.
+
+Vérifié : 7 tests du moteur, une nouvelle partie du scénario (`--stage numeros`), captures des boîtes, fichier relu
+par pypdf et pikepdf. Vérification complète verte : 144 tests, scénario de 34 parties trois fois.

@@ -58,7 +58,7 @@ export interface AppActions {
   save(id: number, asPath?: string): Promise<boolean>;
   closeDoc(id: number): Promise<void>;
   activeId(): number | null;
-  openDocs(): { id: number; dirty: boolean; generation: number; path: string; pages: [number, number][] }[];
+  openDocs(): { id: number; dirty: boolean; generation: number; path: string; title: string | null; pages: [number, number][]; labels: string[] | null }[];
   setImmersive(mode: Immersive): void;
   immersive(): Immersive;
   /** Boîte Propriétés du document actif : ouverte ou fermée. */
@@ -581,7 +581,7 @@ export function App({ engine }: { engine: EngineClient }) {
           save,
           closeDoc: async (id) => reallyClose(id),
           activeId: () => Number(activeRef.current) || null,
-          openDocs: () => docsRef.current.map((d) => ({ id: d.info.id, dirty: d.dirty, generation: d.info.generation, path: d.info.path, pages: d.info.pages })),
+          openDocs: () => docsRef.current.map((d) => ({ id: d.info.id, dirty: d.dirty, generation: d.info.generation, path: d.info.path, title: d.info.title ?? null, pages: d.info.pages, labels: d.info.labels })),
           setImmersive,
           immersive: () => immersiveRef.current,
           setPropertiesOpen: (open) => setPropertiesFor(open ? Number(activeRef.current) || null : null),
@@ -771,7 +771,7 @@ export function App({ engine }: { engine: EngineClient }) {
       {propertiesFor !== null &&
         (() => {
           const d = docs.find((x) => x.info.id === propertiesFor);
-          return d ? <PropertiesDialog engine={engine} info={d.info} onClose={() => setPropertiesFor(null)} /> : null;
+          return d ? <PropertiesDialog engine={engine} info={d.info} actions={docActions.current.get(d.info.id) ?? null} onClose={() => setPropertiesFor(null)} /> : null;
         })()}
       {prefsOpen && (
         <PreferencesDialog
