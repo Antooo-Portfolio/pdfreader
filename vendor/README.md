@@ -5,3 +5,4 @@
 - `pdfium-render/` : copie de pdfium-render 0.9.5 (MIT OR Apache-2.0) avec un seul correctif :
   `PdfDocument::save_to_writer_with_flags()` pour la sauvegarde incrémentale (`FPDF_INCREMENTAL`),
   absente de l'API publique. À proposer en amont, puis supprimer cette copie.
+  Des accès aux poignées internes ont aussi été rendus publics (`raw_handle()`, `text_page_handle()`).

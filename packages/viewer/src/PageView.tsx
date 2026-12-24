@@ -6,7 +6,8 @@ import { AnnotLayer, NoteEditor } from "./AnnotTools";
 import { FormLayer, TextDraft } from "./FillTools";
 import { type FormEditor, FormFieldsLayer } from "./FormEditor";
 import { PageImagesLayer } from "./PageImagesLayer";
-import { type Annot, type Box, type PdfRect, type ShapeKind, type Field, type FieldInput, type EngineClient, type LinkAction, type PageImage, type PageLink, PT_TO_CSS, type Rotation, TILE, type TextBlock, type TextLine, type TextWord, thumbScale } from "./engine";
+import { type Annot, type Box, type PdfRect, type ShapeKind, type Field, type FieldInput, type EngineClient, type LinkAction, type PageImage, type PageLink, PT_TO_CSS, type Reading, type Rotation, TILE, type TextBlock, type TextLine, type TextWord, thumbScale } from "./engine";
+import { ReadingLayer } from "./ReadingLayer";
 import { type PageBox, rotateBox, rotationTransform } from "./layout";
 
 const measureCtx = typeof document !== "undefined" ? document.createElement("canvas").getContext("2d") : null;
@@ -85,6 +86,9 @@ interface Props {
   onCloseEditor: () => void;
 }
 
+/** Lectures déjà faites, gardées aussi longtemps que la couche de mots de la page. */
+const readings = new WeakMap<TextWord[][], Reading | null>();
+
 /** Une page : aperçu basse résolution, tuiles WebP rendues par le moteur, résultats de
  *  recherche, couche de texte DOM (sélection, copier, lecteurs d'écran) et liens. La rotation de
  *  la vue tourne le tout d'un bloc. */
@@ -122,6 +126,24 @@ export const PageView = memo(function PageView(p: Props) {
       alive = false;
     };
   }, [active, lines, engine, docId, index, textKey, textCache]);
+
+  // Lecture par les balises, pour les lecteurs d'écran : demandée après la couche de mots.
+  const [reading, setReading] = useState<Reading | null | undefined>(() => (lines ? readings.get(lines) : undefined));
+  useEffect(() => {
+    if (!active || !lines) return;
+    const known = readings.get(lines);
+    setReading(known);
+    if (known !== undefined) return;
+    let alive = true;
+    const keep = (r: Reading | null) => {
+      readings.set(lines, r);
+      if (alive) setReading(r);
+    };
+    engine.reading(docId, index).then(keep, () => keep(null));
+    return () => {
+      alive = false;
+    };
+  }, [active, lines, engine, docId, index]);
 
   useEffect(() => {
     if (!active || links) return;
@@ -218,6 +240,7 @@ export const PageView = memo(function PageView(p: Props) {
         {tileLayer(shownVersion, false)}
         {shownVersion !== version && tileLayer(version, true)}
         {p.hits && <Hits hits={p.hits} current={p.currentHit} k={k} />}
+        {active && lines && reading !== undefined && <ReadingLayer lines={lines} reading={reading} k={k} />}
         {active && lines && <TextLayer lines={lines} k={k} />}
         {active && links && links.length > 0 && <Links links={links} k={k} onLink={p.onLink} />}
         {active && p.tool !== "form" && p.fields && p.fields.length > 0 && (
@@ -390,7 +413,7 @@ function TextLayer({ lines, k }: { lines: TextWord[][]; k: number }) {
     return out;
   }, [lines, k]);
   return (
-    <div className="pdf-text-layer absolute inset-0 select-text">
+    <div aria-hidden className="pdf-text-layer absolute inset-0 select-text">
       {words.map((w) => (
         <span key={w.key}>
           <span

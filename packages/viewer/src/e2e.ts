@@ -3,6 +3,7 @@ import { type Annot, type DocInfo, type EngineClient, type EngineRestart, isOpen
 import { parseRange, subset } from "./prefs";
 import { matcher } from "./SearchPanel";
 import { selectionToPageRects } from "./selection";
+import { readingPassages } from "./speech";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -85,6 +86,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2ocr = await runPhase2Ocr(engine, actions, path);
     steps.phase2redact = await runPhase2Redact(engine, actions, path);
     steps.phase2clean = await runPhase2Clean(engine, actions, path);
+    steps.phase2reading = await runPhase2Reading(engine, actions, path);
     steps.phase2links = await runPhase2Links(engine, actions, path);
     steps.phase2pageimages = await runPhase2PageImages(engine, actions, path);
     steps.phase2forms = await runPhase2Forms(engine, actions, path);
@@ -116,6 +118,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2ocr as { ok: boolean }).ok &&
       (steps.phase2redact as { ok: boolean }).ok &&
       (steps.phase2clean as { ok: boolean }).ok &&
+      (steps.phase2reading as { ok: boolean }).ok &&
       (steps.phase2links as { ok: boolean }).ok &&
       (steps.phase2pageimages as { ok: boolean }).ok &&
       (steps.phase2forms as { ok: boolean }).ok &&
@@ -1919,6 +1922,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       const stamps = await runPhase2Stamps(engine, actions, path, await engine.e2ePause());
       const clean = await runPhase2Clean(engine, actions, path);
       Object.assign(r, { stamps, clean, ok: stamps.ok === true && clean.ok === true });
+    } else if (stage === "lecture") {
+      // Seulement la lecture par les balises.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.reading = await runPhase2Reading(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.reading as { ok: boolean }).ok;
     } else if (stage === "crash") {
       if (!first) throw new Error("aucun fichier passé en argument");
       const a = await waitFor(() => actions.doc());
@@ -2467,6 +2476,98 @@ async function runPhase2Clean(engine: EngineClient, actions: AppActions, path: s
   }
   r.checks = checks;
   r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length === 4;
+  return r;
+}
+
+/** Phase 2, lecture par les balises : ce qu'un lecteur d'écran trouve dans la page d'un document
+ *  balisé (titres, listes, tableau, image décrite, langue, ordre), les passages de la lecture à voix
+ *  haute, les lignes d'un document sans balises, et une sélection sur deux pages. */
+async function runPhase2Reading(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  const layer = (kind: string, page = 0) => Array.from(document.querySelectorAll<HTMLElement>(`[data-page-index="${page}"] [data-reading="${kind}"]`)).find((e) => !e.closest("[hidden]"));
+  let step = "début";
+  try {
+    step = "document balisé";
+    const doc = await actions.openPath(dir + "balise.pdf");
+    if (!doc) throw new Error("balise.pdf introuvable");
+    await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
+    const tags = await waitFor(() => layer("tags"), 8000);
+    const texts = (sel: string) => Array.from(tags.querySelectorAll<HTMLElement>(sel)).map((e) => (e.textContent ?? "").trim());
+    const heads = Array.from(tags.querySelectorAll<HTMLElement>('[role="heading"]')).map((e) => `${e.getAttribute("aria-level")} ${e.textContent}`);
+    const all = tags.textContent ?? "";
+    const place = (t: string) => Array.from(tags.querySelectorAll<HTMLElement>('[role="paragraph"]')).find((e) => e.textContent?.startsWith(t))?.getBoundingClientRect();
+    r.tagged = {
+      lang: tags.lang,
+      heads,
+      items: tags.querySelectorAll('[role="list"] > [role="listitem"]').length,
+      headers: texts('[role="table"] [role="columnheader"]'),
+      rowHeaders: texts('[role="table"] [role="rowheader"]'),
+      span: tags.querySelector('[role="cell"][aria-colspan]')?.getAttribute("aria-colspan"),
+      image: tags.querySelector('[role="img"]')?.getAttribute("aria-label"),
+      english: tags.querySelector<HTMLElement>('[lang="en"]')?.textContent,
+      wordsHidden: tags.parentElement?.querySelector(".pdf-text-layer")?.getAttribute("aria-hidden"),
+    };
+    const t = r.tagged as Record<string, unknown>;
+    checks.tagged =
+      t.lang === "fr" &&
+      heads.join("|") === "1 Rapport annuel|2 Deux colonnes|2 Liste|2 Tableau|2 Image" &&
+      t.items === 5 &&
+      (t.headers as string[]).join() === "Ville,Habitants" &&
+      (t.rowHeaders as string[]).join() === "Lyon" &&
+      t.span === "2" &&
+      t.image === "Courbe des ventes en hausse" &&
+      (t.english as string).startsWith("This sentence") &&
+      t.wordsHidden === "true";
+    // La première colonne du document est affichée à droite : lue d'abord, et à sa place.
+    checks.order = all.indexOf("Premier texte") < all.indexOf("Second texte") && (place("Premier")?.left ?? 0) > (place("Second")?.left ?? 1e9);
+
+    step = "voix haute";
+    const reading = await engine.reading(doc.id, 0);
+    const passages = reading ? readingPassages(reading) : [];
+    r.speech = passages;
+    checks.speech = passages[0]?.text === "Rapport annuel" && passages.some((p) => p.text === "Lyon, 520 000") && passages.some((p) => p.text.endsWith("Courbe des ventes en hausse")) && passages[passages.length - 1]?.lang === "en";
+    if (pauseMs) await sleep(pauseMs);
+    await actions.closeDoc(doc.id);
+
+    step = "document sans balises";
+    const copy = dir + "lecture.pdf";
+    await engine.combine([dir + "01-texte-10p.pdf"], copy, { size: { kind: "a4" }, margin: 0 });
+    const plain = await actions.openPath(copy);
+    if (!plain) throw new Error("lecture.pdf introuvable");
+    await waitFor(() => (actions.activeId() === plain.id ? actions.doc() : null));
+    await waitFor(() => layer("lines"), 8000);
+    // Assez petit pour que les deux premières pages soient affichées.
+    for (let i = 0; i < 4; i++) key("-", { ctrlKey: true });
+    const lines = await waitFor(() => layer("lines"), 8000);
+    const next = await waitFor(() => layer("lines", 1), 8000);
+    r.plain = { paragraphs: lines.querySelectorAll('[role="paragraph"]').length, first: lines.firstElementChild?.textContent };
+    checks.plain = lines.querySelectorAll('[role="paragraph"]').length > 10 && (lines.firstElementChild?.textContent ?? "").startsWith("Texte simple");
+
+    step = "sélection sur deux pages";
+    const root = lines.closest("[data-page-index]")?.parentElement as HTMLElement;
+    const words = (l: HTMLElement) => Array.from(l.parentElement?.querySelectorAll<HTMLElement>(".pdf-text-layer [data-w]") ?? []);
+    const [w1, w2] = [words(lines), words(next)];
+    const from = w1[w1.length - 3]?.firstChild;
+    const to = w2[2]?.firstChild;
+    const sel = window.getSelection();
+    if (!from || !to || !sel) throw new Error("mots introuvables");
+    sel.setBaseAndExtent(from, 0, to, to.textContent?.length ?? 0);
+    const wanted = [...w1.slice(-3), ...w2.slice(0, 3)].map((e) => e.textContent?.trim()).join(" ");
+    const got = sel.toString().replace(/\s+/g, " ").trim();
+    const rects = selectionToPageRects(root);
+    const tallest = Math.max(...Array.from(rects.values()).flat().map((q) => q[3] - q[1]));
+    const rawTallest = Math.max(...Array.from(sel.getRangeAt(0).getClientRects()).map((q) => q.height));
+    r.selection = { wanted, got, pages: Array.from(rects.keys()), tallest, rawTallest };
+    checks.selection = got === wanted && rects.size === 2 && tallest < 40;
+    sel.removeAllRanges();
+    await actions.closeDoc(plain.id);
+  } catch (err) {
+    r.error = `${step} : ${String(err)}`;
+  }
+  r.checks = checks;
+  r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length === 5;
   return r;
 }
 

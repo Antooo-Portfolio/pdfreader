@@ -231,6 +231,13 @@ pub fn main(lib_dir: PathBuf) {
                 });
                 out.reply(id, r);
             }
+            Request::Reading { doc, page } => {
+                let r = get(&docs, doc).and_then(|e| {
+                    let p = e.doc.pages().get(page).map_err(|e| format!("{e:?}"))?;
+                    eng::structure::read(&e.doc, &p).map_err(|e| e.to_string())
+                });
+                out.reply(id, r);
+            }
             Request::Annot { doc, page, op } => {
                 let changes = !matches!(op, AnnotOp::List);
                 let r = annot(&docs, doc, page, op, data);

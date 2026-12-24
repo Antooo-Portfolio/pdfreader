@@ -349,6 +349,30 @@ export interface TextWord {
   h: number;
 }
 
+/** Un élément de la page dans l'ordre de lecture voulu par l'auteur. */
+export interface ReadNode {
+  role: "text" | "p" | "h" | "list" | "item" | "table" | "row" | "cell" | "header" | "figure";
+  /** Niveau d'un titre (1 à 6). */
+  level?: number;
+  text?: string;
+  /** Description d'une image. */
+  alt?: string;
+  lang?: string;
+  cols?: number;
+  rows?: number;
+  /** Titre d'une ligne et non d'une colonne. */
+  of_row?: boolean;
+  /** x, y depuis le haut de la page, largeur, hauteur, en points. */
+  rect?: Box;
+  kids?: ReadNode[];
+}
+
+export interface Reading {
+  /** Langue du document ("" si elle n'est pas dite). */
+  lang: string;
+  nodes: ReadNode[];
+}
+
 export interface RecentFile {
   id: string;
   path: string;
@@ -461,6 +485,8 @@ export interface EngineClient {
   /** Rejette avec un OpenError typé. */
   open(path: string, password?: string): Promise<DocInfo>;
   textLayer(doc: number, page: number): Promise<TextWord[][]>;
+  /** Lecture par les balises du PDF ; null si la page n'en a pas (ou trop peu). */
+  reading(doc: number, page: number): Promise<Reading | null>;
   annotations(doc: number, page: number): Promise<AnnotResult>;
   /** Rectangles en points PDF (origine en bas à gauche), un par ligne. */
   addMarkup(doc: number, page: number, kind: MarkupKind, rects: PdfRect[], color: Rgb, opacity: number): Promise<AnnotResult>;

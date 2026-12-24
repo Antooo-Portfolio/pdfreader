@@ -114,7 +114,7 @@ Aucune publicité ni télémétrie,accessibilité,must,no,yes,M1
 PWA installable et utilisable hors ligne,web,must,no,skip,appli desktop uniquement : pas de version navigateur
 Thème contraste élevé et respect du mode contraste élevé de Windows,accessibilité,must,yes,partial,M2 : thème Contraste élevé ; forced-colors dans les jetons ; pas vérifié avec le mode contraste élevé de Windows activé (réglage système à basculer à la main)
 Zoom de l'interface indépendant du document,accessibilité,should,yes,yes,"M2 : Préférences > Accessibilité, 100 à 200 %, sans effet sur le zoom des pages"
-Ordre de lecture des PDF balisés pour les lecteurs d'écran,accessibilité,should,yes,no,StructTreeRoot
+Ordre de lecture des PDF balisés pour les lecteurs d'écran,accessibilité,should,yes,yes,"Phase 2 : titres, paragraphes, listes, tableaux, images décrites et langue lus dans l'ordre des balises, aussi par la lecture à voix haute ; sans balises, ligne par ligne ; vérifié dans l'arbre d'accessibilité de Windows, test avec NVDA encore à faire"
 Export / import des préférences en JSON,interface,should,no,yes,"M3 : Préférences > Général ; fichier contrôlé à l'import (origine, taille, clés) ; signatures jamais exportées"
 Installeur setup.exe (NSIS) téléchargeable,distribution,must,no,yes,"M1 : PDFReader_0.1.0_x64-setup.exe, 6,2 Mo, installation utilisateur sans admin, désinstalleur"
 Signature de code de l'installeur,distribution,should,no,skip,choix zéro coût pour l'éditeur : setup non signé ; page de téléchargement qui explique l'avertissement SmartScreen

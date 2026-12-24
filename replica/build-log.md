@@ -1551,3 +1551,35 @@ Vérifié sur les setups construits : signature de mise à jour valide, latest.j
 l'exécutable, mise à niveau 0.14.0 → 0.15.0 (données et lecteur par défaut inchangés), scénario complet trois
 fois sur la version installée et une fois sur le programme du setup hors ligne. La 0.14.0 officielle est remise
 en place ensuite.
+
+## Phase 2 — ordre de lecture des PDF balisés (2026-12-24)
+
+Branche `phase2-lecture`, créée à partir de `release-0.15.0` (préparée, pas encore publiée).
+
+Avant, un lecteur d'écran recevait un cadre par mot, dans l'ordre d'écriture du fichier : ni phrases, ni titres,
+ni tableaux. Maintenant :
+
+- `structure.rs` lit l'arbre de balises de la page par PDFium et le relie au texte par les numéros de contenu
+  marqué : titres et niveaux, paragraphes, listes imbriquées, tableaux (titres de ligne et de colonne, cases
+  fusionnées), description des images, langue. Les mots coupés en fin de ligne sont recollés.
+- `ReadingLayer.tsx` pose dans la page un texte invisible fait de phrases entières, à la bonne place. La couche
+  de mots ne sert plus qu'à la souris et à la sélection ; elle est cachée aux lecteurs d'écran. Sans balises,
+  la page est lue ligne par ligne.
+- Le décor (en-têtes, pieds de page et filigranes déclarés comme tels, ou ajoutés par PDFReader) n'est pas lu
+  dans une page balisée. Un texte sans balise est lu avant ou après le reste, jamais perdu. Si plus de la
+  moitié du texte est sans balise, les balises sont ignorées.
+- La lecture à voix haute suit le même ordre, lit les descriptions d'images et change de voix selon la langue,
+  seulement avec une voix installée sur l'ordinateur.
+
+Corrigé en route : les rectangles d'une sélection sur deux pages comprenaient aussi ceux des images et cadres
+traversés, dont une page entière. Surligner ou marquer à caviarder un tel passage partait de ces rectangles. Ils
+viennent maintenant des seuls mots sélectionnés.
+
+Limites : les liens et les champs restent lus après le texte de la page ; en suivant la souris, un lecteur
+d'écran n'annonce plus le mot sous le pointeur ; le texte d'un formulaire XObject dont les numéros se confondent
+avec ceux de la page est lu à la fin. Word 16, dans l'export essayé, n'écrit pas de balises de tableau : ses cases
+sont lues comme des paragraphes.
+
+Vérifié : 6 tests du moteur (PDF imprimé par Edge, PDF écrits à la main, corpus sans balises) ; fichiers de
+LibreOffice et de Word lus à part ; nouvelle partie du scénario (`--stage lecture`) ; arbre d'accessibilité de
+Windows relevé dans l'application. Non essayé : un vrai lecteur d'écran (NVDA, Narrateur) et l'écoute des voix.

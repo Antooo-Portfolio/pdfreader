@@ -31,6 +31,7 @@ mod security;
 mod sign;
 mod signatures;
 mod stamps;
+mod structure;
 mod textedit;
 
 /// Un fichier de test oublié ici ne serait jamais lancé, sans que rien ne le dise.
