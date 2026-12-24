@@ -61,7 +61,7 @@ impl<'a> PdfPageText<'a> {
 
     /// Returns the internal `FPDF_TEXTPAGE` handle for this [PdfPageText].
     #[inline]
-    pub(crate) fn text_page_handle(&self) -> FPDF_TEXTPAGE {
+    pub fn text_page_handle(&self) -> FPDF_TEXTPAGE {
         self.text_page_handle
     }
 

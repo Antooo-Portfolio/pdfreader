@@ -54,6 +54,11 @@ async fn doc_text_layer(doc: u32, page: i32, engine: State<'_, Engine>) -> Resul
     engine.ask(Request::TextLayer { doc, page }).await
 }
 
+#[tauri::command]
+async fn doc_reading(doc: u32, page: i32, engine: State<'_, Engine>) -> Result<Value, String> {
+    engine.ask(Request::Reading { doc, page }).await
+}
+
 /// Nom d'auteur des commentaires : préférence « author », sinon le nom de session Windows.
 fn comment_author(db: &db::Db) -> String {
     db.preferences()
@@ -1173,6 +1178,7 @@ fn main() {
             get_launch_files,
             doc_open,
             doc_text_layer,
+            doc_reading,
             doc_annotations,
             annot_add_markup,
             annot_add_note,

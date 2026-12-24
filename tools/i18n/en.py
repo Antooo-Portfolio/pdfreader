@@ -1195,6 +1195,7 @@ EN = {
     "Tout est écrit dans les pages : le texte s'imprime et se recherche. Appliquer de nouveau remplace le filigrane, le fond et les en-têtes précédents.": "Everything is written into the pages: the text can be printed and searched. Applying again replaces the previous watermark, background and headers.",
     "{count} calques masqués": "{count} hidden layers",
     "Filigrane, fond, en-têtes et pieds de page": "Watermark, background, headers and footers",
+    "Image : {description}": "Image: {description}",
 }
 
 

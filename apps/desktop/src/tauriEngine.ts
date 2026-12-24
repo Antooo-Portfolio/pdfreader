@@ -1,5 +1,5 @@
 import { t } from "@pdfreader/ui";
-import type { AnnotResult, EngineRestart, PagesResult, Field, PrinterInfo, RecoveryItem, SavedSignature, Attachment, Bookmark, DocInfo, DocProperties, SetFieldResult, SnippetHit, EngineClient, PageLink, PdfRect, RecentFile, SaveResult, SearchBatch, TextWord } from "@pdfreader/viewer";
+import type { AnnotResult, EngineRestart, PagesResult, Field, PrinterInfo, RecoveryItem, SavedSignature, Attachment, Bookmark, DocInfo, DocProperties, SetFieldResult, SnippetHit, EngineClient, PageLink, PdfRect, Reading, RecentFile, SaveResult, SearchBatch, TextWord } from "@pdfreader/viewer";
 import { IMAGE_EXTENSIONS } from "@pdfreader/viewer";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -18,6 +18,7 @@ export const tauriEngine: EngineClient = {
   launchFiles: () => invoke<string[]>("get_launch_files"),
   open: (path, password) => invoke<DocInfo>("doc_open", { path, password: password ?? null }),
   textLayer: (doc, page) => invoke<TextWord[][]>("doc_text_layer", { doc, page }),
+  reading: (doc, page) => invoke<Reading | null>("doc_reading", { doc, page }),
   annotations: (doc, page) => invoke<AnnotResult>("doc_annotations", { doc, page }),
   addMarkup: (doc, page, kind, rects: PdfRect[], color, opacity) => invoke<AnnotResult>("annot_add_markup", { doc, page, kind, rects, color, opacity }),
   addNote: (doc, page, x, y, contents, color) => invoke<AnnotResult>("annot_add_note", { doc, page, x, y, contents, color }),

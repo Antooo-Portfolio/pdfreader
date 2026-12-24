@@ -439,6 +439,7 @@
   "Il signe vos commentaires et apparaît dans les autres lecteurs PDF.": "It signs your comments and appears in other PDF readers.",
   "Image": "Image",
   "Image (couvre toute la page)": "Image (covers the whole page)",
+  "Image : {description}": "Image: {description}",
   "Image ajoutée": "Image added",
   "Image ajoutée. Glissez-la pour la déplacer, tirez un coin pour l'agrandir.": "Image added. Drag it to move it, pull a corner to enlarge it.",
   "Image de votre signature (PNG ou JPEG)": "Image of your signature (PNG or JPEG)",

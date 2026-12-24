@@ -8,6 +8,23 @@ interface R {
   bottom: number;
 }
 
+/** Rectangles des mots sélectionnés d'une page. Partir des mots, et non des rectangles de toute la
+ *  sélection : quand elle s'étend sur plusieurs pages, ceux-ci comptent aussi les images et les
+ *  cadres des pages traversées. */
+function wordRects(range: Range, page: HTMLElement): DOMRect[] {
+  const out: DOMRect[] = [];
+  const part = document.createRange();
+  for (const w of page.querySelectorAll<HTMLElement>(".pdf-text-layer [data-w]")) {
+    const text = w.firstChild;
+    if (!text || !range.intersectsNode(text)) continue;
+    part.selectNodeContents(text);
+    if (range.startContainer === text) part.setStart(text, range.startOffset);
+    if (range.endContainer === text) part.setEnd(text, range.endOffset);
+    if (!part.collapsed) out.push(...Array.from(part.getClientRects()).filter((r) => r.width > 1 && r.height > 1));
+  }
+  return out;
+}
+
 /** Convertit la sélection du navigateur en rectangles PDF, page par page (un par ligne).
  *  Chaque page porte `data-page-index`, sa taille en points dans `data-pw` / `data-ph` et la
  *  rotation de l'affichage dans `data-rot`. */
@@ -16,7 +33,6 @@ export function selectionToPageRects(root: HTMLElement): Map<number, PdfRect[]> 
   const sel = window.getSelection();
   if (!sel || sel.isCollapsed || sel.rangeCount === 0) return out;
   const range = sel.getRangeAt(0);
-  const rects = Array.from(range.getClientRects()).filter((r) => r.width > 1 && r.height > 1);
   const pages = Array.from(root.querySelectorAll<HTMLElement>("[data-page-index]"));
   for (const page of pages) {
     const box = page.getBoundingClientRect();
@@ -24,7 +40,7 @@ export function selectionToPageRects(root: HTMLElement): Map<number, PdfRect[]> 
     const ph = Number(page.dataset.ph);
     const rot = (Number(page.dataset.rot) || 0) as Rotation;
     const index = Number(page.dataset.pageIndex);
-    const inPage = rects.filter((r) => r.top < box.bottom && r.bottom > box.top && r.left < box.right && r.right > box.left);
+    const inPage = range.intersectsNode(page) ? wordRects(range, page) : [];
     if (inPage.length === 0) continue;
     // Taille de la page non tournée, en px CSS.
     const sideways = rot === 90 || rot === 270;

@@ -92,7 +92,7 @@ import type { OpenFile } from "./CompareDialog";
 import { SearchPanel } from "./SearchPanel";
 import { signaturesSummary, SignaturesPanel, useSignatures } from "./SignaturesPanel";
 import { toItems } from "./bookmarks";
-import { pageText, speak, speechAvailable } from "./speech";
+import { pageText, readingPassages, speak, speechAvailable } from "./speech";
 import { type Direction, extendSelection as extendTextSelection, type Granularity } from "./kbselect";
 import { selectionToPageRects } from "./selection";
 import type { OpenDoc } from "./state";
@@ -1987,9 +1987,10 @@ export function DocumentView({
       const run = ++speechRun.current;
       stopSpeech.current();
       setSpeech({ page: p, toEnd, paused: false });
-      const lines = await engine.textLayer(info.id, p - 1).catch(() => [] as TextWord[][]);
+      // L'ordre des balises d'abord ; sinon les lignes, dans l'ordre du fichier.
+      const reading = await engine.reading(info.id, p - 1).catch(() => null);
+      const passages = reading ? readingPassages(reading) : [{ text: pageText(await engine.textLayer(info.id, p - 1).catch(() => [] as TextWord[][])) }];
       if (run !== speechRun.current) return;
-      const text = pageText(lines);
       const next = () => {
         if (run !== speechRun.current) return;
         if (toEnd && p < info.pageCount) {
@@ -1997,12 +1998,12 @@ export function DocumentView({
           void readPage(p + 1, true);
         } else stopReading();
       };
-      if (!text) {
+      if (!passages.some((x) => x.text)) {
         if (!toEnd) toast({ tone: "info", message: t("Cette page ne contient pas de texte à lire.") });
         next();
         return;
       }
-      stopSpeech.current = speak(text, next);
+      stopSpeech.current = speak(passages, next);
     },
     [engine, info.id, info.pageCount, goTo, stopReading, toast],
   );

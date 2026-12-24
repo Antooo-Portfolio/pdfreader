@@ -89,6 +89,8 @@ pub enum Request {
     /// le chemin du document d'origine.
     Open { doc: u32, path: PathBuf, shown_as: Option<PathBuf>, password: Option<String>, generation: u32 },
     TextLayer { doc: u32, page: i32 },
+    /// Lecture par les balises (titres, listes, tableaux…) ; `null` si la page n'en a pas.
+    Reading { doc: u32, page: i32 },
     Annot { doc: u32, page: i32, op: AnnotOp },
     Save { doc: u32, path: Option<PathBuf>, force: bool },
     CountHighlights { doc: u32, page: i32 },
@@ -183,6 +185,7 @@ impl Request {
         match self {
             Open { doc, .. }
             | TextLayer { doc, .. }
+            | Reading { doc, .. }
             | Annot { doc, .. }
             | Save { doc, .. }
             | CountHighlights { doc, .. }

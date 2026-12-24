@@ -241,6 +241,7 @@ pub mod compress;
 pub mod pagetext;
 pub mod textedit;
 pub mod stamps;
+pub mod structure;
 pub mod frame;
 pub mod ocr;
 pub mod redact;
