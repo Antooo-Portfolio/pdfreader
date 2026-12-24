@@ -14,7 +14,7 @@ use pdfreader_engine as eng;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::protocol::{AnnotOp, Answer, CertOp, DocInfo, Envelope, OpenResult, OcrOp, PageOp, PageTextOp, Request, SaveResult, SignRequest, StampOp, TextEditOp, read_frame, write_frame};
+use crate::protocol::{AnnotOp, Answer, CertOp, DocInfo, Envelope, OpenResult, OcrOp, PageOp, PageTextOp, Request, SaveResult, SignRequest, StampOp, TextEditOp, WordStep, read_frame, write_frame};
 
 /// Commentaire créé (s'il y en a un) et liste à jour des commentaires de la page.
 #[derive(Debug, Serialize)]
@@ -86,6 +86,16 @@ struct ActivePrint {
     cancelled: bool,
 }
 
+/// Export vers Word en cours : copie du document (champs fondus dans les pages, calques masqués retirés)
+/// et ce qui en a déjà été lu.
+struct WordJob {
+    doc: u32,
+    copy: PdfDocument<'static>,
+    export: eng::word::Export,
+    title: String,
+    target: PathBuf,
+}
+
 /// Sortie vers l'application. Une écriture qui échoue veut dire que l'application est partie :
 /// le moteur s'arrête.
 struct Out(BufWriter<std::io::Stdout>);
@@ -143,6 +153,7 @@ pub fn main(lib_dir: PathBuf) {
     };
     let mut docs: HashMap<u32, Entry> = HashMap::new();
     let mut printing: Option<ActivePrint> = None;
+    let mut word: Option<WordJob> = None;
 
     loop {
         // Les demandes passent toujours avant l'impression : l'affichage reste fluide.
@@ -346,6 +357,9 @@ pub fn main(lib_dir: PathBuf) {
                 });
                 out.reply(id, r);
             }
+            Request::ExportWord { doc, step } => {
+                out.reply(id, word_step(pdfium, &docs, &mut word, doc, step));
+            }
             Request::Protect { doc, protection, target } => {
                 out.reply(id, protect_doc(pdfium, &mut docs, doc, protection, target));
             }
@@ -443,6 +457,7 @@ pub fn main(lib_dir: PathBuf) {
             }
             Request::Close { doc } => {
                 docs.remove(&doc);
+                word = word.filter(|j| j.doc != doc);
                 if printing.as_ref().is_some_and(|p| p.doc == doc) {
                     printing.as_mut().unwrap().cancelled = true;
                 }
@@ -563,6 +578,48 @@ fn start_print(docs: &HashMap<u32, Entry>, doc: u32, opts: eng::print_win::Print
     }
     let job = eng::print_win::PrintJob::start(&opts).map_err(|e| e.to_string())?;
     Ok((job, pages, perms.print_high_quality))
+}
+
+/// Une étape de l'export vers Word ; le bilan à la fin, rien avant.
+fn word_step(pdfium: &'static Pdfium, docs: &HashMap<u32, Entry>, word: &mut Option<WordJob>, doc: u32, step: WordStep) -> Result<Option<eng::word::Report>, String> {
+    let locked = |m: String| if m.contains("os error 32") || m.contains("os error 5") { "file_locked".to_string() } else { m };
+    match step {
+        WordStep::Start { target } => {
+            *word = None;
+            let e = get(docs, doc)?;
+            // Le contenu exporté est une copie : refusé si l'auteur interdit la copie.
+            if !eng::permissions(&e.doc).copy {
+                return Err("copy_forbidden".into());
+            }
+            // Une copie entière du document reste en mémoire pendant l'export.
+            if std::fs::metadata(&e.path).is_ok_and(|m| m.len() > eng::outline::MAX_FILE_BYTES) {
+                return Err("file_too_big".into());
+            }
+            if target.exists() {
+                std::fs::OpenOptions::new().write(true).open(&target).map_err(|e| locked(e.to_string()))?;
+            }
+            let plain = eng::security::plain_bytes(&e.doc).map_err(|e| e.to_string())?;
+            let plain = eng::word::visible(pdfium, plain).map_err(|e| e.to_string())?;
+            let copy = pdfium.load_pdf_from_byte_vec(plain, None).map_err(|e| format!("{e:?}"))?;
+            let title = e.path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            *word = Some(WordJob { doc, copy, export: eng::word::Export::new(), title, target });
+            Ok(None)
+        }
+        WordStep::Page { page } => {
+            // Absent si le moteur a redémarré entre-temps.
+            let job = word.as_mut().filter(|j| j.doc == doc).ok_or("export_lost")?;
+            eng::word::flatten(&job.copy, page).and_then(|_| job.export.page(&job.copy, page)).map_err(|e| e.to_string())?;
+            Ok(None)
+        }
+        WordStep::Finish => {
+            let job = word.take().filter(|j| j.doc == doc).ok_or("export_lost")?;
+            job.export.finish(&job.title, &job.target).map(Some).map_err(|e| locked(format!("{e:#}")))
+        }
+        WordStep::Cancel => {
+            *word = None;
+            Ok(None)
+        }
+    }
 }
 
 /// Rien en attente : une page de plus pour l'impression en cours.

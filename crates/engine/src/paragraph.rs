@@ -54,7 +54,7 @@ pub struct Layout {
 }
 
 /// Espace où une ligne peut être coupée (une espace insécable ne l'est pas).
-fn space(c: char) -> bool {
+pub(crate) fn space(c: char) -> bool {
     c.is_whitespace() && !matches!(c, '\u{a0}' | '\u{202f}' | '\u{2007}')
 }
 
@@ -62,33 +62,33 @@ fn blank(o: &Obj) -> bool {
     o.text.trim().is_empty()
 }
 
-fn right_to_left(c: char) -> bool {
+pub(crate) fn right_to_left(c: char) -> bool {
     matches!(c as u32, 0x590..=0x8FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)
 }
 
-fn ideograph(c: char) -> bool {
+pub(crate) fn ideograph(c: char) -> bool {
     matches!(c as u32, 0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF)
 }
 
 /* ---------------------------------------------------------------- lignes */
 
 #[derive(Clone)]
-struct Row {
+pub(crate) struct Row {
     /// Objets de la ligne, dans l'ordre de la page (espaces seuls compris).
-    parts: Vec<usize>,
+    pub parts: Vec<usize>,
     /// Départ du texte, et cadre des lettres.
-    l: f32,
-    r: f32,
-    b: f32,
-    t: f32,
-    y: f32,
-    size: f32,
+    pub l: f32,
+    pub r: f32,
+    pub b: f32,
+    pub t: f32,
+    pub y: f32,
+    pub size: f32,
     /// Objet le plus grand : il donne la ligne de base.
     main: usize,
 }
 
 impl Row {
-    fn width(&self) -> f32 {
+    pub(crate) fn width(&self) -> f32 {
         self.r - self.l
     }
     fn center(&self) -> f32 {
@@ -97,7 +97,7 @@ impl Row {
 }
 
 /// Début de ligne d'une liste : puce, ou numéro.
-fn bullet(s: &str) -> bool {
+pub(crate) fn bullet(s: &str) -> bool {
     let s = s.trim();
     let mut it = s.chars();
     match (it.next(), it.next()) {
@@ -129,7 +129,7 @@ fn first_word(objs: &[Obj], row: &Row) -> (String, usize) {
     (out, from)
 }
 
-fn rows(objs: &[Obj], frames: &[[f32; 4]]) -> Vec<Row> {
+pub(crate) fn rows(objs: &[Obj], frames: &[[f32; 4]]) -> Vec<Row> {
     let mut out: Vec<Row> = Vec::new();
     for (i, o) in objs.iter().enumerate() {
         if blank(o) {
@@ -143,8 +143,8 @@ fn rows(objs: &[Obj], frames: &[[f32; 4]]) -> Vec<Row> {
             let main = &objs[row.main];
             let gap = o.l - row.r;
             let (small, big) = (o.size.min(row.size), o.size.max(row.size));
-            let level = (o.y - row.y).abs() <= small * 0.12 || (small < big * 0.8 && (o.y - row.y).abs() <= big * 0.5);
-            let far = if bullet(&row.parts.iter().map(|p| objs[*p].text.as_str()).collect::<String>()) { small * 0.4 } else { big * 1.2 };
+            let level = (o.y - row.y).abs() <= small * 0.12 || (small < big * 0.86 && (o.y - row.y).abs() <= big * 0.5);
+            let far = if bullet(&row.parts.iter().map(|p| objs[*p].text.as_str()).collect::<String>()) { small * 0.4 } else if small < big * 0.7 { small * 0.9 } else { big * 1.2 };
             // Un trait entre les deux : deux cases d'un tableau.
             let cell = || gap > big * 0.05 && frames.iter().any(|f| f[1] < o.y + big * 0.3 && f[3] > o.y && [f[0], f[2]].iter().any(|x| *x > row.r && *x < o.l));
             if o.horizontal && main.horizontal && level && gap >= -big * 0.5 && gap <= far && !cell() {
@@ -167,11 +167,11 @@ fn rows(objs: &[Obj], frames: &[[f32; 4]]) -> Vec<Row> {
 /// Lettre d'un paragraphe : son objet et sa place dans le texte de cet objet (None : espace que le
 /// fichier n'écrit pas).
 #[derive(Clone, Copy)]
-struct Letter {
-    c: char,
-    part: usize,
-    at: Option<usize>,
-    row: usize,
+pub(crate) struct Letter {
+    pub c: char,
+    pub part: usize,
+    pub at: Option<usize>,
+    pub row: usize,
 }
 
 /// Le tiret au bout d'une ligne coupe-t-il un mot (il disparaît si le mot est réuni) ?
@@ -184,14 +184,27 @@ fn hyphenated(before: &str, after: &str) -> bool {
     before.chars().last().is_some_and(char::is_alphabetic) && !before.contains('-') && word.chars().next().is_some_and(char::is_lowercase) && !TAILS.contains(&word.as_str()) && !after[word.len()..].starts_with('-')
 }
 
-fn letters(objs: &[Obj], rows: &[Row]) -> Vec<Letter> {
+/// Mot composé (« year-end ») ou adresse, coupé à son trait d'union : le trait reste. Ses deux moitiés
+/// sont alors des mots du texte.
+fn compound(objs: &[Obj], before: &str, after: &str) -> bool {
+    if before.contains(['/', ':', '.', '%', '_']) {
+        return true;
+    }
+    let edge = |c: char| !c.is_alphanumeric();
+    let halves = [before.rsplit(edge).next().unwrap_or(""), after.split(edge).next().unwrap_or("")];
+    // Chaque moitié est déjà là, au bout ou au début d'une ligne : il en faut une autre.
+    let twice = |w: &str| objs.iter().flat_map(|o| o.text.split(edge)).filter(|x| x.to_lowercase() == w.to_lowercase()).count() > 1;
+    twice(halves[0]) && twice(halves[1])
+}
+
+pub(crate) fn letters(objs: &[Obj], rows: &[Row]) -> Vec<Letter> {
     let mut out: Vec<Letter> = Vec::new();
     for (ri, row) in rows.iter().enumerate() {
         if let Some(last) = out.last().copied().filter(|l| !space(l.c)) {
             let before: String = out.iter().rev().skip(1).map(|l| l.c).take_while(|c| !space(*c)).collect::<Vec<_>>().into_iter().rev().collect();
             let after = first_word(objs, row).0;
             if matches!(last.c, '-' | '\u{ad}') && !before.is_empty() && after.starts_with(char::is_alphabetic) {
-                if hyphenated(&before, &after) || last.c == '\u{ad}' {
+                if hyphenated(&before, &after) && !compound(objs, &before, &after) || last.c == '\u{ad}' {
                     out.pop();
                 }
             } else {
@@ -234,19 +247,20 @@ fn text_of(l: &[Letter]) -> String {
 
 /* ---------------------------------------------------------------- paragraphes */
 
-struct Block {
-    rows: Vec<Row>,
-    align: Align,
-    left: f32,
-    right: f32,
-    indent: f32,
-    leading: f32,
+#[derive(Clone)]
+pub(crate) struct Block {
+    pub rows: Vec<Row>,
+    pub align: Align,
+    pub left: f32,
+    pub right: f32,
+    pub indent: f32,
+    pub leading: f32,
 }
 
-struct Scene {
-    width: f32,
+pub(crate) struct Scene {
+    pub width: f32,
     /// Traits, cadres et images de la page (gauche, bas, droite, haut).
-    frames: Vec<[f32; 4]>,
+    pub frames: Vec<[f32; 4]>,
 }
 
 impl Scene {
@@ -279,7 +293,7 @@ fn styles(objs: &[Obj], row: &Row) -> HashSet<(usize, [u32; 4])> {
     row.parts.iter().filter(|p| !blank(&objs[**p])).map(|p| (objs[*p].font as usize, fill(&objs[*p]))).collect()
 }
 
-fn fill(o: &Obj) -> [u32; 4] {
+pub(crate) fn fill(o: &Obj) -> [u32; 4] {
     let [mut r, mut g, mut b, mut a] = [0u32, 0, 0, 255];
     unsafe { raw_bindings().FPDFPageObj_GetFillColor(o.handle, &mut r, &mut g, &mut b, &mut a) };
     [r, g, b, a]
@@ -294,7 +308,7 @@ fn word_width(o: &Obj, word: &str) -> f32 {
     word.chars().map(|c| glyph(c).unwrap_or(o.size * 0.5)).sum()
 }
 
-fn blocks(objs: &[Obj], scene: &Scene) -> Vec<Block> {
+pub(crate) fn blocks(objs: &[Obj], scene: &Scene) -> Vec<Block> {
     let all = rows(objs, &scene.frames);
     let keys: Vec<_> = all.iter().map(|r| styles(objs, r)).collect();
     let reversed: Vec<bool> = all.iter().map(|r| r.parts.iter().any(|p| objs[*p].text.contains(right_to_left))).collect();
@@ -360,7 +374,7 @@ fn blocks(objs: &[Obj], scene: &Scene) -> Vec<Block> {
                 let (p, n) = (&all[last], &all[i]);
                 let text = text(p);
                 let tail = text.trim_end();
-                let need = p.size * 0.2 + words[i];
+                let need = p.size * 0.25 + words[i];
                 let tol = p.size * 0.05;
                 let full = if ragged { p.width() + need > widest - tol } else { p.r + need > right - tol };
                 let page = ragged || p.r + need > edge(n.l, n.size) - tol;

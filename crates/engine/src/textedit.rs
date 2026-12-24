@@ -52,6 +52,7 @@ pub struct EditOutcome {
     pub kept_font: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct Obj {
     pub index: i32,
     pub handle: FPDF_PAGEOBJECT,
@@ -73,7 +74,7 @@ fn utf16(buf: &[u16]) -> String {
     String::from_utf16_lossy(&buf[..end])
 }
 
-fn object_text(b: &dyn PdfiumLibraryBindings, obj: FPDF_PAGEOBJECT, tp: FPDF_TEXTPAGE) -> String {
+pub(crate) fn object_text(b: &dyn PdfiumLibraryBindings, obj: FPDF_PAGEOBJECT, tp: FPDF_TEXTPAGE) -> String {
     let n = unsafe { b.FPDFTextObj_GetText(obj, tp, std::ptr::null_mut(), 0) };
     if n == 0 {
         return String::new();

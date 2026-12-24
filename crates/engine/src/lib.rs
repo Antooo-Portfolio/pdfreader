@@ -243,6 +243,8 @@ pub mod textedit;
 mod embed;
 pub mod paragraph;
 pub mod stamps;
+pub mod word;
+mod docx;
 pub mod structure;
 pub mod frame;
 pub mod ocr;

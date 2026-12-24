@@ -171,6 +171,8 @@ pub enum Request {
     Clean { doc: u32, options: eng::clean::CleanOptions, target: Option<PathBuf> },
     /// Texte des pages (toutes si `pages` est vide) écrit dans un fichier texte UTF-8.
     ExportText { doc: u32, pages: Vec<i32>, target: PathBuf },
+    /// Étape d'un export vers Word (un seul à la fois).
+    ExportWord { doc: u32, step: WordStep },
     /// Exporte une page en image. `unique` : si le fichier existe, « nom (2).ext »…
     ExportImage { doc: u32, page: i32, options: eng::export::ImageOptions, target: PathBuf, unique: bool },
     /// Tests de bout en bout seulement (PDFREADER_E2E) : arrêt brutal ou blocage du moteur.
@@ -226,6 +228,7 @@ impl Request {
             | Compress { doc, .. }
             | Clean { doc, .. }
             | ExportText { doc, .. }
+            | ExportWord { doc, .. }
             | Tile { doc, .. } => Some(*doc),
             TestCrash { doc } | TestHang { doc } => *doc,
             CancelPrint | Combine { .. } | Certs { .. } => None,
@@ -265,11 +268,24 @@ impl Request {
             | Compress { .. }
             | Clean { .. }
             | ExportText { .. }
+            | ExportWord { .. }
             | Combine { .. } => 600,
             _ => 30,
         };
         std::time::Duration::from_secs(secs)
     }
+}
+
+/// Export vers Word, page par page : l'interface suit l'avancement et peut arrêter entre deux pages.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum WordStep {
+    /// Prépare une copie du document ; refuse tout de suite un fichier de sortie déjà ouvert ailleurs.
+    Start { target: PathBuf },
+    Page { page: i32 },
+    /// Écrit le fichier et rend le bilan.
+    Finish,
+    Cancel,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

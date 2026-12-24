@@ -585,6 +585,11 @@ export interface EngineClient {
   /** Texte des pages (toutes si `pages` est vide) écrit dans un fichier texte. */
   exportText(doc: number, pages: number[], path: string): Promise<{ path: string; chars: number }>;
   pickTextPath(defaultPath: string): Promise<string | null>;
+  /** Étape d'un export vers Word : préparer, lire une page, écrire (rend le bilan), abandonner. */
+  exportWord(doc: number, step: WordStep): Promise<WordReport | null>;
+  pickWordPath(defaultPath: string): Promise<string | null>;
+  /** Ouvre un fichier Word que l'application vient d'écrire. */
+  openWord(path: string): Promise<void>;
   /** Exporte une page en image ; `unique` : renomme si le fichier existe. */
   exportImage(doc: number, page: number, options: ImageOptions, path: string, unique: boolean): Promise<{ path: string; width: number; height: number; dpi: number; bytes: number }>;
 
@@ -964,6 +969,17 @@ export interface CleanOptions {
   bookmarks: boolean;
   hiddenText: boolean;
   hiddenLayers: boolean;
+}
+/** Étape d'un export vers Word (un seul à la fois). */
+export type WordStep = { kind: "start"; target: string } | { kind: "page"; page: number } | { kind: "finish" } | { kind: "cancel" };
+export interface WordReport {
+  pages: number;
+  chars: number;
+  tables: number;
+  pictures: number;
+  /** Pages faites d'une image, sans texte reconnu. */
+  scanned: number;
+  bytes: number;
 }
 export interface CleanReport {
   metadata: boolean;

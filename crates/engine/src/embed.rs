@@ -281,7 +281,9 @@ fn family_of<'a>(name: &str, families: impl Iterator<Item = &'a String>) -> Opti
         (bold, italic) = (bold | b, italic | i);
         rest.drain(..word.len());
     }
-    Some((family, bold, italic))
+    // « Cooper Black » est déjà gras : Windows l'épaissirait encore.
+    let own = ["black", "heavy", "bold"].iter().any(|w| squash(family).ends_with(w));
+    Some((family, bold && !own, italic))
 }
 
 #[cfg(windows)]
@@ -316,7 +318,7 @@ mod system {
     }
 
     /// Tables de la police installée, telles que Windows les donne (recueils .ttc compris).
-    pub fn tables(face: &str, bold: bool, italic: bool) -> BTreeMap<[u8; 4], Vec<u8>> {
+    pub fn tables(face: &str, bold: bool, italic: bool, wanted: &[&[u8; 4]]) -> BTreeMap<[u8; 4], Vec<u8>> {
         let mut out = BTreeMap::new();
         let mut f = LOGFONTW { lfHeight: -1000, lfWeight: if bold { 700 } else { 400 }, lfItalic: italic.into(), lfCharSet: DEFAULT_CHARSET, ..Default::default() };
         for (to, c) in f.lfFaceName[..31].iter_mut().zip(face.encode_utf16()) {
@@ -326,7 +328,7 @@ mod system {
             let dc = CreateCompatibleDC(None);
             let font = CreateFontIndirectW(&f);
             let old = SelectObject(dc, font.into());
-            for tag in super::KEPT.into_iter().chain([b"cmap"]) {
+            for &tag in wanted {
                 let t = u32::from_le_bytes(*tag);
                 let n = GetFontData(dc, t, 0, None, 0);
                 if n == u32::MAX || n == 0 {
@@ -352,14 +354,15 @@ mod system {
         static NONE: Vec<String> = Vec::new();
         &NONE
     }
-    pub fn tables(_: &str, _: bool, _: bool) -> BTreeMap<[u8; 4], Vec<u8>> {
+    pub fn tables(_: &str, _: bool, _: bool, _: &[&[u8; 4]]) -> BTreeMap<[u8; 4], Vec<u8>> {
         BTreeMap::new()
     }
 }
 
 /// Police installée, si elle a vraiment ce style (Windows sait en imiter un) et peut être jointe.
 fn installed(face: &str, bold: bool, italic: bool) -> Option<Sfnt> {
-    let tables = system::tables(face, bold, italic);
+    let wanted: Vec<&[u8; 4]> = KEPT.into_iter().chain([b"cmap"]).collect();
+    let tables = system::tables(face, bold, italic, &wanted);
     let name = squash_name(face) + match (bold, italic) {
         (false, false) => "",
         (true, false) => "-Bold",
@@ -438,6 +441,144 @@ pub(crate) fn spare(name: &str, style: &TextStyle, text: &BTreeSet<char>, widths
         Family::Mono => "Courier New",
     };
     reduced(installed(face, style.bold, style.italic)?, text).map(|s| (s, false))
+}
+
+/* ---------------------------------------------------------------- police pour un autre programme */
+
+/// Police installée qui remplace au mieux celle d'un PDF, et ses mesures (en fraction de la taille).
+#[derive(Debug, Clone)]
+pub(crate) struct Face {
+    pub family: String,
+    pub bold: bool,
+    pub italic: bool,
+    /// Toutes les lettres en capitales.
+    pub caps: bool,
+    /// Du haut de la ligne à la ligne de base, et hauteur d'une ligne simple.
+    pub above: f32,
+    pub height: f32,
+    /// Largeur des lettres d'origine par rapport à celles-ci.
+    pub scale: f32,
+    /// Avance des lettres courantes (en fraction de la taille), sans cette échelle.
+    pub advances: std::rc::Rc<HashMap<char, f32>>,
+}
+
+impl Face {
+    pub fn advance(&self, c: char) -> Option<f32> {
+        let c = if self.caps { c.to_uppercase().next().unwrap_or(c) } else { c };
+        self.advances.get(&c).map(|w| w * self.scale)
+    }
+}
+
+/// Polices au même dessin ou aux mêmes largeurs, sous un autre nom.
+const TWINS: [(&str, &str); 17] = [
+    ("helvetica", "Arial"),
+    ("liberationsans", "Arial"),
+    ("arimo", "Arial"),
+    ("nimbussans", "Arial"),
+    ("liberationserif", "Times New Roman"),
+    ("tinos", "Times New Roman"),
+    ("nimbusrom", "Times New Roman"),
+    ("times", "Times New Roman"),
+    ("liberationmono", "Courier New"),
+    ("cousine", "Courier New"),
+    ("nimbusmon", "Courier New"),
+    ("courier", "Courier New"),
+    ("carlito", "Calibri"),
+    ("caladea", "Cambria"),
+    ("dejavusans", "Verdana"),
+    ("symbol", "Symbol"),
+    ("wingdings", "Wingdings"),
+];
+
+/// Mesures d'une police installée, comme Word les emploie pour l'interligne.
+fn measures(family: &str, bold: bool, italic: bool) -> Option<(Sfnt, f32, f32)> {
+    let tables = system::tables(family, bold, italic, &[b"head", b"hhea", b"hmtx", b"OS/2", b"cmap"]);
+    let f = Sfnt { name: String::new(), tables };
+    let (hhea, os2, u) = (f.table(b"hhea"), f.table(b"OS/2"), f.units());
+    let (ha, hd, gap) = (i16_at(hhea, 4)?, i16_at(hhea, 6)?, i16_at(hhea, 8)?);
+    let win = |at| u16_at(os2, at).map(f64::from);
+    let (mut a, mut d) = (win(74).unwrap_or(f64::from(ha)), win(76).unwrap_or(-f64::from(hd)));
+    let mut more = (f64::from(gap) - (a + d - (f64::from(ha) - f64::from(hd)))).max(0.0);
+    // Bit « USE_TYPO_METRICS ».
+    if u16_at(os2, 62).is_some_and(|v| v & 0x80 != 0) {
+        (a, d) = (f64::from(i16_at(os2, 68)?), -f64::from(i16_at(os2, 70)?));
+        more = f64::from(i16_at(os2, 72)?).max(0.0);
+    }
+    if a + d <= 0.0 {
+        return None;
+    }
+    Some((f, ((a + more) / u) as f32, ((a + d + more) / u) as f32))
+}
+
+/// Écart entre les largeurs `widths` (millièmes) et celles de la police : rapport moyen, dispersion.
+fn compare(f: &Sfnt, widths: &HashMap<char, f64>) -> Option<(f64, f64)> {
+    let both: Vec<(f64, f64)> = widths.iter().filter_map(|(c, w)| Some((*w, f.advance(f.glyph(*c)?)))).filter(|(_, b)| *b > 0.0).collect();
+    if both.is_empty() || both.len() * 2 < widths.len() {
+        return None;
+    }
+    let (a, b) = both.iter().fold((0.0, 0.0), |s, w| (s.0 + w.0, s.1 + w.1));
+    let ratio = a / b;
+    Some((ratio, both.iter().map(|(a, b)| (a - b * ratio).abs()).sum::<f64>() / a))
+}
+
+/// Police à demander à un traitement de texte pour un texte écrit avec `name` dans le PDF.
+/// `widths` : largeurs (millièmes) de ses lettres. `look` : ses minuscules sont des capitales, son trait
+/// est très noir.
+pub(crate) fn face(name: &str, style: &TextStyle, widths: &HashMap<char, f64>, look: (bool, bool)) -> Face {
+    // Les vieilles polices en points de Windows ne servent qu'à l'écran.
+    const DOTS: [&str; 9] = ["Courier", "Fixedsys", "Modern", "MS Sans Serif", "MS Serif", "Roman", "Script", "Small Fonts", "System"];
+    let all: Vec<String> = system::families().iter().filter(|f| !DOTS.contains(&f.as_str())).cloned().collect();
+    let full = squash(name);
+    let has = |f: &str| all.iter().any(|a| a == f);
+    let made = |family: &str, widths: &HashMap<char, f64>, bold: bool, italic: bool| -> Option<(Face, f64)> {
+        let (f, above, height) = measures(family, bold, italic)?;
+        let usual = (' '..='~').chain('\u{a0}'..='\u{17f}').chain("–—‘’“”…•€™œŒ".chars());
+        let advances = std::rc::Rc::new(usual.filter_map(|c| Some((c, (f.advance(f.glyph(c)?) / 1000.0) as f32))).collect());
+        let (ratio, spread) = compare(&f, widths).unwrap_or(if widths.is_empty() { (1.0, 0.0) } else { (1.0, 1.0) });
+        Some((Face { family: family.into(), bold, italic, caps: false, above, height, scale: ratio.clamp(0.6, 1.6) as f32, advances }, spread + (ratio - 1.0).abs() * 0.5))
+    };
+    // La même, installée ; sinon une jumelle.
+    if let Some((family, b, i)) = family_of(name, all.iter())
+        && let Some((face, _)) = made(family, widths, b || (style.bold && !full.contains("semibold") && !["black", "heavy", "bold"].iter().any(|w| squash(family).ends_with(w))), i || style.italic)
+    {
+        return face;
+    }
+    if let Some((_, twin)) = TWINS.iter().find(|(n, t)| full.starts_with(n) && has(t))
+        && let Some((face, _)) = made(twin, widths, style.bold, style.italic)
+    {
+        return face;
+    }
+    // La même dans une autre graisse, puis la plus proche par ses largeurs.
+    let plain = ["semibold", "demibold", "extrabold", "ultrabold", "medium", "extralight", "ultralight", "light", "thin", "black", "heavy", "book"].iter().fold(full.clone(), |s, w| s.replace(w, ""));
+    if let Some((family, _, _)) = family_of(&plain, all.iter())
+        && let Some((face, _)) = made(family, widths, style.bold, style.italic)
+    {
+        return face;
+    }
+    let likely: &[&str] = match style.family {
+        Family::Sans => &["Arial", "Calibri", "Segoe UI", "Verdana", "Tahoma", "Trebuchet MS", "Aptos", "Arial Narrow", "Bahnschrift"],
+        Family::Serif => &["Times New Roman", "Georgia", "Cambria", "Garamond", "Palatino Linotype", "Book Antiqua"],
+        Family::Mono => &["Courier New", "Consolas", "Lucida Console"],
+    };
+    // Une graisse légère ou un demi-gras ont leur propre famille sous Windows.
+    let weighted: &[&str] = match style.family {
+        Family::Sans if ["light", "thin"].iter().any(|w| full.contains(w)) => &["Segoe UI Light", "Calibri Light"],
+        Family::Sans if ["semibold", "demibold"].iter().any(|w| full.contains(w)) => &["Segoe UI Semibold"],
+        _ => &[],
+    };
+    let likely: Vec<&str> = if weighted.iter().any(|f| has(f)) { weighted.to_vec() } else { likely.to_vec() };
+    let (caps, dark) = look;
+    let upper: HashMap<char, f64> = widths.iter().map(|(c, w)| (c.to_ascii_uppercase(), *w)).collect();
+    let widths = if caps { &upper } else { widths };
+    let likely = if dark && matches!(style.family, Family::Sans) && !["Arial Black", "Impact"].iter().any(|f| !has(f)) { vec!["Arial Black", "Impact", "Arial"] } else { likely };
+    likely
+        .iter()
+        .filter(|f| has(f))
+        .filter_map(|f| made(f, widths, style.bold || (dark && !matches!(*f, "Arial Black" | "Impact")), style.italic))
+        .map(|(f, d)| (Face { caps, ..f }, d))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(f, _)| f)
+        .unwrap_or(Face { family: likely[0].into(), bold: style.bold, italic: style.italic, caps: false, above: 0.93, height: 1.15, scale: 1.0, advances: Default::default() })
 }
 
 #[cfg(test)]
