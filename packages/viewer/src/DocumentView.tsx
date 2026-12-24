@@ -2503,7 +2503,7 @@ export function DocumentView({
           <IconButton
             label={
               canEditContent
-                ? t("Filigrane, en-têtes et pieds de page")
+                ? t("Filigrane, fond, en-têtes et pieds de page")
                 : protectedOn
                   ? t("Vue protégée : activez la modification pour ajouter un filigrane")
                   : t("Modification du contenu désactivée par l'auteur")

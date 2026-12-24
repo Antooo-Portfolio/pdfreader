@@ -49,7 +49,7 @@ pub(crate) fn resources(doc: &Document, page: ObjectId) -> Dictionary {
     Dictionary::new()
 }
 
-fn decoded(s: &Stream) -> Result<Vec<u8>> {
+pub(crate) fn decoded(s: &Stream) -> Result<Vec<u8>> {
     if s.dict.has(b"Filter") { s.decompressed_content().context("contenu de la page illisible") } else { Ok(s.content.clone()) }
 }
 
@@ -127,8 +127,13 @@ pub(crate) fn appended(s: &[u8], open: Option<usize>, text: &str) -> Vec<u8> {
     out
 }
 
+/// `text` dans un flux à part, avant le contenu `s`.
+pub(crate) fn prepended(s: &[u8], text: &str) -> Vec<u8> {
+    [text.as_bytes(), CUT, s].concat()
+}
+
 /// Polices intégrées identiques (ajoutées à chaque relecture du document) : gardées une seule fois.
-fn share_fonts(doc: &mut Document) {
+pub(crate) fn share_fonts(doc: &mut Document) {
     let files: Vec<ObjectId> = doc.objects.values().filter_map(|o| o.as_dict().ok()?.get(b"FontFile2").ok()?.as_reference().ok()).collect();
     let mut first: HashMap<&[u8], ObjectId> = HashMap::new();
     let mut same: HashMap<ObjectId, ObjectId> = HashMap::new();
@@ -527,6 +532,47 @@ impl Surgeon {
             self.touched.push(k);
         }
         Ok(())
+    }
+
+    /// Retire ce que dessinent les contenus marqués « /OC /Nom », pour les noms donnés page par page (dans
+    /// l'ordre de [`Surgeon::open`]). Renvoie les images et groupes qui ne sont plus dessinés là.
+    pub(crate) fn hide(&mut self, pdfium: &Pdfium, names: &[HashSet<Vec<u8>>]) -> Result<Vec<ObjectId>> {
+        let (mut texts, mut others) = (Vec::new(), Vec::new());
+        let mut undrawn = Vec::new();
+        let mut plain = Vec::new();
+        for (u, names) in names.iter().enumerate() {
+            let unit = &mut self.units[u];
+            let marks = &unit.scan.marks;
+            let off: HashSet<usize> = (0..marks.len()).filter(|m| marks[*m].names.first().is_some_and(|n| n == b"OC") && marks[*m].names.get(1).is_some_and(|n| names.contains(n))).collect();
+            let gone = |op: &Op| op.marks.iter().any(|m| off.contains(m));
+            for (i, op) in unit.scan.ops.iter().enumerate().filter(|(_, op)| gone(op)) {
+                if matches!(op.kind, Kind::Text(_)) { texts.push(unit.first + i) } else { others.push(unit.first + i) }
+            }
+            // Le calque n'existera plus ; à l'intérieur, une description sans dessin partirait seule.
+            let described: HashSet<usize> = unit.scan.ops.iter().filter(|op| gone(op)).flat_map(|op| op.marks.iter().copied()).collect();
+            for (m, mark) in marks.iter().enumerate() {
+                let inside = off.iter().any(|o| mark.start >= marks[*o].end && marks[*o].close.is_none_or(|c| mark.start < c));
+                if off.contains(&m) || (inside && !described.contains(&m)) {
+                    plain.push(Edit { unit: u, from: mark.start, to: mark.end, with: b"/Span BMC".to_vec() });
+                }
+            }
+            // Noms qui ne servaient qu'à ces dessins.
+            let name_of = |op: &Op| if let Kind::Object(Some(n)) = &op.kind { Some(n.clone()) } else { None };
+            let kept: HashSet<Vec<u8>> = unit.scan.ops.iter().filter(|op| !gone(op)).filter_map(name_of).collect();
+            let dropped: HashSet<Vec<u8>> = unit.scan.ops.iter().filter(|op| gone(op)).filter_map(name_of).filter(|n| !kept.contains(n)).collect();
+            if !dropped.is_empty()
+                && let Some(mut d) = dict_at(&self.doc, unit.res.get(b"XObject").ok())
+            {
+                undrawn.extend(dropped.iter().filter_map(|n| d.remove(n)?.as_reference().ok()));
+                unit.res.set("XObject", Object::Dictionary(d));
+            }
+        }
+        self.remove_text(pdfium, &texts, None)?;
+        for k in others {
+            self.remove(k)?;
+        }
+        self.edits.extend(plain);
+        Ok(undrawn)
     }
 
     /// Document retouché. Ce que plus rien n'emploie (ancien contenu) n'y est plus.

@@ -10,7 +10,7 @@ use pdfreader_engine::clean::{CleanOptions, clean, remove_hidden_text};
 use pdfreader_engine::ocr::{OcrWord, add_layer};
 use pdfreader_engine::pagetext::FontCache;
 
-const ALL: CleanOptions = CleanOptions { metadata: true, attachments: true, scripts: true, comments: true, bookmarks: true, hidden_text: true };
+const ALL: CleanOptions = CleanOptions { metadata: true, attachments: true, scripts: true, comments: true, bookmarks: true, hidden_text: true, hidden_layers: true };
 
 /// Une clé figure-t-elle dans un dictionnaire du fichier (dictionnaires imbriqués compris) ?
 fn has_key(bytes: &[u8], key: &[u8]) -> bool {

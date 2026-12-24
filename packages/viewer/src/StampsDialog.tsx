@@ -1,11 +1,11 @@
-/** Phase 2, « Filigrane, en-têtes et pieds de page » : filigrane transparent (diagonal ou
- *  horizontal), en-tête et pied de page à gauche, au centre et à droite, avec numéros de page,
+/** Phase 2, « Filigrane, fond, en-têtes et pieds de page » : filigrane transparent (texte ou image,
+ *  diagonal ou horizontal, devant ou derrière la page), fond de page (couleur ou image), en-tête et pied de page à gauche, au centre et à droite, avec numéros de page,
  *  nombre de pages, date et nom du fichier ; pages choisies, premier numéro. Appliquer de nouveau
  *  remplace l'ancien jeu ; « Retirer » enlève tout. Annulable (Ctrl+Z dans la notification). */
 import { t, Button, Checkbox, ColorSwatches, Dialog, locale, NumberField, RadioGroup, Slider, TextField, useToast } from "@pdfreader/ui";
 import { useEffect, useRef, useState } from "react";
 import { fromHex, toHex } from "./annot";
-import type { DocInfo, EngineClient, Rgb, StampConfig, StampsResult } from "./engine";
+import type { DocInfo, EngineClient, PageBackground, Rgb, StampConfig, StampsResult, Watermark } from "./engine";
 import { rangesLabel } from "./OrganizeView";
 import { parseRange } from "./prefs";
 
@@ -16,6 +16,7 @@ type Slot = "hl" | "hc" | "hr" | "fl" | "fc" | "fr";
 function defaults(): StampConfig {
   return {
     watermark: null,
+    background: null,
     header: { left: "", center: "", right: "" },
     footer: { left: "", center: t("Page {page} sur {pages}"), right: "" },
     size: 10,
@@ -24,6 +25,21 @@ function defaults(): StampConfig {
     pages: [],
     firstNumber: 1,
   };
+}
+
+/** Choix d'une image : son nom, et le bouton pour en prendre une (autre). */
+function ImageChoice({ label, image, busy, onPick }: { label: string; image: string | undefined; busy: boolean; onPick: () => void }) {
+  const name = image === "" ? t("Image déjà dans le document") : (image?.split(/[\\/]/).pop() ?? t("Aucune image choisie"));
+  return (
+    <div className="flex min-w-0 items-center gap-3" role="group" aria-label={label}>
+      <Button size="sm" onPress={onPick} isDisabled={busy}>
+        {image === undefined ? t("Choisir une image…") : t("Changer d'image…")}
+      </Button>
+      <span className="min-w-0 truncate text-sm text-muted" title={image || undefined} data-stamp-image>
+        {name}
+      </span>
+    </div>
+  );
 }
 
 export function StampsDialog({
@@ -45,7 +61,11 @@ export function StampsDialog({
   const [cfg, setCfg] = useState<StampConfig>(defaults);
   const [hasCurrent, setHasCurrent] = useState(false);
   const [wmOn, setWmOn] = useState(false);
-  const [wm, setWm] = useState({ text: t("CONFIDENTIEL"), size: 72, color: [229, 72, 77] as Rgb, opacity: 0.3, diagonal: true });
+  const [wm, setWm] = useState({ text: t("CONFIDENTIEL"), size: 72, color: [229, 72, 77] as Rgb, opacity: 0.3, diagonal: true, scale: 0.5, behind: false } as Watermark);
+  const [wmImage, setWmImage] = useState(false);
+  const [bgOn, setBgOn] = useState(false);
+  const [bgImage, setBgImage] = useState(false);
+  const [bg, setBg] = useState<PageBackground>({ color: [255, 225, 77], opacity: 0.2 });
   const [which, setWhich] = useState<"all" | "chosen" | "range">(chosen?.length ? "chosen" : "all");
   const [range, setRange] = useState("");
   const [busy, setBusy] = useState(false);
@@ -60,10 +80,16 @@ export function StampsDialog({
         if (!live || !r.current) return;
         const c = r.current;
         setHasCurrent(true);
-        setCfg({ ...c, watermark: null });
+        setCfg({ ...c, watermark: null, background: null });
         if (c.watermark) {
           setWmOn(true);
-          setWm(c.watermark);
+          setWmImage(c.watermark.image !== undefined);
+          setWm((d) => ({ ...c.watermark!, text: c.watermark!.text || d.text }));
+        }
+        if (c.background) {
+          setBgOn(true);
+          setBgImage(c.background.image !== undefined);
+          setBg(c.background);
         }
         if (c.pages.length && c.pages.length < info.pageCount) {
           setWhich("range");
@@ -79,8 +105,16 @@ export function StampsDialog({
   const pages: number[] | string = which === "all" ? [] : which === "chosen" ? (chosen ?? []) : parseRange(range, info.pageCount);
   const rangeError = typeof pages === "string" && which === "range" && range.trim() ? pages : null;
   const bands = [cfg.header.left, cfg.header.center, cfg.header.right, cfg.footer.left, cfg.footer.center, cfg.footer.right];
-  const empty = !(wmOn && wm.text.trim()) && bands.every((b) => !b.trim());
-  const invalid = typeof pages === "string" || (which !== "all" && !pages.length) || empty;
+  const watermark: Watermark | null = !wmOn ? null : wmImage ? (wm.image === undefined ? null : { ...wm, text: "" }) : wm.text.trim() ? { ...wm, image: undefined } : null;
+  const background: PageBackground | null = !bgOn ? null : bgImage ? (bg.image === undefined ? null : bg) : { ...bg, image: undefined };
+  const empty = !watermark && !background && bands.every((b) => !b.trim());
+  // Image demandée mais pas encore choisie.
+  const waiting = (wmOn && wmImage && wm.image === undefined) || (bgOn && bgImage && bg.image === undefined);
+  const invalid = typeof pages === "string" || (which !== "all" && !pages.length) || empty || waiting;
+  const pickImage = async (then: (path: string) => void) => {
+    const [file] = await engine.pickFiles("images");
+    if (file) then(file);
+  };
 
   const get = (s: Slot) => (s[0] === "h" ? cfg.header : cfg.footer)[s[1] === "l" ? "left" : s[1] === "c" ? "center" : "right"];
   const set = (s: Slot, v: string) =>
@@ -100,14 +134,24 @@ export function StampsDialog({
     const m = String(e);
     toast({
       tone: "error",
-      message: m.includes("modify_forbidden") ? t("L'auteur de ce document interdit d'en modifier le contenu.") : t("Le filigrane n'a pas pu être appliqué : {detail}", { detail: m }),
+      message: m.includes("modify_forbidden")
+        ? t("L'auteur de ce document interdit d'en modifier le contenu.")
+        : m.includes("stamps_encrypted")
+          ? t("Ce document est protégé par mot de passe : retirez d'abord la protection pour y mettre une image, un fond ou un filigrane derrière le texte.")
+          : m.includes("image_too_big")
+            ? t("Cette image est trop grande.")
+            : m.includes("image_missing")
+              ? t("L'image n'est plus dans le document : choisissez-la de nouveau.")
+              : m.includes("bad_image")
+                ? t("Cette image n'a pas pu être lue.")
+                : t("Le filigrane n'a pas pu être appliqué : {detail}", { detail: m }),
     });
   };
   const apply = async () => {
     if (invalid || typeof pages === "string") return;
     setBusy(true);
     try {
-      const config: StampConfig = { ...cfg, pages, watermark: wmOn && wm.text.trim() ? wm : null };
+      const config: StampConfig = { ...cfg, pages, watermark, background };
       const r = await engine.stamps(info.id, { kind: "apply", config, date: new Date().toLocaleDateString(locale()) });
       onApplied(r, t("Filigrane et en-têtes appliqués à {count} pages.", { count: r.count }));
       onClose();
@@ -121,7 +165,7 @@ export function StampsDialog({
     setBusy(true);
     try {
       const r = await engine.stamps(info.id, { kind: "remove" });
-      onApplied(r, t("Filigrane, en-têtes et pieds de page retirés."));
+      onApplied(r, t("Filigrane, fond, en-têtes et pieds de page retirés."));
       onClose();
     } catch (e) {
       fail(e);
@@ -149,7 +193,7 @@ export function StampsDialog({
 
   return (
     <Dialog
-      title={t("Filigrane, en-têtes et pieds de page")}
+      title={t("Filigrane, fond, en-têtes et pieds de page")}
       size="lg"
       isOpen
       isDismissable={!busy}
@@ -179,11 +223,42 @@ export function StampsDialog({
           </Checkbox>
           {wmOn && (
             <div className="ml-6 flex flex-col gap-3">
+              <RadioGroup
+                label={t("Contenu du filigrane")}
+                value={wmImage ? "image" : "text"}
+                onChange={(v) => {
+                  setWmImage(v === "image");
+                  // Un logo se met plutôt droit ; un mot, en diagonale.
+                  setWm((w) => ({ ...w, diagonal: v !== "image" }));
+                }}
+                isDisabled={busy}
+                options={[
+                  { id: "text", label: t("Texte") },
+                  { id: "image", label: t("Image") },
+                ]}
+              />
+              {wmImage ? (
+                <ImageChoice label={t("Image du filigrane")} image={wm.image} busy={busy} onPick={() => void pickImage((image) => setWm((w) => ({ ...w, image })))} />
+              ) : (
               <div className="flex flex-wrap items-end gap-3">
                 <TextField label={t("Texte du filigrane")} value={wm.text} onChange={(v) => setWm({ ...wm, text: v })} isDisabled={busy} className="w-64" />
                 <NumberField label={t("Taille")} value={wm.size} minValue={8} maxValue={400} onChange={(v) => Number.isFinite(v) && setWm({ ...wm, size: v })} isDisabled={busy} className="w-28" suffix="pt" />
               </div>
+              )}
               <div className="flex flex-wrap items-center gap-4">
+                {wmImage ? (
+                  <Slider
+                    label={t("Taille")}
+                    unit=" %"
+                    minValue={5}
+                    maxValue={100}
+                    step={5}
+                    value={Math.round(wm.scale * 100)}
+                    onChange={(v) => setWm({ ...wm, scale: (v as number) / 100 })}
+                    isDisabled={busy}
+                    className="w-48"
+                  />
+                ) : (
                 <ColorSwatches
                   aria-label={t("Couleur du filigrane")}
                   value={toHex(wm.color)}
@@ -192,6 +267,7 @@ export function StampsDialog({
                     if (rgb) setWm({ ...wm, color: rgb });
                   }}
                 />
+                )}
                 <Slider
                   label={t("Opacité")}
                   unit=" %"
@@ -214,8 +290,56 @@ export function StampsDialog({
                   { id: "horizontal", label: t("À l'horizontale") },
                 ]}
               />
+              <Checkbox isSelected={wm.behind} onChange={(behind) => setWm({ ...wm, behind })} isDisabled={busy}>
+                {t("Placer derrière le texte de la page")}
+              </Checkbox>
             </div>
           )}
+        </fieldset>
+        <fieldset className="flex flex-col gap-3">
+          <Checkbox isSelected={bgOn} onChange={setBgOn} isDisabled={busy}>
+            {t("Fond de page")}
+          </Checkbox>
+          {bgOn && (
+            <div className="ml-6 flex flex-col gap-3">
+              <RadioGroup
+                label={t("Contenu du fond de page")}
+                value={bgImage ? "image" : "color"}
+                onChange={(v) => setBgImage(v === "image")}
+                isDisabled={busy}
+                options={[
+                  { id: "color", label: t("Couleur") },
+                  { id: "image", label: t("Image (couvre toute la page)") },
+                ]}
+              />
+              <div className="flex flex-wrap items-center gap-4">
+                {bgImage ? (
+                  <ImageChoice label={t("Image du fond de page")} image={bg.image} busy={busy} onPick={() => void pickImage((image) => setBg((b) => ({ ...b, image })))} />
+                ) : (
+                  <ColorSwatches
+                    aria-label={t("Couleur du fond de page")}
+                    value={toHex(bg.color)}
+                    onChange={(c) => {
+                      const rgb = fromHex(c.toString("hex"));
+                      if (rgb) setBg({ ...bg, color: rgb });
+                    }}
+                  />
+                )}
+                <Slider
+                  label={t("Opacité")}
+                  unit=" %"
+                  minValue={5}
+                  maxValue={100}
+                  step={5}
+                  value={Math.round(bg.opacity * 100)}
+                  onChange={(v) => setBg({ ...bg, opacity: (v as number) / 100 })}
+                  isDisabled={busy}
+                  className="w-48"
+                />
+              </div>
+            </div>
+          )}
+          {(bgOn || (wmOn && wm.behind)) && <p className="text-sm text-muted">{t("Sur une page numérisée, l'image de la page cache ce qui est placé derrière.")}</p>}
         </fieldset>
 
         <fieldset className="flex flex-col gap-2">
@@ -278,7 +402,7 @@ export function StampsDialog({
           )}
         </div>
         <p className="text-sm text-muted">
-          {t("Le texte est écrit dans les pages (il s'imprime et se recherche). Appliquer de nouveau remplace le filigrane et les en-têtes précédents.")}
+          {t("Tout est écrit dans les pages : le texte s'imprime et se recherche. Appliquer de nouveau remplace le filigrane, le fond et les en-têtes précédents.")}
         </p>
       </div>
     </Dialog>

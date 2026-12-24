@@ -32,7 +32,8 @@ fn find(page: &PdfPage, start: &str) -> Option<eng::TextWord> {
 
 fn config() -> StampConfig {
     StampConfig {
-        watermark: Some(Watermark { text: "CONFIDENTIEL".into(), size: 60.0, color: [200, 30, 30], opacity: 0.3, diagonal: true }),
+        watermark: Some(Watermark { text: "CONFIDENTIEL".into(), size: 60.0, color: [200, 30, 30], opacity: 0.3, diagonal: true, image: None, scale: 0.5, behind: false }),
+        background: None,
         header: Band { left: "{fichier}".into(), center: String::new(), right: "{date}".into() },
         footer: Band { left: String::new(), center: "Page {page} sur {pages}".into(), right: String::new() },
         size: 10.0,
@@ -60,7 +61,7 @@ fn watermark_headers_and_numbers() {
     eng::pages::rotate(&doc, &[1], 1).unwrap();
 
     assert!(current(&doc).is_none());
-    let n = apply(&doc, &mut fonts, &config(), "rapport.pdf", "18/11/2026").unwrap();
+    let n = apply(&pdfium, &doc, &mut fonts, &config(), "rapport.pdf", "18/11/2026").unwrap().count;
     assert_eq!(n, total as usize);
     if let Ok(out) = std::env::var("PDFREADER_STAMPS_OUT") {
         eng::save(&doc, std::path::Path::new(&out), false).unwrap();
@@ -136,12 +137,12 @@ fn watermark_headers_and_numbers() {
     c2.footer = Band { left: String::new(), center: String::new(), right: "{page}/{pages}".into() };
     c2.pages = vec![0, 1, 2];
     c2.first_number = 10;
-    assert_eq!(apply(&doc, &mut fonts, &c2, "rapport.pdf", "18/11/2026").unwrap(), 3);
+    assert_eq!(apply(&pdfium, &doc, &mut fonts, &c2, "rapport.pdf", "18/11/2026").unwrap().count, 3);
     let p0 = joined(&doc.pages().get(0).unwrap());
     assert!(!p0.contains("CONFIDENTIEL") && !p0.contains("rapport.pdf") && p0.contains("10/12"), "{p0}");
     assert!(joined(&doc.pages().get(2).unwrap()).contains("12/12"));
     assert_eq!(bag(&doc.pages().get(5).unwrap()), original[5], "pages hors sélection rendues à l'origine");
-    assert!(apply(&doc, &mut fonts, &StampConfig { watermark: None, header: Band::default(), footer: Band::default(), ..config() }, "", "").is_err());
+    assert!(apply(&pdfium, &doc, &mut fonts, &StampConfig { watermark: None, header: Band::default(), footer: Band::default(), ..config() }, "", "").is_err());
 
     // Enregistré, relu, puis tout retiré.
     let out = dir.join("filigrane.pdf");

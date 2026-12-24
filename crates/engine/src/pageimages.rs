@@ -134,6 +134,10 @@ pub fn list(page: &PdfPage, index: i32) -> Vec<PageImage> {
         if r[2] - r[0] < 0.5 || r[3] - r[1] < 0.5 || rect[0] >= frame.width() || rect[1] >= frame.height() || rect[0] + rect[2] <= 0.0 || rect[1] + rect[3] <= 0.0 {
             continue;
         }
+        // Filigrane ou fond posé par PDFReader : il se règle dans sa boîte.
+        if crate::stamps::is_ours(o) {
+            continue;
+        }
         let (mut pw, mut ph) = (0u32, 0u32);
         unsafe { b.FPDFImageObj_GetImagePixelSize(image, &mut pw, &mut ph) };
         out.push(PageImage { page: index, key: ImageKey { group, matrix, nth }, rect, pixels: [pw, ph], angled: !aligned(&v), placed });
@@ -155,13 +159,13 @@ pub fn nearest(list: &[PageImage], m: &Matrix) -> Option<usize> {
 
 /* ---------------------------------------------------------------- fichier image */
 
-struct Picture {
-    image: Stream,
-    mask: Option<Stream>,
+pub(crate) struct Picture {
+    pub image: Stream,
+    pub mask: Option<Stream>,
     /// Redresse les pixels (orientation EXIF) dans le carré unité.
-    upright: Matrix,
+    pub upright: Matrix,
     /// Taille naturelle, image redressée (points).
-    size: (f64, f64),
+    pub size: (f64, f64),
 }
 
 /// Nombre de composantes d'un JPEG (segment SOF).
@@ -212,7 +216,7 @@ fn upright(o: Orientation) -> (Matrix, bool) {
     }
 }
 
-fn load(path: &Path) -> Result<Picture> {
+pub(crate) fn load(path: &Path) -> Result<Picture> {
     if std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > crate::images::MAX_FILE {
         bail!("image_too_big");
     }
@@ -276,7 +280,7 @@ fn splice(s: &[u8], from: usize, to: usize, with: &str) -> Vec<u8> {
 }
 
 /// Ajoute `text` après le contenu, dans l'état de départ de la page.
-fn append(s: &[u8], sc: &Scan, text: &str) -> Vec<u8> {
+pub(crate) fn append(s: &[u8], sc: &Scan, text: &str) -> Vec<u8> {
     let root = &sc.levels[0];
     let neutral = sc.open == 0 && root.state.is_empty() && root.clips.is_empty();
     crate::surgery::appended(s, (!neutral).then_some(sc.open), text)

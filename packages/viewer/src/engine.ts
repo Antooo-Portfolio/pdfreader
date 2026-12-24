@@ -568,7 +568,7 @@ export interface EngineClient {
   pageText(doc: number, page: number, op: PageTextOp): Promise<{ id: string | null; blocks: TextBlock[] }>;
   /** Organiser les pages du document ouvert (annulable) ; la génération du document change. */
   pages(doc: number, op: PageOp): Promise<PagesResult>;
-  /** Filigrane, en-têtes et pieds de page : réglage en place, application, retrait (annulables
+  /** Filigrane, fond, en-têtes et pieds de page : réglage en place, application, retrait (annulables
    *  avec les pages ; la génération du document change). */
   stamps(doc: number, op: StampOp): Promise<StampsResult>;
   /** Reconnaître le texte (OCR, moteur de Windows) : langues, une page, fin de série, retrait. */
@@ -814,7 +814,7 @@ export interface FormDetectResult {
 
 export type TextEditOp = { kind: "list" } | { kind: "edit"; objects: number[]; expected: string; text: string };
 
-/** Filigrane, en-têtes et pieds de page. Champs remplacés page par page : {page}, {pages},
+/** Filigrane, fond, en-têtes et pieds de page. Champs remplacés page par page : {page}, {pages},
  *  {date}, {fichier} (ou {file}). */
 export interface Watermark {
   text: string;
@@ -823,6 +823,18 @@ export interface Watermark {
   /** De 0,05 à 1. */
   opacity: number;
   diagonal: boolean;
+  /** Image à la place du texte : son fichier, ou "" pour celle que le document contient déjà. */
+  image?: string;
+  /** Place prise par l'image, en part de la page (0,05 à 1). */
+  scale: number;
+  /** Dessiné derrière le contenu de la page. */
+  behind: boolean;
+}
+/** Fond de page : image qui couvre la page (comme pour le filigrane), sinon couleur. */
+export interface PageBackground {
+  color: Rgb;
+  image?: string;
+  opacity: number;
 }
 export interface StampBand {
   left: string;
@@ -831,6 +843,7 @@ export interface StampBand {
 }
 export interface StampConfig {
   watermark: Watermark | null;
+  background: PageBackground | null;
   header: StampBand;
   footer: StampBand;
   /** Taille du texte des en-têtes et pieds de page (points). */
@@ -901,6 +914,7 @@ export interface CleanOptions {
   comments: boolean;
   bookmarks: boolean;
   hiddenText: boolean;
+  hiddenLayers: boolean;
 }
 export interface CleanReport {
   metadata: boolean;
@@ -909,6 +923,8 @@ export interface CleanReport {
   comments: number;
   bookmarks: boolean;
   hiddenText: number;
+  /** Calques masqués retirés, avec leur contenu. */
+  hiddenLayers: number;
   before: number;
   after: number;
 }

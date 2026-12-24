@@ -130,6 +130,8 @@ pub struct Mark {
     pub end: usize,
     /// Noms donnés en opérandes : l'étiquette, puis celui des propriétés si elles sont rangées à part.
     pub names: Vec<Vec<u8>>,
+    /// Position après le « EMC » qui le ferme (absent : jamais refermé).
+    pub close: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -420,10 +422,13 @@ pub fn scan_from(s: &mut [u8], ctm: Matrix) -> Scan {
             b"BMC" => inside.push(None),
             b"BDC" => {
                 inside.push(Some(marks.len()));
-                marks.push(Mark { start: from, end: lx.at, names: arg_names });
+                marks.push(Mark { start: from, end: lx.at, names: arg_names, close: None });
             }
             b"EMC" => {
-                inside.pop();
+                if let Some(Some(m)) = inside.pop() {
+                    let m: &mut Mark = &mut marks[m];
+                    m.close = Some(lx.at);
+                }
             }
             b"BT" => block = Some((from, ctm)),
             b"ET" => block = None,

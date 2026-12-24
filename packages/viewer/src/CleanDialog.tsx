@@ -1,6 +1,6 @@
 /** Phase 2, « Nettoyer le document » : retire les informations cachées avant de partager un PDF
- *  (métadonnées, pièces jointes, scripts, commentaires, signets, texte invisible), dans une
- *  copie ou à la place du fichier, toujours réécrit en entier. */
+ *  (métadonnées, pièces jointes, scripts, commentaires, signets, texte invisible, calques masqués), dans
+ *  une copie ou à la place du fichier, toujours réécrit en entier. */
 import { t, Banner, Button, Checkbox, Dialog, useToast } from "@pdfreader/ui";
 import { useState } from "react";
 import type { CleanOptions, CleanReport, DocInfo, EngineClient, SaveResult } from "./engine";
@@ -14,6 +14,7 @@ export function cleanSummary(r: CleanReport): string {
   if (r.comments) parts.push(r.comments === 1 ? t("1 commentaire") : t("{count} commentaires", { count: r.comments }));
   if (r.bookmarks) parts.push(t("les signets"));
   if (r.hiddenText) parts.push(t("le texte invisible"));
+  if (r.hiddenLayers) parts.push(r.hiddenLayers === 1 ? t("1 calque masqué") : t("{count} calques masqués", { count: r.hiddenLayers }));
   return parts.length ? t("Retiré : {list}.", { list: parts.join(", ") }) : t("Aucune information cachée trouvée ; le fichier a été réécrit sans ses anciennes versions.");
 }
 
@@ -30,7 +31,7 @@ export function CleanDialog({
   onClose: () => void;
 }) {
   const toast = useToast();
-  const [o, setO] = useState<CleanOptions>({ metadata: true, attachments: true, scripts: true, comments: false, bookmarks: false, hiddenText: false });
+  const [o, setO] = useState<CleanOptions>({ metadata: true, attachments: true, scripts: true, comments: false, bookmarks: false, hiddenText: false, hiddenLayers: true });
   const [busy, setBusy] = useState(false);
   const set = (k: keyof CleanOptions) => (v: boolean) => setO((p) => ({ ...p, [k]: v }));
   const any = Object.values(o).some(Boolean);
@@ -99,6 +100,9 @@ export function CleanDialog({
         </Checkbox>
         <Checkbox isSelected={o.scripts} onChange={set("scripts")} isDisabled={busy}>
           {t("Scripts et actions automatiques (dont les calculs des formulaires)")}
+        </Checkbox>
+        <Checkbox isSelected={o.hiddenLayers} onChange={set("hiddenLayers")} isDisabled={busy}>
+          {t("Calques masqués (ce que le document contient sans l'afficher)")}
         </Checkbox>
         <Checkbox isSelected={o.comments} onChange={set("comments")} isDisabled={busy}>
           {t("Commentaires et annotations (les champs et les liens restent)")}
