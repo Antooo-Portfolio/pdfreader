@@ -1541,3 +1541,13 @@ Vérifié : 4 tests du moteur de plus (rendu comparé au pixel, contenu du fichi
 graphique laissé ouvert) ; scénario complété dans les deux parties existantes, et étape à répéter
 (`check.py --e2e --stage filigrane`). Rendu regardé. Non essayé : choisir l'image par la fenêtre de Windows
 (non pilotable), un vrai plan à calques venu d'un logiciel de dessin.
+
+## Version 0.15.0 — préparation (2026-12-24)
+
+Branche `release-0.15.0` : version, notes, site (fr, en). Contenu : filigrane en image, fond de page, calques
+masqués. Setups construits pendant la CI de main, terminée verte ensuite sur le même code.
+
+Vérifié sur les setups construits : signature de mise à jour valide, latest.json correct, aucun nom dans
+l'exécutable, mise à niveau 0.14.0 → 0.15.0 (données et lecteur par défaut inchangés), scénario complet trois
+fois sur la version installée et une fois sur le programme du setup hors ligne. La 0.14.0 officielle est remise
+en place ensuite.
