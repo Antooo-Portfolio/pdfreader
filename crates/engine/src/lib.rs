@@ -231,6 +231,8 @@ pub mod compare;
 pub mod detect;
 pub mod pages;
 pub mod crop;
+pub mod labels;
+pub mod metadata;
 pub mod export;
 pub mod images;
 pub mod security;

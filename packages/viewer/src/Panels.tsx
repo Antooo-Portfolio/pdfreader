@@ -119,7 +119,7 @@ export function ThumbnailsPanel({
                   data-thumb={i + 1}
                   tabIndex={current ? 0 : -1}
                   aria-current={current ? "page" : undefined}
-                  aria-label={t("Page {page}", { page: i + 1 })}
+                  aria-label={info.labels ? t("Page {label} ({page} sur {total})", { label: info.labels[i] ?? "", page: i + 1, total: info.pageCount }) : t("Page {page}", { page: i + 1 })}
                   onClick={() => onGoTo(i + 1)}
                   className="focus-ring flex cursor-default flex-col items-center gap-1 rounded-md p-1 outline-none hover:bg-surface-hover"
                 >
@@ -136,8 +136,8 @@ export function ThumbnailsPanel({
                       style={{ width: iw, height: ih, transform: `scale(${fit}) ${rotationTransform(rotation, iw, ih) ?? ""}` }}
                     />
                   </span>
-                  <span className={clsx("text-xs tabular-nums", current ? "font-semibold text-fg" : "text-muted")} style={{ height: THUMB_LABEL - 4 }}>
-                    {i + 1}
+                  <span className={clsx("max-w-32 truncate text-xs tabular-nums", current ? "font-semibold text-fg" : "text-muted")} style={{ height: THUMB_LABEL - 4 }}>
+                    {info.labels?.[i] ?? i + 1}
                   </span>
                 </button>
               </li>

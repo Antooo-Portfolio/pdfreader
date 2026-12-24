@@ -14,7 +14,7 @@ use pdfreader_engine as eng;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::protocol::{AnnotOp, Answer, CertOp, DocInfo, Envelope, OpenResult, OcrOp, PageOp, PageTextOp, Request, SaveResult, SignRequest, StampOp, TextEditOp, WordStep, read_frame, write_frame};
+use crate::protocol::{AnnotOp, Answer, CertOp, DocInfo, DocOp, Envelope, OpenResult, OcrOp, PageOp, PageTextOp, Request, SaveResult, SignRequest, StampOp, TextEditOp, WordStep, read_frame, write_frame};
 
 /// Commentaire créé (s'il y en a un) et liste à jour des commentaires de la page.
 #[derive(Debug, Serialize)]
@@ -283,6 +283,9 @@ pub fn main(lib_dir: PathBuf) {
             Request::EditLink { doc, op } => {
                 out.reply(id, links_op(pdfium, &mut docs, doc, op));
             }
+            Request::EditDocument { doc, op } => {
+                out.reply(id, document_op(pdfium, &mut docs, doc, op));
+            }
             Request::PageImages { doc, page, op } => {
                 out.reply(id, page_images(pdfium, &mut docs, doc, page, op));
             }
@@ -514,6 +517,7 @@ fn info_of(id: u32, e: &Entry) -> DocInfo {
         title: doc.metadata().get(PdfDocumentMetadataTagType::Title).map(|t| t.value().to_string()).filter(|t| !t.is_empty()),
         page_count: doc.pages().len(),
         pages,
+        labels: eng::labels::shown(doc),
         encrypted: e.password.is_some(),
         has_form: doc.form().is_some(),
         is_xfa: doc.form().map(|f| matches!(f.form_type(), PdfFormType::XfaFull | PdfFormType::XfaForeground)).unwrap_or(false),
@@ -872,6 +876,18 @@ struct LinksResult {
 
 /// Les liens sont écrits par lopdf dans une copie en clair, relue ensuite (annulable).
 fn links_op(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, op: eng::links::LinkOp) -> Result<LinksResult, String> {
+    rewrite(pdfium, docs, id, |bytes, doc| eng::links::apply(bytes, &op, &frames(doc)))
+}
+
+/// Propriétés et numéros de pages, écrits de la même façon.
+fn document_op(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, op: DocOp) -> Result<LinksResult, String> {
+    rewrite(pdfium, docs, id, |bytes, _| match &op {
+        DocOp::Describe { description } => eng::metadata::describe(bytes, description, &eng::annotations::pdf_date_now()),
+        DocOp::Number { numbering } => eng::labels::number(bytes, numbering.as_ref()),
+    })
+}
+
+fn rewrite(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, change: impl Fn(&[u8], &PdfDocument) -> anyhow::Result<Vec<u8>>) -> Result<LinksResult, String> {
     let e = docs.get_mut(&id).ok_or("document fermé")?;
     if !eng::permissions(&e.doc).modify {
         return Err("modify_forbidden".into());
@@ -881,7 +897,7 @@ fn links_op(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, op
     }
     let before = page_state(e);
     let bytes = e.doc.save_to_bytes().map_err(|err| format!("{err:?}"))?;
-    let out = eng::links::apply(&bytes, &op, &frames(&e.doc)).map_err(|err| err.to_string())?;
+    let out = change(&bytes, &e.doc).map_err(|err| err.to_string())?;
     e.doc = pdfium.load_pdf_from_byte_vec(out, None).map_err(|err| format!("{err:?}"))?;
     e.fonts.clear();
     e.full_save = true;
@@ -1219,6 +1235,11 @@ fn page_op(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, op:
         }
         op => {
             let before = page_state(e);
+            // Les numéros affichés suivent leurs pages (PDFium les laisse en place).
+            let labels = (eng::labels::shown(&e.doc).is_some() && !eng::is_encrypted(&e.doc)).then(|| match &before {
+                Some(s) => eng::labels::sections(&s.bytes).ok(),
+                None => e.doc.save_to_bytes().ok().and_then(|b| eng::labels::sections(&b).ok()),
+            });
             let r = match op {
                 PageOp::Rotate { pages, quarters } => pages::rotate(&e.doc, &pages, quarters),
                 PageOp::Delete { pages } => pages::delete(&e.doc, &pages).inspect(|_| e.full_save = true),
@@ -1256,6 +1277,16 @@ fn page_op(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, op:
                 }
                 PageOp::Undo | PageOp::Redo => unreachable!(),
             };
+            let r = r.and_then(|m| {
+                let moved = m.len() as i32 != e.doc.pages().len() || m.iter().enumerate().any(|(i, n)| *n != Some(i as i32));
+                if let Some(old) = labels.flatten().filter(|_| moved) {
+                    let bytes = e.doc.save_to_bytes().map_err(|err| anyhow::anyhow!("{err:?}"))?;
+                    e.doc = pdfium.load_pdf_from_byte_vec(eng::labels::follow(&bytes, &old, &m)?, None).map_err(|err| anyhow::anyhow!("{err:?}"))?;
+                    e.fonts.clear();
+                    e.full_save = true;
+                }
+                Ok(m)
+            });
             match r {
                 Ok(m) => {
                     match before {

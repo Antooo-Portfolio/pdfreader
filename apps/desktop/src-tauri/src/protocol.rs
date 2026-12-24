@@ -22,6 +22,8 @@ pub struct DocInfo {
     pub page_count: i32,
     /// Taille de chaque page en points PDF (largeur, hauteur), rotation comprise.
     pub pages: Vec<[f32; 2]>,
+    /// Numéros affichés, quand le document en a d'autres que 1, 2, 3… (i, ii, A-1).
+    pub labels: Option<Vec<String>>,
     pub encrypted: bool,
     pub has_form: bool,
     pub is_xfa: bool,
@@ -111,6 +113,8 @@ pub enum Request {
     Properties { doc: u32 },
     /// Bords vides autour du contenu d'une page.
     PageEdges { doc: u32, page: i32 },
+    /// Propriétés (titre, auteur…) ou numéros des pages.
+    EditDocument { doc: u32, op: DocOp },
     /// Remplace les signets (écrits au prochain enregistrement).
     SetBookmarks { doc: u32, items: Vec<eng::outline::OutlineItem> },
     Attachments { doc: u32 },
@@ -203,6 +207,7 @@ impl Request {
             | Bookmarks { doc }
             | Properties { doc }
             | PageEdges { doc, .. }
+            | EditDocument { doc, .. }
             | SetBookmarks { doc, .. }
             | Attachments { doc }
             | Signatures { doc }
@@ -255,6 +260,7 @@ impl Request {
             | Ocr { .. }
             | Redact { .. }
             | EditLink { .. }
+            | EditDocument { .. }
             | PageImages { .. }
             | FormEdit { .. }
             | FormDetect { .. }
@@ -367,6 +373,15 @@ pub enum OcrOp {
 pub struct RedactArea {
     pub page: i32,
     pub rects: Vec<[f32; 4]>,
+}
+
+/// Modification qui porte sur tout le document.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DocOp {
+    Describe { description: eng::metadata::Description },
+    /// Sans `numbering` : retour à 1, 2, 3…
+    Number { numbering: Option<eng::labels::Numbering> },
 }
 
 /// Opération sur les pages (index dans l'ordre actuel du document).

@@ -20,6 +20,8 @@ export interface DocInfo {
   pageCount: number;
   /** Taille de chaque page en points PDF : [largeur, hauteur]. */
   pages: [number, number][];
+  /** Numéros affichés, quand le document en a d'autres que 1, 2, 3… (i, ii, A-1) ; null sinon. */
+  labels: string[] | null;
   encrypted: boolean;
   hasForm: boolean;
   isXfa: boolean;
@@ -622,6 +624,8 @@ export interface EngineClient {
   /** Compare l'aspect de deux pages ; une seule : relève ses images. */
   compareLook(old: number, other: number, oldPage: number | null, newPage: number | null): Promise<CompareLooks>;
   /** Ajouter, modifier ou supprimer un lien (annulable avec les pages). */
+  /** Propriétés du document (titre, auteur…) ou numéros des pages ; annulable comme une opération sur les pages. */
+  editDocument(doc: number, op: DocOp): Promise<{ info: DocInfo; canUndo: boolean; canRedo: boolean }>;
   editLink(doc: number, op: LinkOp): Promise<{ info: DocInfo; canUndo: boolean; canRedo: boolean }>;
   /** Caviarder : supprime réellement ce qui est sous les zones, recouvertes de `fill`. */
   redact(doc: number, areas: RedactArea[], fill: [number, number, number]): Promise<RedactResult>;
@@ -1010,6 +1014,14 @@ export type PageTextOp =
   | { kind: "delete"; id: string };
 
 /** Opération sur les pages (index à partir de 0, dans l'ordre actuel). */
+/** Style des numéros de page ; « none » : le préfixe seul. */
+export type LabelStyle = "decimal" | "romanLower" | "romanUpper" | "lettersLower" | "lettersUpper" | "none";
+
+export type DocOp =
+  | { kind: "describe"; description: { title: string; author: string; subject: string; keywords: string } }
+  /** `restart` : les pages suivantes repartent à 1 ; `numbering` null : retour à 1, 2, 3… */
+  | { kind: "number"; numbering: { pages: number[]; style: LabelStyle; prefix: string; first: number; restart: boolean } | null };
+
 export type PageOp =
   | { kind: "rotate"; pages: number[]; quarters: number }
   | { kind: "delete"; pages: number[] }

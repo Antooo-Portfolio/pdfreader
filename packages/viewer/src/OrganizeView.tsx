@@ -27,6 +27,7 @@ import {
   FileType,
   FilePlus2,
   ImageDown,
+  ListOrdered,
   Redo2,
   Replace,
   RotateCcw,
@@ -37,9 +38,10 @@ import {
 } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { Key, Selection } from "react-aria-components";
-import { type DocInfo, type EngineClient, type PageOp, TILE } from "./engine";
+import { type DocInfo, type DocOp, type EngineClient, type PageOp, TILE } from "./engine";
 import type { OpenFile } from "./CompareDialog";
 import { CropDialog } from "./CropDialog";
+import { NumberingDialog } from "./NumberingDialog";
 import { ReplaceDialog } from "./ReplaceDialog";
 import type { OpenDoc } from "./state";
 
@@ -132,6 +134,7 @@ export function OrganizeView({
   const [perFile, setPerFile] = useState(1);
   const [replacing, setReplacing] = useState(false);
   const [cropping, setCropping] = useState(false);
+  const [numbering, setNumbering] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const scrollBox = useRef<HTMLDivElement>(null);
   /** Glisser en cours : pages déplacées, position d'arrivée (avant la page `before`), trait d'insertion. */
@@ -227,6 +230,29 @@ export function OrganizeView({
       { kind: "insertFile", at: insertAt, path, password: null, pages: null },
       inserted,
     );
+  };
+  /** Numéros affichés : les pages choisies le restent. */
+  const number = async (op: DocOp) => {
+    setBusy(true);
+    try {
+      const r = await engine.editDocument(info.id, op);
+      onChanged(r.info);
+      onHistory({ canUndo: r.canUndo, canRedo: r.canRedo });
+      return true;
+    } catch (e) {
+      const m = String(e);
+      toast({
+        tone: "error",
+        message: m.includes("encrypted")
+          ? t("Ce document est protégé par un mot de passe : retirez d'abord la protection (Protéger), puis numérotez ses pages.")
+          : m.includes("modify_forbidden")
+            ? t("L'auteur de ce document interdit d'en modifier le contenu.")
+            : t("L'opération a échoué : {detail}", { detail: m }),
+      });
+      return false;
+    } finally {
+      setBusy(false);
+    }
   };
   const undo = () => history.canUndo && void apply({ kind: "undo" }, () => []);
   const redo = () => history.canRedo && void apply({ kind: "redo" }, () => []);
@@ -534,6 +560,12 @@ export function OrganizeView({
           onPress={() => setCropping(true)}
           isDisabled={!chosen.length || busy}
         />
+        <IconButton
+          label={t("Numéroter les pages")}
+          icon={<ListOrdered size={18} />}
+          onPress={() => setNumbering(true)}
+          isDisabled={busy}
+        />
         <ToolbarSeparator />
         <IconButton
           label={t("Extraire les pages dans un nouveau fichier")}
@@ -646,7 +678,7 @@ export function OrganizeView({
               <GridListItem
                 key={keyOf(i)}
                 id={keyOf(i)}
-                textValue={t("Page {page}", { page: i + 1 })}
+                textValue={info.labels ? t("Page {label} ({page} sur {total})", { label: info.labels[i] ?? "", page: i + 1, total: info.pageCount }) : t("Page {page}", { page: i + 1 })}
                 className={clsx(
                   "group relative w-[172px] p-2",
                   drag?.pages.includes(i) && "opacity-50",
@@ -677,8 +709,14 @@ export function OrganizeView({
                       style={{ width: w, height: h }}
                     />
                   </div>
-                  <span className="text-sm tabular-nums" data-page-label>
-                    {i + 1}
+                  <span className="max-w-full truncate text-sm tabular-nums" data-page-label>
+                    {info.labels ? (
+                      <>
+                        {info.labels[i]} <span className="text-muted">({i + 1})</span>
+                      </>
+                    ) : (
+                      i + 1
+                    )}
                   </span>
                 </div>
               </GridListItem>
@@ -698,6 +736,7 @@ export function OrganizeView({
           onClose={() => setCropping(false)}
         />
       )}
+      {numbering && <NumberingDialog info={info} chosen={chosen} onNumber={number} onClose={() => setNumbering(false)} />}
       {replacing && (
         <ReplaceDialog
           engine={engine}

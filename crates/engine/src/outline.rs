@@ -35,7 +35,7 @@ pub fn count(items: &[OutlineItem]) -> usize {
 }
 
 /// Titre en chaîne de texte PDF : ASCII tel quel, sinon UTF-16BE avec indicateur d'ordre.
-fn text_string(s: &str) -> Object {
+pub(crate) fn text_string(s: &str) -> Object {
     let clean: String = s.chars().filter(|c| !c.is_control()).take(500).collect();
     if clean.is_ascii() {
         Object::String(clean.into_bytes(), StringFormat::Literal)
