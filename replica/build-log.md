@@ -1727,3 +1727,24 @@ document protégé par un mot de passe : retirer d'abord la protection.
 
 Vérifié : 7 tests du moteur, une nouvelle partie du scénario (`--stage numeros`), captures des boîtes, fichier relu
 par pypdf et pikepdf. Vérification complète verte : 144 tests, scénario de 34 parties trois fois.
+
+## Phase 2 — livret, plusieurs pages par feuille, affiche (2026-12-24)
+
+Branche `phase2-livret`, créée à partir de `main` (rognage, propriétés et numéros de page fusionnés).
+
+- Boîte Imprimer → « Disposition » : une page par feuille (inchangé), plusieurs pages par feuille, livret à plier,
+  affiche à assembler. L'aperçu montre chaque face, ou l'affiche entière avec les bords des feuilles, et le nombre de
+  feuilles de papier. La disposition n'est pas mémorisée : une impression ordinaire reste ordinaire.
+- `printLayout.ts` décide de l'ordre des pages et du sens de la feuille ; `print_win.rs` imprime face par face, avec
+  des marges égales de chaque côté pour que le pli d'un livret tombe au milieu.
+- Livret : recto verso sur le bord court si l'imprimante sait le faire, sinon « Rectos seulement » puis « Versos
+  seulement ». Affiche : feuilles qui se recouvrent d'un centimètre, avec repères de collage.
+
+Corrigé en route : « Recto seulement » et « Non disponible » restaient en français dans l'interface anglaise.
+
+Limites : dans une même feuille, une page en paysage au milieu de pages en portrait n'est pas tournée. Rien n'a été
+imprimé sur du papier : le recto verso d'un livret reste à essayer sur une vraie imprimante.
+
+Vérifié : impressions réelles vers « Microsoft Print to PDF » relues au pixel (ordre des cases, cases blanches, qualité
+réduite, affiche), une nouvelle partie du scénario (`--stage impression`), captures de la boîte et du livret imprimé.
+Vérification complète verte : 145 tests, scénario de 35 parties trois fois.

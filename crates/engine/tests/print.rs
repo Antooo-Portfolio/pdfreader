@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use pdfreader_engine as eng;
 use pdfreader_engine::fill::{self, FieldInput};
-use pdfreader_engine::print_win::{self, Duplex, Orientation, PrintOptions, Scale};
+use pdfreader_engine::print_win::{self, Duplex, Grid, GridKind, Orientation, PrintOptions, Scale};
 
 use crate::common;
 use common::pdfium;
@@ -37,6 +37,7 @@ fn opts(out: &Path, pages: Vec<i32>, comments: bool) -> PrintOptions {
     PrintOptions {
         printer: PRINTER.into(),
         pages,
+        grid: None,
         scale: Scale::Fit,
         custom_scale: 100.0,
         orientation: Orientation::Auto,
@@ -207,6 +208,85 @@ fn comments_option_page_range_and_orientation() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Quatre pages unies (rouge, verte, bleue, noire) : on lit la couleur de chaque case.
+fn coloured(pdfium: &pdfium_render::prelude::Pdfium) -> pdfium_render::prelude::PdfDocument<'_> {
+    use lopdf::{Document, Object, Stream, dictionary};
+    let mut d = Document::with_version("1.7");
+    let tree = d.new_object_id();
+    let kids: Vec<Object> = ["1 0 0", "0 0.7 0", "0 0 1", "0 0 0"]
+        .iter()
+        .map(|c| {
+            let s = d.add_object(Stream::new(dictionary! {}, format!("{c} rg 0 0 595 842 re f").into_bytes()));
+            d.add_object(dictionary! {"Type"=>"Page","Parent"=>tree,"Contents"=>s,"MediaBox"=>vec![0.into(),0.into(),595.into(),842.into()]}).into()
+        })
+        .collect();
+    d.objects.insert(tree, dictionary! {"Type"=>"Pages","Count"=>4,"Kids"=>kids}.into());
+    let c = d.add_object(dictionary! {"Type"=>"Catalog","Pages"=>tree});
+    d.trailer.set("Root", c);
+    let mut b = Vec::new();
+    d.save_to(&mut b).unwrap();
+    pdfium.load_pdf_from_byte_vec(b, None).unwrap()
+}
+
+#[test]
+fn several_pages_per_sheet_booklet_and_poster() {
+    let Some(_) = ready("01-texte-10p.pdf") else { return };
+    let pdfium = pdfium();
+    let dir = tmp_dir();
+    let doc = coloured(&pdfium);
+    let run = |name: &str, pages: Vec<i32>, orientation: Orientation, grid: Grid, vector: bool| {
+        let out = dir.join(name);
+        print_win::print(&doc, &PrintOptions { grid: Some(grid), orientation, ..opts(&out, pages, true) }, vector).unwrap();
+        wait_file(&out);
+        let n = Shot::of(&pdfium, &out, 0).1;
+        (0..n).map(|i| Shot::of(&pdfium, &out, i).0).collect::<Vec<_>>()
+    };
+    let at = |s: &Shot, x: f32, y: f32| {
+        let i = (((y * s.h as f32) as i32 * s.w + (x * s.w as f32) as i32) * 4) as usize;
+        match (s.rgba[i] > 128, s.rgba[i + 1] > 128, s.rgba[i + 2] > 128) {
+            (true, false, false) => 'r',
+            (false, true, false) => 'v',
+            (false, false, true) => 'b',
+            (false, false, false) => 'n',
+            (true, true, true) => '.',
+            _ => '?',
+        }
+    };
+    let grid = |kind, cols, rows, lines| Grid { kind, cols, rows, lines };
+
+    // Quatre par feuille, en vectoriel puis en image ; la cinquième case part sur une autre feuille.
+    for vector in [true, false] {
+        let s = run("quatre.pdf", vec![0, 1, 2, 3, 0], Orientation::Portrait, grid(GridKind::Pages, 2, 2, true), vector);
+        assert_eq!(s.len(), 2);
+        assert!(s[0].h > s[0].w);
+        let seen: String = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75), (0.5, 0.5)].iter().map(|(x, y)| at(&s[0], *x, *y)).collect();
+        assert_eq!(seen, "rvbn.", "ordre des cases, blanc entre elles");
+        assert_eq!((at(&s[1], 0.25, 0.25), at(&s[1], 0.75, 0.25)), ('r', '.'));
+    }
+
+    // Livret : feuille en paysage, cases blanches permises, pages collées au pli.
+    let s = run("livret.pdf", vec![-1, 0, 1, 2], Orientation::Landscape, grid(GridKind::Booklet, 2, 1, false), true);
+    assert_eq!(s.len(), 2);
+    assert!(s[0].w > s[0].h);
+    assert_eq!((at(&s[0], 0.25, 0.5), at(&s[0], 0.75, 0.5)), ('.', 'r'));
+    assert_eq!((at(&s[1], 0.25, 0.5), at(&s[1], 0.75, 0.5)), ('v', 'b'));
+
+    // Affiche : une page sur 2 × 2 feuilles, chacune couverte.
+    let s = run("affiche.pdf", vec![2], Orientation::Portrait, grid(GridKind::Poster, 2, 2, true), true);
+    assert_eq!(s.len(), 4);
+    for t in &s {
+        assert_eq!(at(t, 0.5, 0.5), 'b');
+    }
+    // Coin du haut de l'affiche : le bord de la page est au bord de la première feuille seulement.
+    let edge = |t: &Shot, x0: f32, x1: f32| t.count(x0, 0.4, x1, 0.6, |r, g, b| b > 200 && r < 60 && g < 60);
+    assert!(edge(&s[1], 0.0, 0.03) > 0, "la deuxième feuille commence dans l'image");
+
+    // Demandes impossibles.
+    let bad = PrintOptions { grid: Some(grid(GridKind::Pages, 0, 2, false)), ..opts(&dir.join("x.pdf"), vec![0], true) };
+    assert!(print_win::print(&doc, &bad, true).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Impression sur une vraie imprimante, lancée à la main seulement :
 ///     PDFREADER_TEST_PRINTER="Nom de l'imprimante" cargo test -p pdfreader-engine --test print real_printer -- --ignored
 /// Trois pages en recto verso (bord long), avec les commentaires : à vérifier sur le papier.
@@ -227,6 +307,7 @@ fn real_printer_duplex() {
     let opts = PrintOptions {
         printer: printer.clone(),
         pages: vec![0, 1, 2],
+        grid: None,
         scale: Scale::Fit,
         custom_scale: 100.0,
         orientation: Orientation::Auto,

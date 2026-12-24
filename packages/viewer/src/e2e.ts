@@ -1,6 +1,7 @@
 import type { AppActions } from "./App";
 import { type Annot, type DocInfo, type EngineClient, type EngineRestart, isOpenError, type PageOp, type WordReport } from "./engine";
 import { parseRange, subset } from "./prefs";
+import { bestGrid, bookletPages } from "./printLayout";
 import { matcher } from "./SearchPanel";
 import { selectionToPageRects } from "./selection";
 import { readingPassages } from "./speech";
@@ -99,6 +100,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2replace = await runPhase2Replace(engine, actions, path);
     steps.phase2crop = await runPhase2Crop(engine, actions, path);
     steps.phase2labels = await runPhase2Labels(engine, actions, path);
+    steps.phase2print = await runPhase2Print(engine, actions, path);
     steps.ok =
       m1 &&
       (steps.m2 as { ok: boolean }).ok &&
@@ -134,7 +136,8 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2paragraph as { ok: boolean }).ok &&
       (steps.phase2word as { ok: boolean }).ok &&
       (steps.phase2crop as { ok: boolean }).ok &&
-      (steps.phase2labels as { ok: boolean }).ok;
+      (steps.phase2labels as { ok: boolean }).ok &&
+      (steps.phase2print as { ok: boolean }).ok;
   } catch (e) {
     steps.error = String(e);
     steps.ok = false;
@@ -2177,6 +2180,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.labels = await runPhase2Labels(engine, actions, path, await engine.e2ePause());
       r.ok = (r.labels as { ok: boolean }).ok;
+    } else if (stage === "impression") {
+      // Seulement les dispositions d'impression.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.print = await runPhase2Print(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.print as { ok: boolean }).ok;
     } else if (stage === "crash") {
       if (!first) throw new Error("aucun fichier passé en argument");
       const a = await waitFor(() => actions.doc());
@@ -3570,6 +3579,108 @@ async function runPhase2Replace(engine: EngineClient, actions: AppActions, path:
 }
 
 /** Rogner des pages : cadre tiré à la souris, marges au clavier, bords blancs, texte masqué, retour. */
+/** Plusieurs pages par feuille, livret, affiche : ordre des pages, boîte Imprimer, vraie impression. */
+async function runPhase2Print(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  const eq = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  let step = "calculs";
+  try {
+    const seq = (n: number) => [...Array(n).keys()];
+    checks.booklet =
+      eq(bookletPages(seq(8), "both", false), [7, 0, 1, 6, 5, 2, 3, 4]) &&
+      eq(bookletPages(seq(5), "both", false), [-1, 0, 1, -1, -1, 2, 3, 4]) &&
+      eq(bookletPages(seq(8), "front", false), [7, 0, 5, 2]) &&
+      eq(bookletPages(seq(8), "back", false), [1, 6, 3, 4]) &&
+      eq(bookletPages(seq(4), "both", true), [0, 3, 2, 1]);
+    const a4: [number, number] = [595, 842];
+    const shape = (n: number, page: [number, number], o: "auto" | "portrait" = "auto") => {
+      const b = bestGrid("pages", n, page, a4, o, false);
+      return `${b.grid.cols}x${b.grid.rows}${b.landscape ? "L" : "P"}`;
+    };
+    r.shapes = [shape(2, a4), shape(2, [842, 595]), shape(4, a4), shape(2, a4, "portrait")];
+    checks.shapes = eq(r.shapes, ["2x1L", "1x2P", "2x2P", "1x2P"]);
+
+    step = "boîte";
+    const doc = await actions.openPath(dir + "01-texte-10p.pdf");
+    if (!doc) throw new Error("document introuvable");
+    await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
+    actions.openPrint();
+    const dialog = () => document.querySelector("[data-print-preview]")?.closest<HTMLElement>('[role="dialog"]') ?? null;
+    await waitFor(dialog, 6000);
+    /** Pages montrées dans l'aperçu ; les listes déroulantes ont un <select> natif caché. */
+    const shown = () => Array.from(dialog()?.querySelectorAll<HTMLElement>("[data-print-preview] img") ?? []).map((i) => i.dataset.page).join(" ");
+    const papers = () => dialog()?.querySelector("[data-print-papers]")?.textContent ?? "";
+    const choose = async (value: string) => {
+      const list = await waitFor(() => Array.from(dialog()?.querySelectorAll("select") ?? []).find((x) => Array.from(x.options).some((o) => o.value === value)), 3000);
+      setNativeValue(list, value);
+      await sleep(150);
+    };
+    const next = () => dialog()?.querySelector<HTMLButtonElement>('button[aria-label="Page suivante de l\'aperçu"]')?.click();
+    checks.single = shown() === "1" && !papers();
+    await sleep(pauseMs);
+    await choose("several");
+    const two = shown();
+    await choose("4");
+    const four = shown();
+    r.several = { two, four, papers: papers() };
+    checks.several = two === "1 2" && four === "1 2 3 4" && papers().startsWith("3 feuilles");
+    await sleep(pauseMs);
+    await choose("booklet");
+    const cover = shown();
+    next();
+    next();
+    await sleep(150);
+    r.bookletDialog = { cover, third: shown(), help: dialog()?.querySelector("[data-print-help]")?.textContent };
+    checks.bookletDialog = cover === "1" && shown() === "10 3";
+    await sleep(pauseMs);
+    await choose("poster");
+    checks.poster = shown() === "1" && papers().startsWith("40 feuilles");
+    await sleep(pauseMs);
+    Array.from(dialog()?.querySelectorAll("button") ?? []).find((x) => x.textContent === "Annuler")?.click();
+    await waitFor(() => (dialog() ? null : true), 3000);
+
+    step = "impression";
+    const printer = (await engine.printers()).find((x) => x.name === "Microsoft Print to PDF");
+    if (printer) {
+      const out = dir + "livret-e2e.pdf";
+      const sent = await engine.print(doc.id, {
+        printer: printer.name,
+        pages: bookletPages(seq(10), "both", false),
+        grid: { kind: "booklet", cols: 2, rows: 1, lines: false },
+        scale: "fit",
+        customScale: 100,
+        orientation: "landscape",
+        duplex: "none",
+        copies: 1,
+        comments: true,
+        outputFile: out,
+      });
+      const back = await until(async () => await engine.open(out).catch(() => null), 20000);
+      const [w, h] = back?.pages[0] ?? [0, 0];
+      // Les lettres y sont des tracés : la place de chaque page est vérifiée au pixel par le moteur.
+      r.printed = { sent, sides: back?.pageCount, w, h };
+      checks.printed = sent === 6 && back?.pageCount === 6 && w > h;
+      if (back) engine.close(back.id);
+      if (pauseMs) {
+        await actions.openPath(out);
+        const shownFile = await waitFor(() => actions.doc());
+        await sleep(pauseMs);
+        shownFile.jumpTo(3);
+        await sleep(pauseMs);
+      }
+    } else {
+      r.printed = "imprimante « Microsoft Print to PDF » absente : vérification sautée";
+    }
+  } catch (e) {
+    r.error = `${step} : ${String(e)}`;
+  }
+  r.checks = checks;
+  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length >= 6;
+  return r;
+}
+
 async function runPhase2Labels(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
   const r: Record<string, unknown> = {};
   const checks: Record<string, boolean> = {};

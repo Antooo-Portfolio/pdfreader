@@ -19,6 +19,7 @@ fn main() -> Result<()> {
     let opts = print_win::PrintOptions {
         printer: "Microsoft Print to PDF".into(),
         pages: vec![0, 1],
+        grid: None,
         scale: print_win::Scale::Fit,
         custom_scale: 100.0,
         orientation: print_win::Orientation::Auto,

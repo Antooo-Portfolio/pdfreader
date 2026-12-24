@@ -80,7 +80,6 @@ struct ActivePrint {
     id: u64,
     doc: u32,
     job: eng::print_win::PrintJob,
-    pages: Vec<i32>,
     next: usize,
     vector: bool,
     cancelled: bool,
@@ -180,7 +179,7 @@ pub fn main(lib_dir: PathBuf) {
                     continue;
                 }
                 match start_print(&docs, doc, opts) {
-                    Ok((job, pages, vector)) => printing = Some(ActivePrint { id, doc, job, pages, next: 0, vector, cancelled: false }),
+                    Ok((job, vector)) => printing = Some(ActivePrint { id, doc, job, next: 0, vector, cancelled: false }),
                     Err(e) => out.reply::<()>(id, Err(e)),
                 }
             }
@@ -567,24 +566,24 @@ fn annot(docs: &HashMap<u32, Entry>, doc: u32, page: i32, op: AnnotOp, data: Vec
     Ok(AnnotResult { id, annots: an::list(&p, page) })
 }
 
-fn start_print(docs: &HashMap<u32, Entry>, doc: u32, opts: eng::print_win::PrintOptions) -> Result<(eng::print_win::PrintJob, Vec<i32>, bool), String> {
+fn start_print(docs: &HashMap<u32, Entry>, doc: u32, opts: eng::print_win::PrintOptions) -> Result<(eng::print_win::PrintJob, bool), String> {
     let e = get(docs, doc)?;
     let perms = eng::permissions(&e.doc);
     if !perms.print {
         return Err("print_forbidden".to_string());
     }
     let count = e.doc.pages().len();
-    let pages: Vec<i32> = opts.pages.iter().copied().filter(|p| (0..count).contains(p)).collect();
-    if pages.is_empty() {
+    let pages: Vec<i32> = opts.pages.iter().copied().filter(|p| (0..count).contains(p) || (*p == -1 && opts.grid.is_some())).collect();
+    if pages.iter().all(|p| *p < 0) {
         return Err("aucune page à imprimer".to_string());
     }
     let mut opts = opts;
-    opts.pages = pages.clone();
+    opts.pages = pages;
     if opts.title.is_empty() {
         opts.title = e.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     }
     let job = eng::print_win::PrintJob::start(&opts).map_err(|e| e.to_string())?;
-    Ok((job, pages, perms.print_high_quality))
+    Ok((job, perms.print_high_quality))
 }
 
 /// Une étape de l'export vers Word ; le bilan à la fin, rien avant.
@@ -629,7 +628,7 @@ fn word_step(pdfium: &'static Pdfium, docs: &HashMap<u32, Entry>, word: &mut Opt
     }
 }
 
-/// Rien en attente : une page de plus pour l'impression en cours.
+/// Rien en attente : une face de plus pour l'impression en cours.
 fn print_next_page(printing: &mut Option<ActivePrint>, docs: &HashMap<u32, Entry>, out: &mut Out) {
     let Some(mut p) = printing.take() else { return };
     if p.cancelled {
@@ -640,15 +639,15 @@ fn print_next_page(printing: &mut Option<ActivePrint>, docs: &HashMap<u32, Entry
         out.reply::<()>(p.id, Err("document fermé".into()));
         return;
     };
-    let Some(&page) = p.pages.get(p.next) else {
-        let n = p.pages.len();
+    let n = p.job.sides();
+    if p.next >= n {
         out.reply(p.id, p.job.finish().map(|_| n).map_err(|e| e.to_string()));
         return;
-    };
-    match p.job.page(&e.doc, page, p.vector) {
+    }
+    match p.job.side(&e.doc, p.next, p.vector) {
         Ok(()) => {
             p.next += 1;
-            out.send(Answer::Progress { id: p.id, done: p.next, total: p.pages.len() }, &[]);
+            out.send(Answer::Progress { id: p.id, done: p.next, total: n }, &[]);
             *printing = Some(p);
         }
         Err(err) => out.reply::<()>(p.id, Err(err.to_string())),
