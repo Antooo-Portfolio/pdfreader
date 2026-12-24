@@ -51,6 +51,22 @@ fn whole_corpus_is_preserved() {
                     bad.push(format!("{name} p{page} texte {n}"));
                 }
             }
+            // Paragraphe : laissé tel quel, puis privé d'un mot ; hors de son cadre, rien ne change.
+            let paragraphs = eng::paragraph::paragraphs(&doc.pages().get(page).unwrap(), page);
+            if let Some(l) = paragraphs.iter().filter(|p| p.layout.is_some() && p.text.contains(' ')).max_by_key(|p| p.layout.map(|l| l.lines)) {
+                let started = std::time::Instant::now();
+                let short: String = l.text.split(' ').enumerate().filter(|(i, _)| *i != 1).map(|(_, w)| w).collect::<Vec<_>>().join(" ");
+                for text in [&l.text, &short] {
+                    let r = eng::paragraph::reflow(&pdfium, &bytes, page, &l.objects, &l.text, text).unwrap_or_else(|e| panic!("{name} p{page} « {text} » : {e:?}"));
+                    let after = render(&pdfium.load_pdf_from_byte_slice(&r.bytes, None).unwrap(), page);
+                    let zone = if *text == l.text { [-9.0; 4] } else { [l.rect[0], l.rect[1], l.rect[0] + l.rect[2].max(l.layout.unwrap().width), l.rect[1] + l.rect[3]] };
+                    let n = outside(&before, &after, zone);
+                    eprintln!("{name} p{page} paragraphe de {} lignes : {n} pixels, police gardée {}, {} ms", l.layout.unwrap().lines, r.kept_font, started.elapsed().as_millis());
+                    if n > 0 {
+                        bad.push(format!("{name} p{page} paragraphe {n}"));
+                    }
+                }
+            }
             let started = std::time::Instant::now();
             let (w, h) = { let p = doc.pages().get(page).unwrap(); let f = eng::Frame::of(&p); (f.width(), f.height()) };
             let word = eng::text_layer(&doc.pages().get(page).unwrap()).unwrap().into_iter().flatten().filter(|w| w.t.chars().count() > 3).nth(2);

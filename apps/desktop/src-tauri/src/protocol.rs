@@ -296,12 +296,19 @@ pub struct SignRequest {
     pub lines: Vec<String>,
 }
 
-/// Texte existant : lignes de la page, ou nouveau texte d'une ligne (texte vide : effacée).
+/// Texte existant : lignes et paragraphes de la page, ou nouveau texte de l'un d'eux (vide : effacé).
+/// `whole` : paragraphe, remis en page.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum TextEditOp {
     List,
-    Edit { objects: Vec<i32>, expected: String, text: String },
+    Edit {
+        objects: Vec<i32>,
+        expected: String,
+        text: String,
+        #[serde(default)]
+        whole: bool,
+    },
 }
 
 /// Texte ajouté dans une page : liste des blocs, ajout ou remplacement (`id`), suppression.

@@ -144,7 +144,7 @@ def scenario(n, exe, stage=""):
             shutil.copy(os.path.join(CORPUS, f), d)
     for src, dst in (("01-texte-10p.pdf", "ext-a.pdf"), ("08-formulaire-acroform.pdf", "ext-b.pdf"), ("01-texte-10p.pdf", "13-internet.pdf")):
         shutil.copy(os.path.join(CORPUS, src), os.path.join(d, dst))
-    for f in ("calques-masques.pdf", "balise.pdf"):
+    for f in ("calques-masques.pdf", "balise.pdf", "paragraphes.pdf"):
         shutil.copy(os.path.join(ROOT, "crates", "engine", "tests", "data", f), d)
     # Signatures d'un autre logiciel : une exacte, une au contenu changé après coup.
     signed = open(os.path.join(ROOT, "crates", "engine", "tests", "data", "signed", "ec-horodate.pdf"), "rb").read()
@@ -198,7 +198,7 @@ def main():
     a.add_argument("--exe", default=os.path.join(ROOT, "target", "release", "PDFReader.exe"))
     a.add_argument("--runs", type=int, default=3)
     a.add_argument("--serial", action="store_true")
-    a.add_argument("--stage", default="", help="une seule étape du scénario, à répéter (« annotations », « filigrane », « lecture »)")
+    a.add_argument("--stage", default="", help="une seule étape du scénario, à répéter (« annotations », « filigrane », « lecture », « paragraphe »)")
     a = a.parse_args()
     if a.tests is not None:
         programs = test_programs()

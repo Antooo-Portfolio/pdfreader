@@ -159,7 +159,7 @@ pub(crate) fn share_fonts(doc: &mut Document) {
 
 /* ---------------------------------------------------------------- étiquettes (PDFium) */
 
-/// Étiquette posée sur un objet : sa lettre (O : dessin ; A, B, C, N : sondes) et son numéro.
+/// Étiquette posée sur un objet : sa lettre (O : dessin ; les autres : sondes) et son numéro.
 fn tag(b: &dyn PdfiumLibraryBindings, obj: FPDF_PAGEOBJECT) -> Option<(char, usize)> {
     for i in (0..unsafe { b.FPDFPageObj_CountMarks(obj) }.max(0)).rev() {
         let m = unsafe { b.FPDFPageObj_GetMark(obj, i as _) };
@@ -254,6 +254,36 @@ struct Edit {
     from: usize,
     to: usize,
     with: Vec<u8>,
+}
+
+/// Repère d'un opérateur de texte, dans l'espace du flux (points).
+pub(crate) struct Gauge {
+    /// Origine de la ligne en cours, d'où compte `Td`.
+    pub origin: (f64, f64),
+    /// Déplacements produits par « 1 0 Td » et « 0 1 Td ».
+    pub x: (f64, f64),
+    pub y: (f64, f64),
+    /// Plume avant et après le texte montré.
+    pub before: (f64, f64),
+    pub after: (f64, f64),
+    /// Avance d'un millier de millièmes de la taille.
+    pub em: (f64, f64),
+}
+
+/// Repère de chaque texte mesuré, et avance de chaque essai.
+pub(crate) type Gauges = (HashMap<usize, Gauge>, Vec<(f64, f64)>);
+
+/// Ce que fait un opérateur avant d'écrire : passer à la ligne (' et "), régler les espaces (").
+pub(crate) fn lead(op: &Op) -> String {
+    match &op.kind {
+        Kind::Text(b'\'') => "T* ".to_string(),
+        Kind::Text(b'"') => format!("{} Tw {} Tc T* ", num(op.args.first().copied().unwrap_or(0.0)), num(op.args.get(1).copied().unwrap_or(0.0))),
+        _ => String::new(),
+    }
+}
+
+fn sub(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    (a.0 - b.0, a.1 - b.1)
 }
 
 pub struct Surgeon {
@@ -481,12 +511,6 @@ impl Surgeon {
         if gone.is_empty() {
             return Ok(());
         }
-        // Ce que fait l'opérateur avant d'écrire : passer à la ligne (' et "), régler les espaces (").
-        let lead = |op: &Op| match &op.kind {
-            Kind::Text(b'\'') => "T* ".to_string(),
-            Kind::Text(b'"') => format!("{} Tw {} Tc T* ", num(op.args.first().copied().unwrap_or(0.0)), num(op.args.get(1).copied().unwrap_or(0.0))),
-            _ => String::new(),
-        };
         let written = |k: usize| new.filter(|(n, _)| *n == k).map(|(_, t)| t);
         // Sondes : position avant (A), après (B), après un recul de −1000 (C), après le nouveau texte (N).
         let copy = self.marked(|k, op| {
@@ -531,6 +555,71 @@ impl Surgeon {
             self.edits.push(Edit { unit: self.ops[k].0, from, to, with });
             self.touched.push(k);
         }
+        Ok(())
+    }
+
+    /// Mesure le repère de chaque texte de `ops`, et l'avance (vecteur) des essais `trials` : du texte
+    /// écrit à la place du dessin donné, dans son état (le dessin doit être dans `ops`).
+    pub(crate) fn gauge(&mut self, pdfium: &Pdfium, ops: &[usize], trials: &[(usize, String)]) -> Result<Gauges> {
+        let wanted: HashSet<usize> = ops.iter().copied().collect();
+        let mut of: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (i, (k, _)) in trials.iter().enumerate() {
+            of.entry(*k).or_default().push(i);
+        }
+        let copy = self.marked(|k, op| {
+            wanted.contains(&k).then(|| {
+                let lead = lead(op);
+                let end = |c: char, n: usize| format!("/{TAG}{c}{n} BMC /{PROBE} 1 Tf 0 Tr (x) Tj EMC");
+                let probe = |c: char, first: &str| format!(" q {lead} {first} {} Q ", end(c, k));
+                let mut before = probe('A', "") + &probe('L', "0 0 Td") + &probe('X', "1000 0 Td") + &probe('Y', "0 1000 Td") + &probe('E', "[-1000] TJ");
+                for i in of.get(&k).into_iter().flatten() {
+                    before += &format!(" q {lead} {} {} Q ", trials[*i].1, end('M', *i));
+                }
+                (before, format!(" q {} Q ", end('B', k)))
+            })
+        })?;
+        let d = pdfium.load_pdf_from_byte_vec(copy, None).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        let b = raw_bindings();
+        let mut at = HashMap::new();
+        for u in self.units.iter().filter(|u| matches!(u.home, Home::Page(_))) {
+            at.extend(probes(b, d.pages().get(u.page)?.raw_handle()));
+        }
+        let get = |c: char, k: usize| at.get(&(c, k)).copied().context("position du texte inconnue");
+        let mut out = HashMap::new();
+        for &k in ops {
+            let (before, origin) = (get('A', k)?, get('L', k)?);
+            let per = |c: char| get(c, k).map(|p| sub(p, origin)).map(|v| (v.0 / 1000.0, v.1 / 1000.0));
+            out.insert(k, Gauge { origin, x: per('X')?, y: per('Y')?, before, after: get('B', k)?, em: sub(get('E', k)?, before) });
+        }
+        let widths = trials.iter().enumerate().map(|(i, (k, _))| Ok(sub(get('M', i)?, out.get(k).context("essai sans repère")?.before))).collect::<Result<_>>()?;
+        Ok((out, widths))
+    }
+
+    /// Octets d'un dessin de page, opérandes comprises.
+    pub(crate) fn source(&self, k: usize) -> Result<&[u8]> {
+        let op = self.op(k)?;
+        Ok(&self.units[self.ops[k].0].bytes[op.start..op.end])
+    }
+
+    /// Ressource du flux de la première page ouverte.
+    pub(crate) fn resource(&self, category: &str, name: &[u8]) -> Option<Dictionary> {
+        dict_at(&self.doc, dict_at(&self.doc, self.units[0].res.get(category.as_bytes()).ok())?.get(name).ok())
+    }
+
+    /// Ajoute une police à la première page ouverte ; renvoie son nom de ressource. `build` range ses
+    /// objets dans le document.
+    pub(crate) fn add_font(&mut self, build: impl FnOnce(&mut Document) -> Dictionary) -> Result<String> {
+        let d = build(&mut self.doc);
+        let id = self.doc.add_object(Object::Dictionary(d));
+        self.name(0, "Font", Object::Reference(id))
+    }
+
+    /// Remplace les octets d'un dessin.
+    pub(crate) fn replace(&mut self, k: usize, with: Vec<u8>) -> Result<()> {
+        let op = self.op(k)?;
+        let (from, to) = (op.start, op.end);
+        self.edits.push(Edit { unit: self.ops[k].0, from, to, with });
+        self.touched.push(k);
         Ok(())
     }
 

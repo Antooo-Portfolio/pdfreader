@@ -1601,3 +1601,36 @@ en place ensuite.
 Publiée le 2026-12-24 (Release v0.16.0) : quatre fichiers identiques en ligne, flux de mise à jour correct, y
 compris à l'ancienne adresse, site à jour en français et en anglais. Vraie mise à jour 0.15.0 → 0.16.0 faite
 depuis l'application : installée, puis relancée.
+
+## Phase 2 — modification du texte par paragraphe (2026-12-24)
+
+Branche `phase2-paragraphes`, créée à partir de `main` (0.16.0 publiée).
+
+Avant, « Modifier le texte » ne changeait qu'une ligne à la fois : un texte plus long débordait. Maintenant, un clic
+prend tout le paragraphe, qui est remis en page dans sa colonne. « Une seule ligne » garde l'ancien comportement.
+
+- `paragraph.rs` retrouve les paragraphes (écart entre les lignes, marges, place laissée au bout de chaque ligne),
+  leur alignement, leur retrait et la largeur de leur colonne. Listes, notes de bas de page, cases de tableau et
+  lignes à points de conduite restent séparées.
+- Chaque lettre gardée reste celle du fichier. Un mot gras le reste ; une lettre collée à un mot en prend le style ;
+  un mot ajouté entre deux styles prend le plus courant du paragraphe. Les lignes non touchées gardent leurs octets.
+  Un mot coupé en fin de ligne est réuni si sa ligne change.
+- `embed.rs` : si la police du fichier n'a pas une lettre, elle est prise dans la même police installée sur
+  l'ordinateur (si sa licence permet de l'intégrer et si ses largeurs correspondent), réduite aux lettres utiles.
+  Sinon, une police proche, avec un message.
+- La zone de saisie a la largeur, l'interligne et l'alignement du paragraphe. Maj+Entrée va à la ligne.
+- Le texte est relu après écriture : s'il n'est pas celui voulu, rien n'est modifié.
+- Si le paragraphe allongé touche ce qui le suit, un message le dit. S'il dépasse le bas de la page, la modification
+  est refusée et le texte saisi est rendu.
+
+Corrigé en route, grâce au scénario : des mots ajoutés juste après un passage en gras devenaient gras.
+
+Limites : ce qui suit le paragraphe n'est pas poussé vers le bas ; les soulignements et les liens ne suivent pas les
+mots déplacés ; pas de nouvelle coupure de mots ; texte pivoté, arabe et hébreu ligne par ligne ; documents
+protégés ou de plus de 128 Mo ligne par ligne.
+
+Vérifié : 5 tests du moteur (page écrite à la main, justification, repères et matrices, lettres manquantes) ; corpus
+(valider sans changer ne modifie aucun pixel, un mot enlevé ne change rien hors du cadre) ; 24 vrais PDF à part
+(Word, LibreOffice, Edge, documents livrés avec Acrobat) : 638 modifications, rien ne bouge hors du paragraphe, un seul
+refus, faute de place en bas de page ; nouvelle partie du scénario (`--stage paragraphe`).
+Vérification complète verte : 121 tests, scénario de 31 parties trois fois.

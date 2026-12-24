@@ -121,6 +121,14 @@ pub struct Op {
     pub args: Vec<f64>,
     /// Contenus marqués qui l'entourent (rangs dans [`Scan::marks`]).
     pub marks: Vec<usize>,
+    pub text: TextState,
+}
+
+/// Réglages du texte en vigueur : police (nom de ressource, taille) et espace ajouté entre les mots.
+#[derive(Debug, Clone, Default)]
+pub struct TextState {
+    pub font: Option<(Vec<u8>, f64)>,
+    pub word_space: f64,
 }
 
 /// Début d'un contenu marqué avec propriétés (« /Nom propriétés BDC »).
@@ -324,6 +332,94 @@ impl Lexer<'_> {
     }
 }
 
+/// Morceau de texte montré par un opérateur : des codes de la police, ou un recul (millièmes de la taille).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shown {
+    Codes(Vec<u8>),
+    Back(f64),
+}
+
+/// Ce que montre un opérateur de texte (ses octets, opérandes comprises).
+pub fn shown(s: &[u8]) -> Vec<Shown> {
+    let mut lx = Lexer { s, at: 0 };
+    lx.skip_space();
+    let array = s.get(lx.at) == Some(&b'[');
+    lx.at += usize::from(array);
+    let mut out = Vec::new();
+    while let Some((start, tok)) = lx.next() {
+        match (tok, s[start]) {
+            (Tok::Other, b'(') => out.push(Shown::Codes(literal(&s[start + 1..lx.at.min(s.len()).saturating_sub(1).max(start + 1)]))),
+            (Tok::Other, b'<') => out.push(Shown::Codes(hexadecimal(&s[start + 1..lx.at.min(s.len())]))),
+            (Tok::Num(v), _) if array => out.push(Shown::Back(v)),
+            // Les nombres de « " » sont des réglages, pas du texte.
+            (Tok::Num(_), _) => {}
+            _ => break,
+        }
+    }
+    out
+}
+
+fn hexadecimal(s: &[u8]) -> Vec<u8> {
+    let mut d: Vec<u8> = s.iter().filter_map(|c| (*c as char).to_digit(16)).map(|v| v as u8).collect();
+    if d.len() % 2 == 1 {
+        d.push(0);
+    }
+    d.as_chunks::<2>().0.iter().map(|[h, l]| h * 16 + l).collect()
+}
+
+fn literal(s: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(s.len());
+    let mut i = 0;
+    while i < s.len() {
+        let c = s[i];
+        i += 1;
+        if c == b'\r' {
+            // Fin de ligne : toujours lue comme un seul saut de ligne.
+            i += usize::from(s.get(i) == Some(&b'\n'));
+            out.push(b'\n');
+            continue;
+        }
+        if c != b'\\' {
+            out.push(c);
+            continue;
+        }
+        let Some(&e) = s.get(i) else { break };
+        i += 1;
+        match e {
+            b'n' => out.push(b'\n'),
+            b'r' => out.push(b'\r'),
+            b't' => out.push(b'\t'),
+            b'b' => out.push(8),
+            b'f' => out.push(12),
+            b'\r' => i += usize::from(s.get(i) == Some(&b'\n')),
+            b'\n' => {}
+            b'0'..=b'7' => {
+                let mut v = u32::from(e - b'0');
+                for _ in 0..2 {
+                    let Some(d) = s.get(i).filter(|d| matches!(d, b'0'..=b'7')) else { break };
+                    v = v * 8 + u32::from(d - b'0');
+                    i += 1;
+                }
+                out.push(v as u8);
+            }
+            _ => out.push(e),
+        }
+    }
+    out
+}
+
+/// Nom de ressource tel qu'il s'écrit dans un flux.
+pub fn name(n: &[u8]) -> String {
+    n.iter().fold("/".to_string(), |mut s, &c| {
+        if c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.' | b'+' | b'*' | b',') {
+            s.push(c as char);
+        } else {
+            s.push_str(&format!("#{c:02X}"));
+        }
+        s
+    })
+}
+
 /// Parcourt un flux de contenu. Les « Q » en trop (sans « q ») sont effacés de `s` : PDFium les
 /// ignore, mais ils fermeraient un niveau que l'appelant ajouterait autour de la page.
 pub fn scan(s: &mut [u8]) -> Scan {
@@ -344,7 +440,8 @@ pub fn scan_from(s: &mut [u8], ctm: Matrix) -> Scan {
     let mut extra: Vec<usize> = Vec::new();
     let mut cur = 0usize;
     let mut ctm = ctm;
-    let mut stack: Vec<Matrix> = Vec::new();
+    let mut text = TextState::default();
+    let mut stack: Vec<(Matrix, TextState)> = Vec::new();
     let mut nums: Vec<f64> = Vec::new();
     let mut name: Option<Vec<u8>> = None;
     let mut first: Option<usize> = None;
@@ -380,13 +477,14 @@ pub fn scan_from(s: &mut [u8], ctm: Matrix) -> Scan {
         let mut end_path = false;
         match op.as_slice() {
             b"q" => {
-                stack.push(ctm);
+                stack.push((ctm, text.clone()));
                 levels.push(Level { parent: Some(cur), start, end: None, ctm, paints: 0, clips: Vec::new(), state: Vec::new() });
                 cur = levels.len() - 1;
             }
             b"Q" => match stack.pop() {
-                Some(m) => {
+                Some((m, t)) => {
                     ctm = m;
+                    text = t;
                     levels[cur].end = Some(lx.at);
                     cur = levels[cur].parent.unwrap_or(0);
                 }
@@ -419,6 +517,8 @@ pub fn scan_from(s: &mut [u8], ctm: Matrix) -> Scan {
                 end_path = true;
                 kind = Some((start, Kind::Path { from: path_from, clip }));
             }
+            b"Tf" => text.font = arg_name.clone().zip(args.last().copied()),
+            b"Tw" => text.word_space = args.last().copied().unwrap_or(0.0),
             b"BMC" => inside.push(None),
             b"BDC" => {
                 inside.push(Some(marks.len()));
@@ -437,6 +537,9 @@ pub fn scan_from(s: &mut [u8], ctm: Matrix) -> Scan {
                 kind = Some((from, Kind::Shading));
             }
             b"Tj" | b"TJ" | b"'" | b"\"" => {
+                if let (b"\"", Some(w)) = (op.as_slice(), args.first()) {
+                    text.word_space = *w;
+                }
                 paint = true;
                 kind = Some((from, Kind::Text(op[op.len() - 1])));
             }
@@ -457,7 +560,7 @@ pub fn scan_from(s: &mut [u8], ctm: Matrix) -> Scan {
             _ => {}
         }
         if let Some((start, kind)) = kind {
-            ops.push(Op { kind, start, end: lx.at, ctm, block, args, marks: inside.iter().flatten().copied().collect() });
+            ops.push(Op { kind, start, end: lx.at, ctm, block, args, marks: inside.iter().flatten().copied().collect(), text: text.clone() });
         }
         if end_path {
             path_from = None;
@@ -506,6 +609,12 @@ mod tests {
         let m = [2.0, 1.0, -1.0, 3.0, 7.0, -4.0];
         let i = mul(&m, &invert(&m).unwrap());
         assert!(i.iter().zip(IDENTITY).all(|(a, b)| (a - b).abs() < 1e-9), "{i:?}");
+        assert_eq!(shown(b" [(a\\)\\101) -20.5 <0A 0b1>] TJ"), [Shown::Codes(b"a)A".to_vec()), Shown::Back(-20.5), Shown::Codes(vec![10, 11, 16])]);
+        assert_eq!(shown(b"2 1 (x(y)\\\nz) \""), [Shown::Codes(b"x(y)z".to_vec())]);
+        assert_eq!(name(b"F 1"), "/F#201");
+        let r = scan(&mut b"BT /F1 9 Tf 2 Tw q /F#32 5 Tf (a) Tj Q (b) ' 3 0 (c) \" ET".to_vec());
+        let t: Vec<_> = r.ops.iter().map(|o| (o.text.font.clone().unwrap(), o.text.word_space)).collect();
+        assert_eq!(t, [((b"F2".to_vec(), 5.0), 2.0), ((b"F1".to_vec(), 9.0), 2.0), ((b"F1".to_vec(), 9.0), 3.0)]);
         assert_eq!(cm(&[1.0, 0.0, -0.0000001, 0.5, 12.25, -3.0]), "1 0 0 0.5 12.25 -3 cm");
     }
 }
