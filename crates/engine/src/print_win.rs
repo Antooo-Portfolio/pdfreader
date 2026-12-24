@@ -12,10 +12,11 @@
 
 use anyhow::{Context, Result, bail};
 use pdfium_render::prelude::*;
+use windows::Win32::Foundation::COLORREF;
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateDCW, DEVMODE_DUPLEX, DEVMODEW, DIB_RGB_COLORS, DM_COPIES, DM_DUPLEX, DM_IN_BUFFER, DM_ORIENTATION, DM_OUT_BUFFER,
-    DeleteDC, GetDeviceCaps, HDC, HORZRES, LOGPIXELSX, LOGPIXELSY, PHYSICALHEIGHT, PHYSICALOFFSETX, PHYSICALOFFSETY, PHYSICALWIDTH, ResetDCW, SRCCOPY, StretchDIBits,
-    VERTRES,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateDCW, CreatePen, DEVMODE_DUPLEX, DEVMODEW, DIB_RGB_COLORS, DM_COPIES, DM_DUPLEX, DM_IN_BUFFER, DM_ORIENTATION, DM_OUT_BUFFER,
+    DeleteDC, DeleteObject, GetDeviceCaps, GetStockObject, HDC, HOLLOW_BRUSH, HORZRES, IntersectClipRect, LOGPIXELSX, LOGPIXELSY, LineTo, MoveToEx, PHYSICALHEIGHT, PHYSICALOFFSETX,
+    PHYSICALOFFSETY, PHYSICALWIDTH, PS_SOLID, Rectangle, ResetDCW, RestoreDC, SRCCOPY, SaveDC, SelectObject, StretchDIBits, VERTRES,
 };
 use windows::Win32::Graphics::Printing::{ClosePrinter, DocumentPropertiesW, EnumPrintersW, GetDefaultPrinterW, OpenPrinterW, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_HANDLE, PRINTER_INFO_4W};
 use windows::Win32::Storage::Xps::{AbortDoc, DC_DUPLEX, DOCINFOW, DeviceCapabilitiesW, EndDoc, EndPage, StartDocW, StartPage};
@@ -135,12 +136,50 @@ pub enum Duplex {
     Short,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GridKind {
+    /// Plusieurs pages par feuille.
+    Pages,
+    /// Deux pages côte à côte, sans blanc au milieu : la feuille se plie.
+    Booklet,
+    /// Une page agrandie sur plusieurs feuilles.
+    Poster,
+}
+
+/// Cases d'une feuille (ou feuilles d'une affiche), remplies ligne par ligne.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Grid {
+    pub kind: GridKind,
+    pub cols: u8,
+    pub rows: u8,
+    /// Cadre autour des pages ; repères de collage d'une affiche.
+    pub lines: bool,
+}
+
+impl Grid {
+    fn cells(&self) -> usize {
+        self.cols as usize * self.rows as usize
+    }
+}
+
+/// Blanc entre les pages d'une même feuille, recouvrement des feuilles d'une affiche (1 cm),
+/// longueur de ses repères (points).
+const GUTTER: f32 = 12.0;
+const OVERLAP: f32 = 28.35;
+const TICK: f32 = 14.0;
+const MAX_CELLS: usize = 36;
+
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrintOptions {
     pub printer: String,
-    /// Pages à imprimer, dans l'ordre (index 0).
+    /// Pages à imprimer, dans l'ordre (index 0) ; dans une grille, -1 : case blanche.
     pub pages: Vec<i32>,
+    /// Plusieurs pages par feuille, livret ou affiche (l'échelle est alors calculée).
+    #[serde(default)]
+    pub grid: Option<Grid>,
     pub scale: Scale,
     /// Pourcentage pour `Scale::Custom`.
     #[serde(default = "hundred")]
@@ -198,7 +237,7 @@ fn validate_devmode(printer: &HSTRING, buf: &mut [u64]) {
     }
 }
 
-/// Une impression en cours. Les pages sont envoyées une à une (`page`), ce qui permet au thread
+/// Une impression en cours. Les faces sont envoyées une à une (`side`), ce qui permet au thread
 /// moteur de continuer à servir l'affichage entre deux pages. Abandonnée (`Drop`) sans `finish`,
 /// l'impression est annulée.
 pub struct PrintJob {
@@ -217,6 +256,9 @@ impl PrintJob {
     pub fn start(opts: &PrintOptions) -> Result<Self> {
         if opts.pages.is_empty() {
             bail!("aucune page à imprimer");
+        }
+        if opts.grid.is_some_and(|g| !(1..=MAX_CELLS).contains(&g.cells())) {
+            bail!("disposition impossible");
         }
         let printer = HSTRING::from(opts.printer.as_str());
         let mut devmode = load_devmode(&printer)?;
@@ -263,90 +305,166 @@ impl PrintJob {
         }
     }
 
-    /// Imprime une page du document. `vector = false` : image à 150 ppp (impression « basse
-    /// qualité » seule autorisée par l'auteur).
-    pub fn page(&mut self, doc: &PdfDocument, index: i32, vector: bool) -> Result<()> {
-        let b = raw_bindings();
-        let copy = FlatPage::new(b, doc, index, self.opts.comments)?;
-        let (w_pt, h_pt) = unsafe { (b.FPDF_GetPageWidthF(copy.page), b.FPDF_GetPageHeightF(copy.page)) };
-        if w_pt <= 0.0 || h_pt <= 0.0 {
-            bail!("page {} illisible", index + 1);
+    /// Nombre de faces à imprimer (étapes de la progression).
+    pub fn sides(&self) -> usize {
+        match &self.opts.grid {
+            None => self.opts.pages.len(),
+            Some(g) if g.kind == GridKind::Poster => self.opts.pages.len() * g.cells(),
+            Some(g) => self.opts.pages.len().div_ceil(g.cells()),
         }
-        unsafe {
+    }
+
+    /// Imprime une face. `vector = false` : image à 150 ppp (impression « basse qualité » seule
+    /// autorisée par l'auteur).
+    pub fn side(&mut self, doc: &PdfDocument, side: usize, vector: bool) -> Result<()> {
+        let b = raw_bindings();
+        let comments = self.opts.comments;
+        let load = |index: i32| -> Result<(FlatPage, f32, f32)> {
+            let copy = FlatPage::new(b, doc, index, comments)?;
+            let (w, h) = unsafe { (b.FPDF_GetPageWidthF(copy.page), b.FPDF_GetPageHeightF(copy.page)) };
+            if w <= 0.0 || h <= 0.0 {
+                bail!("page {} illisible", index + 1);
+            }
+            Ok((copy, w, h))
+        };
+        let Some(g) = self.opts.grid else {
+            let index = *self.opts.pages.get(side).context("face inconnue")?;
+            let (copy, w_pt, h_pt) = load(index)?;
             // Orientation automatique : la feuille suit chaque page.
             if self.opts.orientation == Orientation::Auto {
-                let want = w_pt > h_pt;
-                if self.landscape != Some(want) {
-                    let dm = &mut *(self.devmode.as_mut_ptr() as *mut DEVMODEW);
-                    dm.dmFields |= DM_ORIENTATION;
-                    dm.Anonymous1.Anonymous1.dmOrientation = if want { 2 } else { 1 };
-                    validate_devmode(&self.printer, &mut self.devmode);
-                    let hdc = ResetDCW(self.hdc, self.devmode.as_ptr() as *const DEVMODEW);
-                    if !hdc.is_invalid() {
-                        self.hdc = hdc;
-                    }
-                    self.landscape = Some(want);
-                }
+                self.turn(w_pt > h_pt);
             }
-            let hdc = self.hdc;
-            let cap = |i| GetDeviceCaps(Some(hdc), i) as f32;
-            let (area_w, area_h) = (cap(HORZRES), cap(VERTRES));
-            let (dpi_x, dpi_y) = (cap(LOGPIXELSX).max(1.0), cap(LOGPIXELSY).max(1.0));
-            let fit = (area_w / w_pt).min(area_h / h_pt);
+            let s = Sheet::of(self.hdc);
+            let fit = (s.area_w / w_pt).min(s.area_h / h_pt * s.dpi_x / s.dpi_y);
             // Pixels d'imprimante par point PDF, en x et en y.
             let (kx, ky) = match self.opts.scale {
-                Scale::Fit => (fit, fit * dpi_y / dpi_x),
-                Scale::Actual => (dpi_x / 72.0, dpi_y / 72.0),
-                Scale::Shrink => {
-                    let k = fit.min(dpi_x / 72.0);
-                    (k, k * dpi_y / dpi_x)
-                }
-                Scale::Custom => {
-                    let p = self.opts.custom_scale.clamp(10.0, 400.0) / 100.0;
-                    (dpi_x / 72.0 * p, dpi_y / 72.0 * p)
-                }
+                Scale::Fit => s.both(fit),
+                Scale::Actual => s.both(s.dpi_x / 72.0),
+                Scale::Shrink => s.both(fit.min(s.dpi_x / 72.0)),
+                Scale::Custom => s.both(s.dpi_x / 72.0 * self.opts.custom_scale.clamp(10.0, 400.0) / 100.0),
             };
-            let (w, h) = ((w_pt * kx).round() as i32, (h_pt * ky).round() as i32);
+            let (w, h) = (w_pt * kx, h_pt * ky);
             // Centré sur la feuille entière (et non sur la zone imprimable, parfois décentrée).
-            let (phys_w, phys_h) = (cap(PHYSICALWIDTH).max(area_w), cap(PHYSICALHEIGHT).max(area_h));
-            let x = ((phys_w - w as f32) / 2.0 - cap(PHYSICALOFFSETX)).round() as i32;
-            let y = ((phys_h - h as f32) / 2.0 - cap(PHYSICALOFFSETY)).round() as i32;
-            if StartPage(hdc) <= 0 {
-                bail!("l'imprimante a refusé la page {}", index + 1);
-            }
-            if vector {
-                b.FPDF_RenderPage(hdc, copy.page, x, y, w, h, 0, FPDF_PRINTING);
-            } else {
-                let bw = (w_pt / 72.0 * LOW_QUALITY_DPI).round().max(1.0) as i32;
-                let bh = (h_pt / 72.0 * LOW_QUALITY_DPI).round().max(1.0) as i32;
-                // FPDFBitmap_BGRx = 3 : 32 bits par pixel, comme le DIB déclaré plus bas.
-                let bmp = b.FPDFBitmap_CreateEx(bw, bh, 3, std::ptr::null_mut(), 0);
-                if bmp.is_null() {
-                    EndPage(hdc);
-                    bail!("mémoire insuffisante");
+            return self.face(|hdc| draw(b, hdc, &copy, s.place((s.phys_w - w) / 2.0, (s.phys_h - h) / 2.0, w, h), (w_pt, h_pt), vector));
+        };
+
+        self.turn(match self.opts.orientation {
+            Orientation::Auto => g.cols > g.rows,
+            o => o == Orientation::Landscape,
+        });
+        let s = Sheet::of(self.hdc);
+        // Marges égales de chaque côté : le pli d'un livret tombe au milieu de la feuille.
+        let mx = s.off_x.max(s.phys_w - s.off_x - s.area_w).max(0.0);
+        let my = s.off_y.max(s.phys_h - s.off_y - s.area_h).max(0.0);
+        let (use_w, use_h) = (s.phys_w - 2.0 * mx, s.phys_h - 2.0 * my);
+        let (cols, rows) = (g.cols as f32, g.rows as f32);
+        let pt = |v: f32| (v * s.dpi_x / 72.0, v * s.dpi_y / 72.0);
+
+        if g.kind == GridKind::Poster {
+            let index = *self.opts.pages.get(side / g.cells()).context("face inconnue")?;
+            let tile = side % g.cells();
+            let (c, r) = ((tile % g.cols as usize) as f32, (tile / g.cols as usize) as f32);
+            let (copy, w_pt, h_pt) = load(index)?;
+            let (ox, oy) = pt(OVERLAP);
+            // L'affiche : les feuilles côte à côte, chacune recouvrant la précédente.
+            let (all_w, all_h) = (cols * use_w - (cols - 1.0) * ox, rows * use_h - (rows - 1.0) * oy);
+            let (kx, ky) = s.both((all_w / w_pt).min(all_h / h_pt * s.dpi_x / s.dpi_y));
+            let (w, h) = (w_pt * kx, h_pt * ky);
+            let x = mx + (all_w - w) / 2.0 - c * (use_w - ox);
+            let y = my + (all_h - h) / 2.0 - r * (use_h - oy);
+            return self.face(|hdc| unsafe {
+                let clip = s.place(mx, my, use_w, use_h);
+                SaveDC(hdc);
+                IntersectClipRect(hdc, clip.0, clip.1, clip.0 + clip.2, clip.1 + clip.3);
+                let done = draw(b, hdc, &copy, s.place(x, y, w, h), (w_pt, h_pt), vector);
+                let _ = RestoreDC(hdc, -1);
+                if g.lines {
+                    // Repères : la feuille suivante se pose bord à bord dessus.
+                    let (tx, ty) = pt(TICK);
+                    let marks = |hdc: HDC, x0: f32, y0: f32, x1: f32, y1: f32| {
+                        let (a, z) = (s.place(x0, y0, 0.0, 0.0), s.place(x1, y1, 0.0, 0.0));
+                        let _ = MoveToEx(hdc, a.0, a.1, None);
+                        let _ = LineTo(hdc, z.0, z.1);
+                    };
+                    with_pen(hdc, s.dpi_x, || {
+                        if c + 1.0 < cols {
+                            let x = mx + use_w - ox;
+                            marks(hdc, x, my, x, my + ty);
+                            marks(hdc, x, my + use_h - ty, x, my + use_h);
+                        }
+                        if r + 1.0 < rows {
+                            let y = my + use_h - oy;
+                            marks(hdc, mx, y, mx + tx, y);
+                            marks(hdc, mx + use_w - tx, y, mx + use_w, y);
+                        }
+                    });
                 }
-                b.FPDFBitmap_FillRect(bmp, 0, 0, bw, bh, 0xFFFF_FFFF);
-                b.FPDF_RenderPageBitmap(bmp, copy.page, 0, 0, bw, bh, 0, FPDF_PRINTING);
-                let bmi = BITMAPINFO {
-                    bmiHeader: BITMAPINFOHEADER {
-                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                        biWidth: b.FPDFBitmap_GetStride(bmp) / 4,
-                        biHeight: -bh, // de haut en bas
-                        biPlanes: 1,
-                        biBitCount: 32,
-                        biCompression: BI_RGB.0,
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                };
-                StretchDIBits(hdc, x, y, w, h, 0, 0, bw, bh, Some(b.FPDFBitmap_GetBuffer(bmp) as *const _), &bmi, DIB_RGB_COLORS, SRCCOPY);
-                b.FPDFBitmap_Destroy(bmp);
+                done
+            });
+        }
+
+        let start = side * g.cells();
+        let pages: Vec<i32> = self.opts.pages.iter().skip(start).take(g.cells()).copied().collect();
+        if pages.is_empty() {
+            bail!("face inconnue");
+        }
+        let (gx, gy) = if g.kind == GridKind::Booklet { (0.0, 0.0) } else { pt(GUTTER) };
+        let (cw, ch) = ((use_w - (cols - 1.0) * gx) / cols, (use_h - (rows - 1.0) * gy) / rows);
+        self.face(|hdc| {
+            for (i, index) in pages.into_iter().enumerate() {
+                // Case blanche (fin d'un livret).
+                if index < 0 {
+                    continue;
+                }
+                let (c, r) = ((i % g.cols as usize) as f32, (i / g.cols as usize) as f32);
+                let (copy, w_pt, h_pt) = load(index)?;
+                let (kx, ky) = s.both((cw / w_pt).min(ch / h_pt * s.dpi_x / s.dpi_y));
+                let (w, h) = (w_pt * kx, h_pt * ky);
+                let at = s.place(mx + c * (cw + gx) + (cw - w) / 2.0, my + r * (ch + gy) + (ch - h) / 2.0, w, h);
+                draw(b, hdc, &copy, at, (w_pt, h_pt), vector)?;
+                if g.lines {
+                    with_pen(hdc, s.dpi_x, || unsafe {
+                        let old = SelectObject(hdc, GetStockObject(HOLLOW_BRUSH));
+                        let _ = Rectangle(hdc, at.0, at.1, at.0 + at.2, at.1 + at.3);
+                        SelectObject(hdc, old);
+                    });
+                }
             }
-            if EndPage(hdc) <= 0 {
-                bail!("l'impression de la page {} a échoué", index + 1);
+            Ok(())
+        })
+    }
+
+    /// Tourne la feuille (portrait, paysage) avant une face.
+    fn turn(&mut self, landscape: bool) {
+        if self.landscape == Some(landscape) {
+            return;
+        }
+        unsafe {
+            let dm = &mut *(self.devmode.as_mut_ptr() as *mut DEVMODEW);
+            dm.dmFields |= DM_ORIENTATION;
+            dm.Anonymous1.Anonymous1.dmOrientation = if landscape { 2 } else { 1 };
+            validate_devmode(&self.printer, &mut self.devmode);
+            let hdc = ResetDCW(self.hdc, self.devmode.as_ptr() as *const DEVMODEW);
+            if !hdc.is_invalid() {
+                self.hdc = hdc;
             }
         }
-        Ok(())
+        self.landscape = Some(landscape);
+    }
+
+    fn face(&self, content: impl FnOnce(HDC) -> Result<()>) -> Result<()> {
+        unsafe {
+            if StartPage(self.hdc) <= 0 {
+                bail!("l'imprimante a refusé la page");
+            }
+            let done = content(self.hdc);
+            let ended = EndPage(self.hdc) > 0;
+            done?;
+            if !ended {
+                bail!("l'impression de la page a échoué");
+            }
+            Ok(())
+        }
     }
 
     /// Termine le document : il part à l'imprimante.
@@ -357,6 +475,88 @@ impl PrintJob {
         }
         Ok(())
     }
+}
+
+/// Feuille de l'imprimante, en pixels.
+struct Sheet {
+    area_w: f32,
+    area_h: f32,
+    phys_w: f32,
+    phys_h: f32,
+    off_x: f32,
+    off_y: f32,
+    dpi_x: f32,
+    dpi_y: f32,
+}
+
+impl Sheet {
+    fn of(hdc: HDC) -> Self {
+        let cap = |i| unsafe { GetDeviceCaps(Some(hdc), i) as f32 };
+        let (area_w, area_h) = (cap(HORZRES), cap(VERTRES));
+        Self {
+            area_w,
+            area_h,
+            phys_w: cap(PHYSICALWIDTH).max(area_w),
+            phys_h: cap(PHYSICALHEIGHT).max(area_h),
+            off_x: cap(PHYSICALOFFSETX),
+            off_y: cap(PHYSICALOFFSETY),
+            dpi_x: cap(LOGPIXELSX).max(1.0),
+            dpi_y: cap(LOGPIXELSY).max(1.0),
+        }
+    }
+    /// Échelle horizontale, et la verticale qui garde les proportions.
+    fn both(&self, k: f32) -> (f32, f32) {
+        (k, k * self.dpi_y / self.dpi_x)
+    }
+    /// Rectangle de la feuille (x, y, largeur, hauteur) dans le repère de la zone imprimable.
+    fn place(&self, x: f32, y: f32, w: f32, h: f32) -> (i32, i32, i32, i32) {
+        ((x - self.off_x).round() as i32, (y - self.off_y).round() as i32, w.round() as i32, h.round() as i32)
+    }
+}
+
+/// Trait gris fin (un quart de point).
+fn with_pen(hdc: HDC, dpi: f32, lines: impl FnOnce()) {
+    unsafe {
+        let pen = CreatePen(PS_SOLID, (dpi / 288.0).round().max(1.0) as i32, COLORREF(0x0080_8080));
+        let old = SelectObject(hdc, pen.into());
+        lines();
+        SelectObject(hdc, old);
+        let _ = DeleteObject(pen.into());
+    }
+}
+
+/// Dessine une page préparée dans un rectangle (x, y, largeur, hauteur).
+fn draw(b: &dyn PdfiumLibraryBindings, hdc: HDC, copy: &FlatPage, (x, y, w, h): (i32, i32, i32, i32), (w_pt, h_pt): (f32, f32), vector: bool) -> Result<()> {
+    unsafe {
+        if vector {
+            b.FPDF_RenderPage(hdc, copy.page, x, y, w, h, 0, FPDF_PRINTING);
+            return Ok(());
+        }
+        let bw = (w_pt / 72.0 * LOW_QUALITY_DPI).round().max(1.0) as i32;
+        let bh = (h_pt / 72.0 * LOW_QUALITY_DPI).round().max(1.0) as i32;
+        // FPDFBitmap_BGRx = 3 : 32 bits par pixel, comme le DIB déclaré plus bas.
+        let bmp = b.FPDFBitmap_CreateEx(bw, bh, 3, std::ptr::null_mut(), 0);
+        if bmp.is_null() {
+            bail!("mémoire insuffisante");
+        }
+        b.FPDFBitmap_FillRect(bmp, 0, 0, bw, bh, 0xFFFF_FFFF);
+        b.FPDF_RenderPageBitmap(bmp, copy.page, 0, 0, bw, bh, 0, FPDF_PRINTING);
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: b.FPDFBitmap_GetStride(bmp) / 4,
+                biHeight: -bh, // de haut en bas
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        StretchDIBits(hdc, x, y, w, h, 0, 0, bw, bh, Some(b.FPDFBitmap_GetBuffer(bmp) as *const _), &bmi, DIB_RGB_COLORS, SRCCOPY);
+        b.FPDFBitmap_Destroy(bmp);
+    }
+    Ok(())
 }
 
 impl Drop for PrintJob {
@@ -443,8 +643,8 @@ impl Drop for FlatPage<'_> {
 /// Imprime d'une traite (outils en ligne de commande et tests).
 pub fn print(doc: &PdfDocument, opts: &PrintOptions, vector: bool) -> Result<()> {
     let mut job = PrintJob::start(opts)?;
-    for &i in &opts.pages {
-        job.page(doc, i, vector)?;
+    for i in 0..job.sides() {
+        job.side(doc, i, vector)?;
     }
     job.finish()
 }

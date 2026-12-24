@@ -117,10 +117,21 @@ export type PrintScale = "fit" | "actual" | "shrink" | "custom";
 export type PrintOrientation = "auto" | "portrait" | "landscape";
 export type PrintDuplex = "none" | "long" | "short";
 
+/** Cases d'une feuille, ou feuilles d'une affiche, remplies ligne par ligne. */
+export interface PrintGrid {
+  kind: "pages" | "booklet" | "poster";
+  cols: number;
+  rows: number;
+  /** Cadre autour des pages ; repères de collage d'une affiche. */
+  lines: boolean;
+}
+
 export interface PrintOptions {
   printer: string;
-  /** Pages à imprimer, dans l'ordre (index 0). */
+  /** Pages à imprimer, dans l'ordre (index 0) ; dans une grille, -1 : case blanche. */
   pages: number[];
+  /** Plusieurs pages par feuille, livret ou affiche ; l'échelle est alors calculée. */
+  grid?: PrintGrid | null;
   scale: PrintScale;
   /** Pourcentage, pour l'échelle « custom ». */
   customScale: number;
