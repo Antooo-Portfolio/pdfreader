@@ -1699,10 +1699,10 @@ Corrigé en route :
 - « Exporter en texte » perdait des mots sur les pages tournées (pdfium-render ne lit que dans la page non pivotée).
   Le trait d'union d'un mot coupé en fin de ligne est aussi gardé.
 - Suppr dans une boîte ouverte depuis « Organiser les pages » ne peut plus atteindre les pages choisies derrière.
+- Sur une page rognée, liens, champs et marques hors du cadre se posaient sur la page voisine : écartés.
 
 Limites : un même jeu de marges pour toutes les pages choisies ; le contenu masqué reste dans le fichier (la boîte le
 dit et renvoie vers Caviarder).
 
-- Sur une page rognée, liens, champs et marques hors du cadre se posaient sur la page voisine : écartés.
-
 Vérifié : 6 tests du moteur, une nouvelle partie du scénario (`--stage rogner`), captures de la boîte.
+Vérification complète verte : 137 tests, scénario de 33 parties trois fois.
