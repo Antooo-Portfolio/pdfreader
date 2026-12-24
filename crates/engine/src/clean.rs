@@ -9,6 +9,7 @@
 //! - Signets.
 //! - Texte invisible : texte présent mais non affiché (mode de rendu 3), y compris celui posé par
 //!   la reconnaissance du texte (OCR).
+//! - Calques masqués : voir `layers`.
 //!
 //! Le fichier est toujours réécrit en entier : les versions précédentes gardées par des
 //! enregistrements incrémentaux et les objets que plus rien ne référence disparaissent.
@@ -31,6 +32,8 @@ pub struct CleanOptions {
     pub comments: bool,
     pub bookmarks: bool,
     pub hidden_text: bool,
+    #[serde(default)]
+    pub hidden_layers: bool,
 }
 
 /// Ce qui a été retiré.
@@ -43,6 +46,7 @@ pub struct CleanReport {
     pub comments: usize,
     pub bookmarks: bool,
     pub hidden_text: usize,
+    pub hidden_layers: usize,
     pub before: u64,
     pub after: u64,
 }

@@ -4,6 +4,7 @@
 mod common;
 
 mod annotations;
+mod backdrop;
 mod clean;
 mod compare;
 mod compress;
@@ -14,6 +15,7 @@ mod formedit;
 mod images;
 mod keepcontent;
 mod keepcorpus;
+mod layers;
 mod links;
 mod ocr;
 mod pageimages;

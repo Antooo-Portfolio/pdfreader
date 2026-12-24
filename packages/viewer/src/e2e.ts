@@ -81,7 +81,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2compress = await runPhase2Compress(engine, actions, path);
     steps.phase2pagetext = await runPhase2PageText(engine, actions, path);
     steps.phase2textedit = await runPhase2TextEdit(engine, actions, path);
-    steps.phase2stamps = await runPhase2Stamps(engine, actions, path);
+    steps.phase2stamps = await runPhase2Stamps(engine, actions, path, await engine.e2ePause());
     steps.phase2ocr = await runPhase2Ocr(engine, actions, path);
     steps.phase2redact = await runPhase2Redact(engine, actions, path);
     steps.phase2clean = await runPhase2Clean(engine, actions, path);
@@ -1912,6 +1912,13 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.annotations = (await runAnnotations(actions, first, path)).report;
       r.ok = (r.annotations as { ok: boolean }).ok;
+    } else if (stage === "filigrane") {
+      // Seulement le filigrane, le fond et le nettoyage.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      const stamps = await runPhase2Stamps(engine, actions, path, await engine.e2ePause());
+      const clean = await runPhase2Clean(engine, actions, path);
+      Object.assign(r, { stamps, clean, ok: stamps.ok === true && clean.ok === true });
     } else if (stage === "crash") {
       if (!first) throw new Error("aucun fichier passé en argument");
       const a = await waitFor(() => actions.doc());
@@ -2010,11 +2017,11 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
   return r;
 }
 
-/** Phase 2, « Filigrane, en-têtes et pieds de page » : boîte ouverte depuis la barre, filigrane
+/** Phase 2, « Filigrane, fond, en-têtes et pieds de page » : boîte ouverte depuis la barre, filigrane
  *  coché et renommé, nom du fichier inséré dans l'en-tête, numéros de page en bas ; appliqué à
  *  toutes les pages, annulé depuis la notification, appliqué de nouveau, boîte qui reprend le
  *  réglage, enregistré et relu, puis tout retiré. */
-async function runPhase2Stamps(engine: EngineClient, actions: AppActions, path: string) {
+async function runPhase2Stamps(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
   const r: Record<string, unknown> = {};
   const checks: Record<string, boolean> = {};
   const dir = dirOf(path);
@@ -2037,7 +2044,7 @@ async function runPhase2Stamps(engine: EngineClient, actions: AppActions, path: 
     await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
     const gen = () => actions.openDocs().find((d) => d.id === doc.id)?.generation ?? 0;
     const openDialog = async () => {
-      (await waitFor(() => button("Filigrane, en-têtes et pieds de page"), 6000)).click();
+      (await waitFor(() => button("Filigrane, fond, en-têtes et pieds de page"), 6000)).click();
       await waitFor(() => visible("[data-stamps]"), 4000);
       await sleep(150);
     };
@@ -2108,13 +2115,68 @@ async function runPhase2Stamps(engine: EngineClient, actions: AppActions, path: 
     const clean = await text(back.id, 2);
     r.remove = { count: removed.count, clean: !clean.includes("Page 3 sur") };
     checks.remove = removed.count === 10 && !clean.includes("Page 3 sur") && removed.current === null;
+
+    // Le fichier image est donné au moteur (la fenêtre de Windows ne se pilote pas) ; la boîte reprend
+    // ensuite l'image depuis le document, sans son fichier.
+    step = "image et fond";
+    const other = await engine.open(dir + "01-texte-10p.pdf");
+    const picture = (await engine.exportImage(other.id, 0, { format: "png", dpi: 40, quality: 90, annotations: false }, dir + "logo.png", false)).path;
+    await engine.close(other.id);
+    const color = async (x: number, y: number) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.src = engine.tileUrl(back.id, gen2(), 0, 0, 0.3, 0, 0);
+      await img.decode();
+      const c = document.createElement("canvas");
+      [c.width, c.height] = [img.naturalWidth, img.naturalHeight];
+      const g = c.getContext("2d")!;
+      g.drawImage(img, 0, 0);
+      return Array.from(g.getImageData(Math.floor(x * c.width), Math.floor(y * c.height), 1, 1).data.slice(0, 3));
+    };
+    const gen2 = () => Math.max(generation, actions.openDocs().find((d) => d.id === back.id)?.generation ?? 0);
+    let generation = removed.info?.generation ?? 0;
+    const applied = await engine.stamps(back.id, {
+      kind: "apply",
+      date: "",
+      config: {
+        watermark: { text: "", size: 72, color: [0, 0, 0], opacity: 0.5, diagonal: false, image: picture, scale: 0.4, behind: true },
+        background: { color: [255, 200, 100], opacity: 1 },
+        header: { left: "", center: "", right: "" },
+        footer: { left: "", center: "", right: "" },
+        size: 10,
+        color: [0, 0, 0],
+        margin: 28,
+        pages: [],
+        firstNumber: 1,
+      },
+    });
+    generation = applied.info?.generation ?? 0;
+    const corner = await color(0.02, 0.02);
+    await openDialog();
+    const seen = { image: visible("[data-stamp-image]")?.textContent ?? null, ready: !dialogButton("Appliquer")?.disabled };
+    // Fond en image, pas encore choisie : rien à appliquer ; puis de nouveau en couleur.
+    const radio = (text: string) => Array.from(document.querySelectorAll<HTMLLabelElement>("[data-stamps] label")).find((l) => l.textContent?.trim() === text)?.querySelector("input");
+    radio("Image (couvre toute la page)")?.click();
+    await sleep(100);
+    const waiting = !!dialogButton("Appliquer")?.disabled;
+    radio("Couleur")?.click();
+    await sleep(100);
+    if (pauseMs) await sleep(pauseMs);
+    (await waitFor(() => dialogButton("Appliquer"), 3000)).click();
+    await waitFor(() => ((actions.openDocs().find((d) => d.id === back.id)?.generation ?? 0) > generation && !visible("[data-stamps]") ? true : null), 10000);
+    if (pauseMs) await sleep(pauseMs);
+    const kept = (await engine.stamps(back.id, { kind: "current" })).current;
+    const corner2 = await color(0.02, 0.02);
+    r.image = { corner, seen, waiting, kept: kept?.watermark, corner2 };
+    const orange = (c: number[]) => Math.abs((c[0] ?? 0) - 255) < 8 && Math.abs((c[1] ?? 0) - 200) < 8 && Math.abs((c[2] ?? 0) - 100) < 8;
+    checks.image = orange(corner) && orange(corner2) && seen.image === "Image déjà dans le document" && seen.ready && waiting && kept?.watermark?.image === "" && kept.watermark.behind && !!kept.background;
     await actions.save(back.id);
     await actions.closeDoc(back.id);
   } catch (err) {
     r.error = `${step} : ${String(err)}`;
   }
   r.checks = checks;
-  r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 6;
+  r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length === 7;
   return r;
 }
 
@@ -2377,10 +2439,18 @@ async function runPhase2Clean(engine: EngineClient, actions: AppActions, path: s
 
     step = "scripts dans une copie";
     const calc = await engine.open(dir + "13-formulaire-calculs.pdf");
-    const res = await engine.clean(calc.id, { metadata: false, attachments: false, scripts: true, comments: false, bookmarks: false, hiddenText: false }, dir + "calculs-sans-scripts.pdf");
+    const res = await engine.clean(calc.id, { metadata: false, attachments: false, scripts: true, comments: false, bookmarks: false, hiddenText: false, hiddenLayers: false }, dir + "calculs-sans-scripts.pdf");
     engine.close(res.info.id);
     r.scripts = { scripts: res.report.scripts, path: res.save.path.split(/[\/]/).pop() };
     checks.scripts = res.report.scripts >= 1 && /calculs-sans-scripts\.pdf$/.test(res.save.path);
+
+    step = "calques masqués";
+    const layered = await engine.open(dir + "calques-masques.pdf");
+    const peeled = await engine.clean(layered.id, { metadata: false, attachments: false, scripts: false, comments: false, bookmarks: false, hiddenText: false, hiddenLayers: true }, dir + "sans-calques.pdf");
+    const left = (await engine.textLayer(peeled.info.id, 0)).flat().map((w) => w.t).join("");
+    engine.close(peeled.info.id);
+    r.layers = { removed: peeled.report.hiddenLayers, left };
+    checks.layers = peeled.report.hiddenLayers === 2 && left.includes("Visible") && !left.includes("SECRET");
 
     step = "exporter en texte";
     const t = await actions.openPath(dir + "01-texte-10p.pdf");
@@ -2396,7 +2466,7 @@ async function runPhase2Clean(engine: EngineClient, actions: AppActions, path: s
     r.error = `${step} : ${String(err)}`;
   }
   r.checks = checks;
-  r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 3;
+  r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length === 4;
   return r;
 }
 

@@ -694,7 +694,14 @@ fn stamps(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, op: 
     let before = page_state(e);
     let file = e.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let r = match &op {
-        StampOp::Apply { config, date } => eng::stamps::apply(&e.doc, &mut e.fonts, config, &file, date),
+        StampOp::Apply { config, date } => eng::stamps::apply(pdfium, &e.doc, &mut e.fonts, config, &file, date).map(|r| {
+            if let Some(doc) = r.doc {
+                e.doc = doc;
+                e.fonts.clear();
+                e.full_save = true;
+            }
+            r.count
+        }),
         StampOp::Remove => eng::stamps::remove(&e.doc),
         StampOp::Current => unreachable!(),
     };
@@ -1288,13 +1295,17 @@ fn clean_doc(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, o
     let mut report = eng::clean::CleanReport::default();
     let (info, save) = rewrite_doc(pdfium, docs, id, target, None, |plain| {
         let mut plain = plain;
-        let mut hidden = 0;
+        let (mut hidden, mut layers) = (0, 0);
+        if options.hidden_layers {
+            (plain, layers) = eng::layers::remove_hidden(pdfium, plain).map_err(|e| e.to_string())?;
+        }
         if options.hidden_text {
             (plain, hidden) = eng::clean::remove_hidden_text(pdfium, plain).map_err(|e| e.to_string())?;
         }
         let (out, r) = eng::clean::clean(&plain, &options).map_err(|e| e.to_string())?;
         report = r;
         report.hidden_text = hidden;
+        report.hidden_layers = layers;
         Ok(out)
     })?;
     Ok(CleanResult { info, save, report })

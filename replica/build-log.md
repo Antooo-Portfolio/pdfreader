@@ -1509,3 +1509,35 @@ aux fichiers construits) ; le flux de mise à jour sert la 0.14.0, y compris par
 redirige. Branche fusionnée dans main, site à jour (fr, en). Vraie mise à jour vérifiée dans la copie
 privée du paquet MSIX : la 0.13.0 officielle, avec un dossier de données neuf, propose la 0.14.0, l'installe
 et relance l'application (moteur séparé lancé).
+
+## Phase 2 — filigrane en image, fond de page, calques masqués (2026-12-24)
+
+Branche `phase2-filigrane`. Complète deux fonctions qui n'étaient faites qu'en partie.
+
+Filigrane et fond (`stamps.rs`) :
+
+- Filigrane en texte ou en image (taille en part de la page, opacité, orientation), devant ou derrière le
+  contenu ; fond de page en couleur ou en image, qui couvre la page sans se déformer.
+- PDFium n'écrit qu'à la suite du contenu et recopie l'image pour chaque page : ces éléments sont écrits
+  directement dans le fichier, dans des flux à part. L'image n'y est qu'une fois ; le contenu d'origine n'est
+  pas touché, et « Tout retirer » rend les pages d'origine au pixel près.
+- Le chemin et le nom du fichier image ne sont jamais écrits dans le document. Pour changer un réglage plus
+  tard, l'image est reprise du document.
+- Un filigrane ou un fond n'apparaît plus parmi les images modifiables de la page.
+- Limites : refusé sur un document chiffré (le filigrane en texte devant la page, lui, reste possible) ; sur
+  une page numérisée, l'image de la page cache ce qui est derrière (la boîte le dit).
+
+Calques masqués (`layers.rs`), dans « Nettoyer le document », coché d'office :
+
+- Retire ce qui dépend d'un calque éteint à l'ouverture : textes, tracés, images, groupes, annotations et
+  champs, même quand le calque est éteint par une combinaison de calques. Les calques visibles restent.
+- Le texte qui suit un texte retiré ne bouge pas ; les images que plus rien ne dessine quittent le fichier,
+  même si des ressources partagées les nomment encore.
+- L'état d'un calque est celui de l'écran : un calque réservé à l'impression, donc éteint à l'écran, part aussi.
+- PDFium montre à tort les annotations et les champs d'un calque masqué, que le format demande de cacher. Ils
+  sont retirés avec lui : l'affichage dans PDFReader change donc à cet endroit.
+
+Vérifié : 4 tests du moteur de plus (rendu comparé au pixel, contenu du fichier relu, page pivotée, état
+graphique laissé ouvert) ; scénario complété dans les deux parties existantes, et étape à répéter
+(`check.py --e2e --stage filigrane`). Rendu regardé. Non essayé : choisir l'image par la fenêtre de Windows
+(non pilotable), un vrai plan à calques venu d'un logiciel de dessin.
