@@ -133,7 +133,7 @@ export function AnnotLayer(p: LayerProps) {
     <>
       <div aria-hidden className="pointer-events-none absolute top-0 left-0 origin-top-left" style={{ width: cssW, height: cssH, transform }}>
         {selected && <Outline annot={selected} k={p.k} />}
-        {p.redactMarks?.map(([l, b, r, t], i) => (
+        {p.redactMarks?.map(([l, b, r, t], i) => l < pw && b < ph && r > 0 && t > 0 && (
           <div
             key={i}
             data-redact-mark

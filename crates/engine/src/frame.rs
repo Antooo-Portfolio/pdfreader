@@ -98,6 +98,18 @@ impl Frame {
         (x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1))
     }
 
+    /// Une lettre à cet endroit du contenu se voit-elle ? Son centre doit être dans la page affichée :
+    /// le texte hors du cadre d'une page rognée est toujours dans le fichier.
+    pub fn shows(&self, l: f32, b: f32, r: f32, t: f32) -> bool {
+        let (x, y) = ((l + r) / 2.0 - self.left, (b + t) / 2.0 - self.bottom);
+        (0.0..=self.cw).contains(&x) && (0.0..=self.ch).contains(&y)
+    }
+
+    /// Une partie au moins de ce rectangle, donné par `rect_to_top`, est-elle dans la page affichée ?
+    pub fn touches(&self, r: &[f32; 4]) -> bool {
+        r[0] < self.width() && r[1] < self.height() && r[0] + r[2] > 0.0 && r[1] + r[3] > 0.0
+    }
+
     /// Rectangle du contenu → [x, y, largeur, hauteur] depuis le haut à gauche de la page affichée.
     pub fn rect_to_top(&self, l: f32, b: f32, r: f32, t: f32) -> [f32; 4] {
         let (l, b, r, t) = self.rect_to_view(l, b, r, t);

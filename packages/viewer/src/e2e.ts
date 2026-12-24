@@ -97,6 +97,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2sign = await runPhase2Sign(engine, actions, path);
     steps.phase2verify = await runPhase2Verify(engine, actions, path);
     steps.phase2replace = await runPhase2Replace(engine, actions, path);
+    steps.phase2crop = await runPhase2Crop(engine, actions, path);
     steps.ok =
       m1 &&
       (steps.m2 as { ok: boolean }).ok &&
@@ -128,7 +129,10 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2compare as { ok: boolean }).ok &&
       (steps.phase2sign as { ok: boolean }).ok &&
       (steps.phase2verify as { ok: boolean }).ok &&
-      (steps.phase2replace as { ok: boolean }).ok;
+      (steps.phase2replace as { ok: boolean }).ok &&
+      (steps.phase2paragraph as { ok: boolean }).ok &&
+      (steps.phase2word as { ok: boolean }).ok &&
+      (steps.phase2crop as { ok: boolean }).ok;
   } catch (e) {
     steps.error = String(e);
     steps.ok = false;
@@ -2157,6 +2161,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.word = await runPhase2Word(engine, actions, path, await engine.e2ePause());
       r.ok = (r.word as { ok: boolean }).ok;
+    } else if (stage === "rogner") {
+      // Seulement le rognage des pages.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.crop = await runPhase2Crop(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.crop as { ok: boolean }).ok;
     } else if (stage === "crash") {
       if (!first) throw new Error("aucun fichier passé en argument");
       const a = await waitFor(() => actions.doc());
@@ -3546,6 +3556,183 @@ async function runPhase2Replace(engine: EngineClient, actions: AppActions, path:
   }
   r.checks = checks;
   r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 13;
+  return r;
+}
+
+/** Rogner des pages : cadre tiré à la souris, marges au clavier, bords blancs, texte masqué, retour. */
+async function runPhase2Crop(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  const visible = <E extends HTMLElement>(css: string, root: ParentNode = document) => Array.from(root.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]") && !e.closest(".hidden"));
+  const toasts = () => document.querySelector('[aria-label="Notifications"]')?.textContent ?? "";
+  const dialog = () => visible("[data-crop-dialog]")[0]?.closest<HTMLElement>('[role="dialog"]') ?? null;
+  const find = (label: string, root: ParentNode = document) => visible<HTMLButtonElement>("button", root).find((b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === label && !b.disabled);
+  const click = async (label: string, root = () => document as ParentNode | null) => (await waitFor(() => find(label, root() ?? document), 6000)).click();
+  const field = (label: string) => Array.from(dialog()?.querySelectorAll("input") ?? []).find((i) => i.getAttribute("aria-label") === label || Array.from(i.labels ?? []).some((l) => l.textContent?.trim() === label)) ?? null;
+  const shown = (label: string) => Number((field(label)?.value ?? "").replace(",", "."));
+  const type = async (label: string, v: string) => {
+    const el = await waitFor(() => field(label), 3000);
+    el.focus();
+    setNativeValue(el, v);
+    el.blur();
+    await sleep(60);
+  };
+  const near = (a: number | undefined, b: number, tol = 1.5) => a !== undefined && Math.abs(a - b) <= tol;
+  const CM = 72 / 2.54;
+  let step = "documents";
+  try {
+    const work = dir + "a-rogner.pdf";
+    await engine.combine([dir + "01-texte-10p.pdf"], work, { size: { kind: "a4" }, margin: 0 });
+    const doc = await actions.openPath(work);
+    if (!doc) throw new Error("document introuvable");
+    await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
+    const info = () => actions.openDocs().find((d) => d.id === doc.id);
+    const [w, h] = doc.pages[1] ?? [0, 0];
+    const letters = async (p: number) => (await engine.textLayer(doc.id, p)).flat().map((x) => x.t).join("").replace(/\s/g, "").length;
+    const before = await letters(1);
+
+    step = "boîte";
+    await click("Organiser les pages");
+    const grid = await waitFor(() => visible("[data-organize] [role='grid']")[0], 6000);
+    const rows = () => grid.querySelectorAll("[role='row']").length;
+    await waitFor(() => (rows() === 10 ? true : null), 4000);
+    const pick = () => {
+      const cell = grid.querySelectorAll<HTMLElement>("[role='row']")[1]!;
+      const box = cell.getBoundingClientRect();
+      const at: PointerEventInit = { bubbles: true, cancelable: true, composed: true, pointerType: "mouse", pointerId: 1, isPrimary: true, button: 0, buttons: 1, clientX: box.left + box.width / 2, clientY: box.top + box.height / 3 };
+      cell.dispatchEvent(new PointerEvent("pointerdown", at));
+      cell.dispatchEvent(new MouseEvent("mousedown", at));
+      cell.dispatchEvent(new PointerEvent("pointerup", { ...at, buttons: 0 }));
+      cell.dispatchEvent(new MouseEvent("mouseup", { ...at, buttons: 0 }));
+      cell.dispatchEvent(new MouseEvent("click", { ...at, buttons: 0, detail: 1 }));
+    };
+    pick();
+    const open = async () => {
+      await click("Rogner les pages", () => visible("[data-organize]")[0] ?? null);
+      await waitFor(dialog, 4000);
+      await waitFor(() => {
+        const img = dialog()?.querySelector<HTMLImageElement>("[data-crop-dialog] img");
+        return img?.complete && img.naturalWidth > 0 ? true : null;
+      }, 6000);
+    };
+    await open();
+    checks.start = field("Pages à rogner")?.value === "2" && !find("Rogner", dialog()!);
+    // Suppr dans la boîte ne doit pas effacer la page choisie derrière.
+    const pagesField = field("Pages à rogner")!;
+    pagesField.focus();
+    pagesField.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }));
+    await sleep(300);
+    checks.keys = rows() === 10 && !!dialog();
+
+    step = "glisser une poignée";
+    await type("Pages à rogner", "2-3");
+    const pull = async (css: string, dx: number, dy: number) => {
+      const el = await waitFor(() => dialog()?.querySelector<HTMLElement>(css), 3000);
+      const b = el.getBoundingClientRect();
+      const p: PointerEventInit = { bubbles: true, cancelable: true, composed: true, pointerType: "mouse", pointerId: 7, isPrimary: true, button: 0, buttons: 1, clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 };
+      el.dispatchEvent(new PointerEvent("pointerdown", p));
+      await sleep(30);
+      el.dispatchEvent(new PointerEvent("pointermove", { ...p, clientX: p.clientX! + dx, clientY: p.clientY! + dy }));
+      await sleep(30);
+      el.dispatchEvent(new PointerEvent("pointerup", { ...p, buttons: 0 }));
+      await sleep(60);
+    };
+    await pull('[data-crop-handle="-1,-1"]', 40, 60);
+    const drawn = [shown("Gauche"), shown("Haut")];
+    await pull("[data-crop-frame]", -500, 0);
+    const slid = [shown("Gauche"), shown("Haut"), shown("Droite")];
+    r.drag = { drawn, slid };
+    checks.drag = drawn.every((v) => v > 1) && slid[0] === 0 && slid[1] === drawn[1] && near(slid[2], drawn[0] ?? 0, 0.11);
+    await sleep(pauseMs);
+
+    step = "marges impossibles";
+    await type("Gauche", "30");
+    checks.refused = !!(await waitFor(() => (dialog()?.textContent?.includes("ne laissent presque rien") && !find("Rogner", dialog()!) ? true : null), 3000));
+
+    step = "marges au clavier";
+    await type("Gauche", "1");
+    await type("Droite", "2");
+    await type("Haut", "0");
+    await type("Bas", String(Math.round(h / 2 / CM)));
+    await sleep(pauseMs);
+    await click("Rogner", dialog);
+    await waitFor(() => (!dialog() && info()?.pages[1] && !near(info()!.pages[1]![0], w) ? true : null), 8000);
+    const size = info()!.pages[1]!;
+    r.size = { whole: [w, h], size };
+    const cut = Math.round(h / 2 / CM) * CM;
+    checks.cropped = near(size[0], w - 3 * CM) && near(size[1], h - cut) && near(info()!.pages[2]?.[0], w - 3 * CM) && near(info()!.pages[0]?.[0], w) && rows() === 10;
+    const after = await letters(1);
+    // Le numéro, en bas de page, n'est plus lu, mais le caviardage le voit toujours.
+    const word = (await engine.textLayer(doc.id, 0)).flat().at(-1)?.t.trim() ?? "";
+    const seek = async (id: number, p: number, q: string) => {
+      const s = (await engine.search(id, p, 1, q, false, false)).pages[0];
+      return [s?.hits.length ?? 0, s?.hidden.length ?? 0];
+    };
+    const [seen0, masked0] = await seek(doc.id, 0, word);
+    const [seen1, masked1] = await seek(doc.id, 1, word);
+    r.text = { before, after, word, seen0, masked0, seen1, masked1 };
+    checks.text = after > 0 && after < before * 0.8 && masked0 === 0 && (masked1 ?? 0) > 0 && (seen1 ?? 0) + (masked1 ?? 0) > 0;
+    await sleep(pauseMs);
+
+    step = "annuler, rétablir";
+    await click("Annuler", () => visible("[data-organize]")[0] ?? null);
+    await waitFor(() => (near(info()?.pages[1]?.[0], w) ? true : null), 6000);
+    const undone = await letters(1);
+    await click("Rétablir", () => visible("[data-organize]")[0] ?? null);
+    await waitFor(() => (near(info()?.pages[1]?.[0], w - 3 * CM) ? true : null), 6000);
+    checks.undo = undone === before && (await letters(1)) === after;
+
+    step = "pages entières";
+    pick(); // rétablir vide la sélection
+    await open();
+    await type("Pages à rogner", "1-10");
+    await click("Rétablir les pages entières", dialog);
+    await waitFor(() => (!dialog() && info()?.pages.every((s) => near(s[0], w) && near(s[1], h)) ? true : null), 8000);
+    checks.whole = (await letters(1)) === before;
+    await open();
+    await click("Rétablir les pages entières", dialog);
+    checks.already = !!(await waitFor(() => (toasts().includes("déjà entières") ? true : null), 5000));
+
+    step = "marges blanches";
+    await type("Pages à rogner", "1-10");
+    await click("Retirer les marges blanches", dialog);
+    await waitFor(() => (shown("Gauche") > 0.5 && find("Rogner", dialog()!) ? true : null), 15000);
+    r.trim = ["Haut", "Bas", "Gauche", "Droite"].map(shown);
+    await sleep(pauseMs);
+    await click("Rogner", dialog);
+    await waitFor(() => (!dialog() && !near(info()?.pages[0]?.[0], w) ? true : null), 8000);
+    const edges = await Promise.all([0, 4, 9].map((p) => engine.pageEdges(doc.id, p)));
+    r.edges = edges;
+    // Rien du contenu n'est masqué, et il reste un peu de blanc autour.
+    checks.trim = (await letters(1)) === before && (r.trim as number[]).every((v) => v > 0.5) && edges.every((e) => !!e && e.every((v) => v > 5 && v < 25));
+
+    step = "relecture";
+    await click("Terminer", () => visible("[data-organize]")[0] ?? null);
+    const kept = info()!.pages[3]!;
+    checks.saved = !!info()?.dirty && (await actions.save(doc.id));
+    await sleep(pauseMs);
+    await actions.closeDoc(doc.id);
+    await waitFor(() => (info() ? null : true), 4000);
+    const back = await engine.open(work);
+    const full = await engine.pages(back.id, { kind: "crop", pages: [3], margins: null });
+    checks.back = near(back.pages[3]?.[0], kept[0]) && near(back.pages[3]?.[1], kept[1]) && near(full.info.pages[3]?.[0], w) && near(full.info.pages[3]?.[1], h);
+    engine.close(back.id);
+
+    step = "page tournée";
+    const mixed = await engine.open(dir + "07-tailles-mixtes-rotation.pdf");
+    const m: [number, number, number, number] = [10, 20, 30, 40];
+    const all = mixed.pages.map((_, i) => i);
+    const cropped = await engine.pages(mixed.id, { kind: "crop", pages: all, margins: m });
+    checks.rotated = cropped.info.pages.every((s, i) => near(s[0], (mixed.pages[i]?.[0] ?? 0) - 40) && near(s[1], (mixed.pages[i]?.[1] ?? 0) - 60));
+    const wrong = await engine.pages(mixed.id, { kind: "crop", pages: all, margins: [5000, 0, 0, 0] }).then(() => "accepté", (e) => String(e));
+    checks.safe = wrong.includes("crop_small");
+    engine.close(mixed.id);
+  } catch (e) {
+    r.error = `${step} : ${String(e)}`;
+  }
+  r.checks = checks;
+  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 14;
   return r;
 }
 

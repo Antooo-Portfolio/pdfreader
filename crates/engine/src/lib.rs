@@ -230,6 +230,7 @@ pub mod certs;
 pub mod compare;
 pub mod detect;
 pub mod pages;
+pub mod crop;
 pub mod export;
 pub mod images;
 pub mod security;
@@ -359,6 +360,10 @@ pub fn text_layer(page: &PdfPage) -> Result<Vec<Vec<TextWord>>> {
             continue;
         }
         let Ok(r) = ch.loose_bounds() else { continue };
+        // Partie masquée d'une page rognée.
+        if !frame.shows(r.left().value, r.bottom().value, r.right().value, r.top().value) {
+            continue;
+        }
         // PDFium mesure l'angle des lettres en sens horaire.
         let q = (4 - (ch.angle_degrees().unwrap_or(0.0) / 90.0).round().rem_euclid(4.0) as i32) % 4;
         let (l, b, rt, tp) = turn(q, false, r.left().value, r.bottom().value, r.right().value, r.top().value);

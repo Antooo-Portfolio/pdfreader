@@ -106,6 +106,8 @@ export const PageView = memo(function PageView(p: Props) {
   const [lines, setLines] = useState<TextWord[][] | null>(() => textCache.get(textKey) ?? null);
   const [links, setLinks] = useState<PageLink[] | null>(() => linkCache.get(cacheKey) ?? null);
   const [textError, setTextError] = useState(false);
+  // Un champ masqué par un rognage recouvrirait la page voisine, et Tab s'y arrêterait.
+  const shownFields = useMemo(() => (p.fields ?? []).filter(({ rect: [x, y, w, h] }) => x < pw && y < ph && x + w > 0 && y + h > 0), [p.fields, pw, ph]);
 
   useEffect(() => {
     setLines(textCache.get(textKey) ?? null);
@@ -243,9 +245,9 @@ export const PageView = memo(function PageView(p: Props) {
         {active && lines && reading !== undefined && <ReadingLayer lines={lines} reading={reading} k={k} />}
         {active && lines && <TextLayer lines={lines} k={k} />}
         {active && links && links.length > 0 && <Links links={links} k={k} onLink={p.onLink} />}
-        {active && p.tool !== "form" && p.fields && p.fields.length > 0 && (
+        {active && p.tool !== "form" && shownFields.length > 0 && (
           <FormLayer
-            fields={p.fields}
+            fields={shownFields}
             k={k}
             canFill={p.canFill}
             highlight={p.highlightFields}
@@ -277,7 +279,7 @@ export const PageView = memo(function PageView(p: Props) {
           links={links}
           onCreateLink={(r) => p.onCreateLink?.(index, r)}
           onPickLink={(l) => p.onPickLink?.(index, l)}
-          signFields={p.tool === "certsign" ? p.fields?.filter((f) => f.kind === "signature" && !f.readOnly) : undefined}
+          signFields={p.tool === "certsign" ? shownFields.filter((f) => f.kind === "signature" && !f.readOnly) : undefined}
           onSignArea={(r, f) => p.onSignArea?.(index, r, f)}
           onErase={(id) => p.onDeleteAnnot(index, id)}
         />

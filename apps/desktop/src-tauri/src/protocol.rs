@@ -109,6 +109,8 @@ pub enum Request {
     Links { doc: u32, page: i32 },
     Bookmarks { doc: u32 },
     Properties { doc: u32 },
+    /// Bords vides autour du contenu d'une page.
+    PageEdges { doc: u32, page: i32 },
     /// Remplace les signets (écrits au prochain enregistrement).
     SetBookmarks { doc: u32, items: Vec<eng::outline::OutlineItem> },
     Attachments { doc: u32 },
@@ -200,6 +202,7 @@ impl Request {
             | Links { doc, .. }
             | Bookmarks { doc }
             | Properties { doc }
+            | PageEdges { doc, .. }
             | SetBookmarks { doc, .. }
             | Attachments { doc }
             | Signatures { doc }
@@ -375,6 +378,9 @@ pub enum PageOp {
     Delete { pages: Vec<i32> },
     /// Avant la page `before` (nombre de pages : à la fin).
     Move { pages: Vec<i32>, before: i32 },
+    /// Marges retirées de la partie visible (gauche, haut, droite, bas, en points, telles qu'à
+    /// l'affichage) ; absentes : pages entières.
+    Crop { pages: Vec<i32>, margins: Option<[f32; 4]> },
     InsertBlank { at: i32, width: f32, height: f32 },
     /// Pages d'un autre PDF (toutes si `pages` est absent), ou une image (page de la taille des
     /// pages voisines).

@@ -392,7 +392,12 @@ impl Reader<'_> {
                 continue;
             }
             let x0 = self.frame.to_view(x as f32, y as f32).0;
-            let x1 = if unsafe { b.FPDFText_GetLooseCharBox(self.tp, i, &mut r) } != 0 { self.down([r.left as f64, r.bottom.min(r.top) as f64, r.right as f64, r.top.max(r.bottom) as f64]).x1 } else { x0 };
+            let boxed = unsafe { b.FPDFText_GetLooseCharBox(self.tp, i, &mut r) } != 0;
+            // Partie masquée d'une page rognée.
+            if boxed && !self.frame.shows(r.left, r.bottom, r.right, r.top) {
+                continue;
+            }
+            let x1 = if boxed { self.down([r.left as f64, r.bottom.min(r.top) as f64, r.right as f64, r.top.max(r.bottom) as f64]).x1 } else { x0 };
             // Un exposant collé au mot : PDFium croit voir une espace, les avances disent que non.
             let tall = (r.top - r.bottom).abs();
             let raised = (tall - height).abs() > height.max(tall) * 0.2;
@@ -2359,6 +2364,15 @@ impl Export {
             unsafe { b.FPDFText_ClosePage(tp) };
         }
         let (mut ink, spots) = (reader.out, reader.spots);
+        // Partie masquée d'une page rognée.
+        for list in [&mut ink.texts, &mut ink.hidden] {
+            list.retain(|(o, _)| whole.holds(((o.l + o.r) / 2.0, ph - (o.b + o.t) / 2.0)));
+        }
+        ink.rules.retain(|r| {
+            let (a, z, w, h) = (r.line.a, r.line.b, whole.x1, whole.y1);
+            if r.flat { a < w && z > 0.0 && (0.0..=h).contains(&r.line.at) } else { a < h && z > 0.0 && (0.0..=w).contains(&r.line.at) }
+        });
+        ink.shades.retain(|s| overlap(&s.rect, &whole));
         let count = |t: &[(Obj, usize)]| t.iter().map(|(o, _)| o.text.trim().chars().count()).sum::<usize>();
         let big = |ink: &Ink, l: usize| ink.leaves[l].kind == IMAGE && ink.leaves[l].rect.area() > whole.area() * 0.5;
         // Page numérisée : son texte reconnu, sans l'image ; sinon l'image seule.

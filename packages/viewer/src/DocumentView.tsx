@@ -3420,9 +3420,9 @@ export function DocumentView({
         <RedactSearchDialog
           engine={engine}
           info={info}
-          onMark={(areas, count) => {
+          onMark={(areas, count, hidden) => {
             addMarks(areas);
-            toast({ tone: "info", message: count === 1 ? t("1 occurrence marquée.") : t("{count} occurrences marquées.", { count }) });
+            toast({ tone: "info", message: [count === 1 ? t("1 occurrence marquée.") : t("{count} occurrences marquées.", { count }), hidden > 0 && t("Dont {count} dans une partie masquée par un rognage : elles seront supprimées aussi.", { count: hidden })].filter(Boolean).join(" ") });
           }}
           onClose={() => setRedactSearch(false)}
         />

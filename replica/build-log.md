@@ -1680,3 +1680,29 @@ en place ensuite.
 Publiée le 2026-12-24 (Release v0.17.0) : quatre fichiers identiques en ligne, flux de mise à jour correct, y
 compris à l'ancienne adresse, site à jour en français et en anglais. Vraie mise à jour 0.16.0 → 0.17.0 faite
 depuis l'application : installée, puis relancée.
+
+## Phase 2 — rogner les pages (2026-12-24)
+
+Branche `phase2-rogner`, créée à partir de `main` (export vers Word fusionné ; 0.17.0 préparée, pas publiée).
+
+- `crop.rs` règle la partie visible (/CropBox) des pages choisies, avec des marges données telles qu'on les voit,
+  pages tournées ou dimensions héritées comprises. Rien n'est supprimé : « Rétablir les pages entières » revient à la
+  page d'origine, même après enregistrement.
+- La boîte « Rogner les pages » montre un cadre à tirer sur l'aperçu et quatre marges en centimètres. « Retirer les
+  marges blanches » cherche le blanc commun à toutes les pages choisies et garde 3 mm d'air.
+
+Corrigé en route :
+
+- Page déjà rognée, par PDFReader ou un autre logiciel : le texte masqué restait sélectionnable, trouvable, lu à voix
+  haute et exporté (texte, Word). Il ne l'est plus. « Rechercher et marquer » du caviardage le trouve toujours, le dit,
+  et le supprime : il est encore dans le fichier.
+- « Exporter en texte » perdait des mots sur les pages tournées (pdfium-render ne lit que dans la page non pivotée).
+  Le trait d'union d'un mot coupé en fin de ligne est aussi gardé.
+- Suppr dans une boîte ouverte depuis « Organiser les pages » ne peut plus atteindre les pages choisies derrière.
+
+Limites : un même jeu de marges pour toutes les pages choisies ; le contenu masqué reste dans le fichier (la boîte le
+dit et renvoie vers Caviarder).
+
+- Sur une page rognée, liens, champs et marques hors du cadre se posaient sur la page voisine : écartés.
+
+Vérifié : 6 tests du moteur, une nouvelle partie du scénario (`--stage rogner`), captures de la boîte.

@@ -13,8 +13,9 @@ export function RedactSearchDialog({
 }: {
   engine: EngineClient;
   info: DocInfo;
-  /** Zones trouvées par page (points PDF depuis le bas) et nombre d'occurrences. */
-  onMark: (areas: Map<number, PdfRect[]>, count: number) => void;
+  /** Zones trouvées par page (points PDF depuis le bas), nombre d'occurrences, et parmi elles celles
+   *  des parties masquées par un rognage : invisibles, mais toujours dans le fichier. */
+  onMark: (areas: Map<number, PdfRect[]>, count: number, hidden: number) => void;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
@@ -30,13 +31,15 @@ export function RedactSearchDialog({
     setNone(false);
     const areas = new Map<number, PdfRect[]>();
     let count = 0;
+    let masked = 0;
     try {
       for (let from = 0; from < info.pageCount; from += 50) {
         const r = await engine.search(info.id, from, 50, q, matchCase, wholeWord);
-        for (const { page, hits } of r.pages) {
+        for (const { page, hits, hidden } of r.pages) {
+          masked += hidden.length;
           const ph = info.pages[page]?.[1] ?? 792;
           const list = areas.get(page) ?? [];
-          for (const boxes of hits) {
+          for (const boxes of [...hits, ...hidden]) {
             count++;
             // Légère marge : les jambages et accents restent dans la zone.
             for (const [x, y, w, h] of boxes) list.push([x - 0.5, ph - (y + h) - 0.5, x + w + 0.5, ph - y + 0.5]);
@@ -51,7 +54,7 @@ export function RedactSearchDialog({
       setNone(true);
       return;
     }
-    onMark(areas, count);
+    onMark(areas, count, masked);
     onClose();
   };
 
