@@ -22,6 +22,7 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
+  Crop,
   FileOutput,
   FileType,
   FilePlus2,
@@ -38,6 +39,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import type { Key, Selection } from "react-aria-components";
 import { type DocInfo, type EngineClient, type PageOp, TILE } from "./engine";
 import type { OpenFile } from "./CompareDialog";
+import { CropDialog } from "./CropDialog";
 import { ReplaceDialog } from "./ReplaceDialog";
 import type { OpenDoc } from "./state";
 
@@ -52,6 +54,11 @@ export function pagesError(e: unknown): string {
   const m = String(e);
   if (m.includes("assemble_forbidden"))
     return t("L'auteur de ce document interdit d'en réorganiser les pages.");
+  const small = /crop_small (\d+)/.exec(m);
+  if (small)
+    return t("Il ne resterait presque rien de la page {page} : réduisez les marges.", { page: small[1] ?? "" });
+  if (m.includes("not_cropped"))
+    return t("Ces pages sont déjà entières.");
   if (m.includes("last_page"))
     return t("Un document doit garder au moins une page.");
   if (m.includes("source_password"))
@@ -124,6 +131,7 @@ export function OrganizeView({
   const [splitOpen, setSplitOpen] = useState(false);
   const [perFile, setPerFile] = useState(1);
   const [replacing, setReplacing] = useState(false);
+  const [cropping, setCropping] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const scrollBox = useRef<HTMLDivElement>(null);
   /** Glisser en cours : pages déplacées, position d'arrivée (avant la page `before`), trait d'insertion. */
@@ -171,7 +179,7 @@ export function OrganizeView({
         setSelected(new Set(next.map(keyOf)));
         return true;
       } catch (e) {
-        toast({ tone: "error", message: pagesError(e) });
+        toast({ tone: String(e).includes("not_cropped") ? "info" : "error", message: pagesError(e) });
         return false;
       } finally {
         setBusy(false);
@@ -388,6 +396,12 @@ export function OrganizeView({
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    // Une boîte ouverte par cette vue lui transmet ses touches (React suit l'arbre des composants) :
+    // Suppr dans un champ n'efface pas de pages.
+    if (!root.current?.contains(e.target as Node)) {
+      if (!e.ctrlKey) e.stopPropagation();
+      return;
+    }
     const k = e.key;
     let handled = true;
     if (e.ctrlKey && e.altKey && (k === "ArrowRight" || k === "ArrowLeft"))
@@ -512,6 +526,12 @@ export function OrganizeView({
           label={t("Remplacer les pages")}
           icon={<Replace size={18} />}
           onPress={() => setReplacing(true)}
+          isDisabled={!chosen.length || busy}
+        />
+        <IconButton
+          label={t("Rogner les pages")}
+          icon={<Crop size={18} />}
+          onPress={() => setCropping(true)}
           isDisabled={!chosen.length || busy}
         />
         <ToolbarSeparator />
@@ -667,6 +687,17 @@ export function OrganizeView({
         </GridList>
       </div>
 
+      {cropping && (
+        <CropDialog
+          engine={engine}
+          info={info}
+          versions={doc.pageVersions}
+          dpr={dpr}
+          chosen={chosen}
+          onCrop={(op) => apply(op, () => op.pages)}
+          onClose={() => setCropping(false)}
+        />
+      )}
       {replacing && (
         <ReplaceDialog
           engine={engine}

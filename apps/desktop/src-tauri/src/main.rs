@@ -825,6 +825,12 @@ async fn pdf_combine(paths: Vec<String>, path: String, image_page: pdfreader_eng
     engine.ask(Request::Combine { sources: paths.into_iter().map(PathBuf::from).collect(), target, image_page }).await
 }
 
+/// Bords vides autour du contenu d'une page, pour proposer un rognage.
+#[tauri::command]
+async fn doc_page_edges(doc: u32, page: i32, engine: State<'_, Engine>) -> Result<Value, String> {
+    engine.ask(Request::PageEdges { doc, page }).await
+}
+
 #[tauri::command]
 async fn doc_properties(doc: u32, engine: State<'_, Engine>) -> Result<Value, String> {
     engine.ask(Request::Properties { doc }).await
@@ -1256,6 +1262,7 @@ fn main() {
             doc_links,
             doc_bookmarks,
             doc_properties,
+            doc_page_edges,
             doc_pages,
             doc_page_text,
             doc_stamps,

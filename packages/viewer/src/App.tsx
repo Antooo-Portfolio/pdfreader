@@ -58,7 +58,7 @@ export interface AppActions {
   save(id: number, asPath?: string): Promise<boolean>;
   closeDoc(id: number): Promise<void>;
   activeId(): number | null;
-  openDocs(): { id: number; dirty: boolean; generation: number; path: string }[];
+  openDocs(): { id: number; dirty: boolean; generation: number; path: string; pages: [number, number][] }[];
   setImmersive(mode: Immersive): void;
   immersive(): Immersive;
   /** Boîte Propriétés du document actif : ouverte ou fermée. */
@@ -581,7 +581,7 @@ export function App({ engine }: { engine: EngineClient }) {
           save,
           closeDoc: async (id) => reallyClose(id),
           activeId: () => Number(activeRef.current) || null,
-          openDocs: () => docsRef.current.map((d) => ({ id: d.info.id, dirty: d.dirty, generation: d.info.generation, path: d.info.path })),
+          openDocs: () => docsRef.current.map((d) => ({ id: d.info.id, dirty: d.dirty, generation: d.info.generation, path: d.info.path, pages: d.info.pages })),
           setImmersive,
           immersive: () => immersiveRef.current,
           setPropertiesOpen: (open) => setPropertiesFor(open ? Number(activeRef.current) || null : null),

@@ -103,6 +103,36 @@ pub fn export_page(page: &PdfPage, opts: &ImageOptions, target: &Path) -> Result
 
 
 
+/// Texte d'une page, sans ce que cache un rognage. Lu lettre à lettre : la lecture d'un bloc de
+/// pdfium-render se limite à la page non pivotée et perdait du texte sur les pages tournées.
+fn shown_text(page: &PdfPage) -> Result<String> {
+    let frame = crate::Frame::of(page);
+    let text = page.text().map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let (mut out, mut line) = (String::new(), String::new());
+    let mut cut = false;
+    for ch in text.chars().iter() {
+        let Some(c) = ch.unicode_char() else { continue };
+        if c == '\n' {
+            // Une ligne entièrement masquée ne laisse pas de ligne vide.
+            if !cut || !line.trim().is_empty() {
+                out.push_str(line.trim_end_matches('\r'));
+                out.push('\n');
+            }
+            line.clear();
+            cut = false;
+        } else if c.is_whitespace() || ch.loose_bounds().map_or(true, |r| frame.shows(r.left().value, r.bottom().value, r.right().value, r.top().value)) {
+            // PDFium note ainsi le trait d'union d'un mot coupé en fin de ligne.
+            line.push(if c == '\u{2}' { '-' } else { c });
+        } else {
+            cut = true;
+        }
+    }
+    if !cut || !line.trim().is_empty() {
+        out.push_str(&line);
+    }
+    Ok(out)
+}
+
 /// Phase 2, « Exporter en texte » : le texte des pages choisies (toutes si `pages` est vide),
 /// lignes terminées par CR LF, une ligne vide entre deux pages.
 pub fn text(doc: &PdfDocument, pages: &[i32]) -> Result<String> {
@@ -111,7 +141,7 @@ pub fn text(doc: &PdfDocument, pages: &[i32]) -> Result<String> {
     let mut out = String::new();
     for (k, p) in list.iter().enumerate() {
         let page = doc.pages().get(*p).map_err(|e| anyhow::anyhow!("{e:?}"))?;
-        let t = page.text().map_err(|e| anyhow::anyhow!("{e:?}"))?.all();
+        let t = shown_text(&page)?;
         if k > 0 {
             out.push_str("\r\n\r\n");
         }

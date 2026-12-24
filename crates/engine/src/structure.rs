@@ -211,6 +211,10 @@ fn content(page: &PdfPage, owners: &HashMap<FPDF_PAGEOBJECT, Owner>) -> Result<C
             }
             continue;
         }
+        // Partie masquée d'une page rognée.
+        if ch.loose_bounds().is_ok_and(|r| !frame.shows(r.left().value, r.bottom().value, r.right().value, r.top().value)) {
+            continue;
+        }
         let visible = !l.is_control();
         match who {
             Owner::Mcid(_) if visible => c.tagged += 1,

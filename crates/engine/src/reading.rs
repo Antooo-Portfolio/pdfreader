@@ -54,7 +54,7 @@ pub enum LinkAction {
 }
 
 fn goto_of(doc: &PdfDocument, dest: &PdfDestination) -> Option<LinkAction> {
-    let page = dest.page_index().ok()? as i32;
+    let page = dest.page_index().ok()?;
     let frame = doc.pages().get(page as PdfPageIndex).ok().map(|p| crate::Frame::of(&p));
     let (x, y) = match dest.view_settings().ok() {
         Some(PdfDestinationViewSettings::SpecificCoordinatesAndZoom(x, y, _)) => (x, y),
@@ -73,10 +73,10 @@ fn action_of(doc: &PdfDocument, action: Option<PdfAction>, dest: Option<PdfDesti
         return a;
     }
     let Some(action) = action else { return LinkAction::None };
-    if let Some(local) = action.as_local_destination_action() {
-        if let Some(a) = local.destination().ok().and_then(|d| goto_of(doc, &d)) {
-            return a;
-        }
+    if let Some(local) = action.as_local_destination_action()
+        && let Some(a) = local.destination().ok().and_then(|d| goto_of(doc, &d))
+    {
+        return a;
     }
     if let Some(uri) = action.as_uri_action().and_then(|u| u.uri().ok()) {
         let uri = uri.trim_matches(|c: char| c.is_whitespace() || c == '\0').to_string();
@@ -108,7 +108,10 @@ pub fn page_links(doc: &PdfDocument, page: &PdfPage) -> Vec<PageLink> {
         }
         let (l, b, rt, t) = (r.left().value, r.bottom().value, r.right().value, r.top().value);
         let [x, y, w, h] = frame.rect_to_top(l.min(rt), b.min(t), l.max(rt), b.max(t));
-        out.push(PageLink { x, y, w, h, action });
+        // Lien d'une partie masquée (page rognée) : il recouvrirait la page voisine.
+        if frame.touches(&[x, y, w, h]) {
+            out.push(PageLink { x, y, w, h, action });
+        }
     }
     out
 }
@@ -151,6 +154,9 @@ pub fn bookmarks(doc: &PdfDocument) -> Vec<Bookmark> {
 pub struct PageHits {
     pub page: i32,
     pub hits: Vec<Vec<[f32; 4]>>,
+    /// Résultats dans une partie masquée de la page (rognage) : invisibles à la lecture, mais à
+    /// caviarder comme les autres puisque le texte est toujours dans le fichier.
+    pub hidden: Vec<Vec<[f32; 4]>>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -173,14 +179,14 @@ pub fn search(doc: &PdfDocument, from: i32, count: i32, query: &str, match_case:
         let page = doc.pages().get(index).map_err(|e| anyhow::anyhow!("{e:?}"))?;
         let frame = crate::Frame::of(&page);
         let text = page.text().map_err(|e| anyhow::anyhow!("{e:?}"))?;
-        if text.len() > 0 {
+        if !text.is_empty() {
             batch.pages_with_text += 1;
         }
         if query.is_empty() {
             continue;
         }
         let found = text.search(query, &opts).map_err(|e| anyhow::anyhow!("{e:?}"))?;
-        let mut hits = Vec::new();
+        let (mut hits, mut hidden) = (Vec::new(), Vec::new());
         for segments in found.iter(PdfSearchDirection::SearchForward) {
             let rects: Vec<[f32; 4]> = segments
                 .iter()
@@ -191,15 +197,17 @@ pub fn search(doc: &PdfDocument, from: i32, count: i32, query: &str, match_case:
                     [x, y, w.max(0.5), h.max(0.5)]
                 })
                 .collect();
-            if !rects.is_empty() {
+            if rects.iter().any(|r| frame.touches(r)) {
                 hits.push(rects);
+            } else if !rects.is_empty() {
+                hidden.push(rects);
             }
-            if hits.len() >= MAX_HITS_PER_PAGE {
+            if hits.len() + hidden.len() >= MAX_HITS_PER_PAGE {
                 break;
             }
         }
-        if !hits.is_empty() {
-            batch.pages.push(PageHits { page: index, hits });
+        if !hits.is_empty() || !hidden.is_empty() {
+            batch.pages.push(PageHits { page: index, hits, hidden });
         }
     }
     Ok(batch)

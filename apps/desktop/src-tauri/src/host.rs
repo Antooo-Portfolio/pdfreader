@@ -447,6 +447,9 @@ pub fn main(lib_dir: PathBuf) {
             Request::Properties { doc } => {
                 out.reply(id, get(&docs, doc).map(|e| eng::properties::properties(&e.doc, &e.path)));
             }
+            Request::PageEdges { doc, page } => {
+                out.reply(id, get(&docs, doc).and_then(|e| eng::crop::edges(&e.doc, page).map_err(|e| e.to_string())));
+            }
             Request::Search { doc, from, count, query, match_case, whole_word } => {
                 let r = get(&docs, doc).and_then(|e| eng::search(&e.doc, from, count, &query, match_case, whole_word).map_err(|e| e.to_string()));
                 out.reply(id, r);
@@ -1220,6 +1223,7 @@ fn page_op(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, op:
                 PageOp::Rotate { pages, quarters } => pages::rotate(&e.doc, &pages, quarters),
                 PageOp::Delete { pages } => pages::delete(&e.doc, &pages).inspect(|_| e.full_save = true),
                 PageOp::Move { pages, before } => pages::move_pages(&e.doc, &pages, before),
+                PageOp::Crop { pages, margins } => eng::crop::crop(&e.doc, &pages, margins),
                 PageOp::InsertBlank { at, width, height } => pages::insert_blank(&e.doc, at, width, height),
                 PageOp::InsertFile { at, path, .. } if eng::images::is_image_path(&path) => {
                     // Image : une page de la taille de la page voisine.

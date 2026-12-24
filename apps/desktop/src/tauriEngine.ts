@@ -105,6 +105,7 @@ export const tauriEngine: EngineClient = {
   compress: (doc, options, path) => invoke("doc_compress", { doc, options, path }),
   protect: (doc, protection, path) => invoke<{ info: DocInfo; save: SaveResult }>("doc_protect", { doc, protection, path }),
   exportImage: (doc, page, options, path, unique) => invoke("doc_export_image", { doc, page, options, path, unique }),
+  pageEdges: (doc, page) => invoke<[number, number, number, number] | null>("doc_page_edges", { doc, page }),
   pages: (doc, op) => invoke<PagesResult>("doc_pages", { doc, op }),
   pageText: (doc, page, op) => invoke("doc_page_text", { doc, page, op }),
   stamps: (doc, op) => invoke("doc_stamps", { doc, op }),

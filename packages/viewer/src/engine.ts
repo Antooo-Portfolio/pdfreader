@@ -97,7 +97,8 @@ export type Box = [number, number, number, number];
 
 export interface SearchBatch {
   /** Un résultat = une ou plusieurs boîtes (coupé sur plusieurs lignes). */
-  pages: { page: number; hits: Box[][] }[];
+  /** `hidden` : résultats dans une partie masquée de la page (rognage), à caviarder comme les autres. */
+  pages: { page: number; hits: Box[][]; hidden: Box[][] }[];
   pagesWithText: number;
 }
 
@@ -522,6 +523,8 @@ export interface EngineClient {
   /** Remplace les signets ; écrits au prochain enregistrement. Rejette avec « encrypted ». */
   setBookmarks(doc: number, items: OutlineItem[]): Promise<void>;
   properties(doc: number): Promise<DocProperties>;
+  /** Bords vides autour du contenu d'une page (gauche, haut, droite, bas, en points) ; null : page vide. */
+  pageEdges(doc: number, page: number): Promise<[number, number, number, number] | null>;
   attachments(doc: number): Promise<Attachment[]>;
   /** Enregistre une pièce jointe (emplacement choisi par l'utilisateur, ou `path`) ; null si annulé. */
   saveAttachment(doc: number, index: number, name: string, path?: string): Promise<number | null>;
@@ -1011,6 +1014,8 @@ export type PageOp =
   | { kind: "rotate"; pages: number[]; quarters: number }
   | { kind: "delete"; pages: number[] }
   | { kind: "move"; pages: number[]; before: number }
+  /** Marges retirées (gauche, haut, droite, bas, en points) ; null : pages entières. */
+  | { kind: "crop"; pages: number[]; margins: [number, number, number, number] | null }
   | { kind: "insertBlank"; at: number; width: number; height: number }
   | { kind: "insertFile"; at: number; path: string; password: string | null; pages: number[] | null }
   | { kind: "replace"; pages: number[]; path: string; from: number[]; keepComments: boolean }

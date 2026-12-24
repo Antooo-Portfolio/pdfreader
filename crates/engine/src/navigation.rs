@@ -88,6 +88,13 @@ fn text_range(b: &dyn PdfiumLibraryBindings, tp: FPDF_TEXTPAGE, start: i32, coun
     String::from_utf16_lossy(&buf[..n])
 }
 
+/// Cette lettre est-elle dans une partie masquée de la page (rognage) ?
+fn masked(b: &dyn PdfiumLibraryBindings, tp: FPDF_TEXTPAGE, frame: &crate::Frame, i: i32) -> bool {
+    let (mut l, mut r, mut bt, mut t) = (0f64, 0f64, 0f64, 0f64);
+    let ok = unsafe { b.FPDFText_GetCharBox(tp, i, &mut l, &mut r, &mut bt, &mut t) } != 0;
+    ok && r > l && t > bt && !frame.shows(l as f32, bt as f32, r as f32, t as f32)
+}
+
 fn squash(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -132,8 +139,14 @@ pub fn search_snippets(doc: &PdfDocument, from: i32, count: i32, query: &str, ma
                         rects.push([x, y, w.max(0.5), h.max(0.5)]);
                     }
                 }
+                if !rects.iter().any(|r| frame.touches(r)) {
+                    continue;
+                }
+                // L'extrait s'arrête au premier texte masqué.
                 let b0 = (start - CONTEXT_CHARS).max(0);
+                let b0 = (b0..start).rev().find(|i| masked(b, tp, &frame, *i)).map_or(b0, |i| i + 1);
                 let a1 = (start + n + CONTEXT_CHARS).min(chars);
+                let a1 = (start + n..a1).find(|i| masked(b, tp, &frame, *i)).unwrap_or(a1);
                 out.hits.push(SearchHit {
                     page: index,
                     rects,
