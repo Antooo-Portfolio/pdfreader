@@ -1879,3 +1879,37 @@ Vérification complète verte au troisième passage (une remarque de style, puis
 test repassé une quarantaine de fois, puis 210 impressions ciblées sous charge, ne l'ont pas reproduit. Précautions
 prises : l'image n'est libérée qu'une fois lue par Windows, et un refus de l'imprimante est signalé au lieu d'être
 ignoré. Le test dit maintenant de quel mode il s'agit.
+
+## Phase 2 — exporter vers PowerPoint (2026-12-25)
+
+Branche locale `phase2-powerpoint`. Bouton « Exporter vers PowerPoint » (barre d'outils, et pages choisies dans « Organiser
+les pages »). La lecture des pages est celle de l'export vers Word ; `pptx.rs` écrit la présentation, sans PowerPoint ni
+bibliothèque.
+
+- **Une diapositive par page**, au format de la plupart des pages ; les autres y sont réduites et centrées.
+- **Textes** : zones de texte modifiables, chaque ligne à sa place ; vrai titre, vraies puces et numéros, numéro de page
+  qui suit l'ordre des diapositives, liens (sites et pages exportées), textes inclinés.
+- **Tableaux** : vrais tableaux, avec cases réunies, bordures, fonds, et nombres alignés à droite.
+- **Dessins** : formes modifiables, groupées ; ce que PowerPoint ne sait pas dessiner (motifs, découpes, fondus) devient
+  une image. Fond de page repris comme fond de diapositive. Un graphique reste un dessin, avec ses étiquettes en texte.
+- **Pages numérisées** : gardées en image, « Reconnaître le texte » proposé.
+- **Pages très chargées** (plan, carte) : une image, et l'export reste rapide.
+- **Limites** : commentaires et animations non repris ; un graphique n'est pas relié à des données ; une police absente de
+  l'ordinateur est remplacée par une proche ; PowerPoint souligne tous les liens.
+
+Mesuré dans PowerPoint 16 : une ligne simple vaut 1,2 fois la taille du texte quelle que soit la police (voir `drop`).
+
+Corrigé au passage, aussi pour Word et Excel :
+- des mots se collaient quand leur espace était écrite à part (« regulationsthat ») ;
+- un paragraphe était coupé en deux quand sa police était jointe deux fois au fichier (PDF faits par PowerPoint) ;
+- le quadrillage d'un graphique n'est plus pris pour un tableau ;
+- un « - » seul dans une case disparaissait.
+
+Tests : `tests/pptx.rs` (titres, puces, tableau, graphique, formes, formats de page ; chaque fichier est vérifié : XML,
+liens internes, numéros d'objets). Une trentaine de présentations ouvertes dans PowerPoint 16 sans erreur, et une
+quarantaine de diapositives comparées à l'œil à leur page. Scénario `--stage powerpoint`.
+Texte exporté vers Word comparé à celui de la version précédente sur 24 PDF : seules différences, ces corrections.
+Vérification complète verte : 173 tests, scénario de 40 parties trois fois ; captures de la fenêtre et des messages relues.
+
+**Plantage trouvé par le test d'une page très dense, corrigé avant toute publication** : deux tris « à peu près à la même
+hauteur » se contredisaient, ce que Rust refuse par un arrêt. Ils passent maintenant par `by_rows`.

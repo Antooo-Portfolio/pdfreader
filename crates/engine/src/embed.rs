@@ -461,6 +461,8 @@ pub(crate) struct Face {
     /// Du haut de la ligne à la ligne de base, et hauteur d'une ligne simple.
     pub above: f32,
     pub height: f32,
+    /// Part de la hauteur des lettres au-dessus de la ligne de base.
+    pub rise: f32,
     /// Largeur des lettres d'origine par rapport à celles-ci.
     pub scale: f32,
     /// Avance des lettres courantes (en fraction de la taille), sans cette échelle.
@@ -496,7 +498,7 @@ const TWINS: [(&str, &str); 17] = [
 ];
 
 /// Mesures d'une police installée, comme Word les emploie pour l'interligne.
-fn measures(family: &str, bold: bool, italic: bool) -> Option<(Sfnt, f32, f32)> {
+fn measures(family: &str, bold: bool, italic: bool) -> Option<(Sfnt, f32, f32, f32)> {
     let tables = system::tables(family, bold, italic, &[b"head", b"hhea", b"hmtx", b"OS/2", b"cmap"]);
     let f = Sfnt { name: String::new(), tables };
     let (hhea, os2, u) = (f.table(b"hhea"), f.table(b"OS/2"), f.units());
@@ -512,7 +514,7 @@ fn measures(family: &str, bold: bool, italic: bool) -> Option<(Sfnt, f32, f32)> 
     if a + d <= 0.0 {
         return None;
     }
-    Some((f, ((a + more) / u) as f32, ((a + d + more) / u) as f32))
+    Some((f, ((a + more) / u) as f32, ((a + d + more) / u) as f32, (a / (a + d)) as f32))
 }
 
 /// Écart entre les largeurs `widths` (millièmes) et celles de la police : rapport moyen, dispersion.
@@ -536,11 +538,11 @@ pub(crate) fn face(name: &str, style: &TextStyle, widths: &HashMap<char, f64>, l
     let full = squash(name);
     let has = |f: &str| all.iter().any(|a| a == f);
     let made = |family: &str, widths: &HashMap<char, f64>, bold: bool, italic: bool| -> Option<(Face, f64)> {
-        let (f, above, height) = measures(family, bold, italic)?;
+        let (f, above, height, rise) = measures(family, bold, italic)?;
         let usual = (' '..='~').chain('\u{a0}'..='\u{17f}').chain("–—‘’“”…•€™œŒ".chars());
         let advances = std::rc::Rc::new(usual.filter_map(|c| Some((c, (f.advance(f.glyph(c)?) / 1000.0) as f32))).collect());
         let (ratio, spread) = compare(&f, widths).unwrap_or(if widths.is_empty() { (1.0, 0.0) } else { (1.0, 1.0) });
-        Some((Face { family: family.into(), bold, italic, caps: false, above, height, scale: ratio.clamp(0.6, 1.6) as f32, advances }, spread + (ratio - 1.0).abs() * 0.5))
+        Some((Face { family: family.into(), bold, italic, caps: false, above, height, rise, scale: ratio.clamp(0.6, 1.6) as f32, advances }, spread + (ratio - 1.0).abs() * 0.5))
     };
     // La même, installée ; sinon une jumelle.
     if let Some((family, b, i)) = family_of(name, all.iter())
@@ -583,7 +585,7 @@ pub(crate) fn face(name: &str, style: &TextStyle, widths: &HashMap<char, f64>, l
         .map(|(f, d)| (Face { caps, ..f }, d))
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(f, _)| f)
-        .unwrap_or(Face { family: likely[0].into(), bold: style.bold, italic: style.italic, caps: false, above: 0.93, height: 1.15, scale: 1.0, advances: Default::default() })
+        .unwrap_or(Face { family: likely[0].into(), bold: style.bold, italic: style.italic, caps: false, above: 0.93, height: 1.15, rise: 0.8, scale: 1.0, advances: Default::default() })
 }
 
 #[cfg(test)]

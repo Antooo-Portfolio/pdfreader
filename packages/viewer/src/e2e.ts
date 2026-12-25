@@ -91,6 +91,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2reading = await runPhase2Reading(engine, actions, path);
     steps.phase2word = await runPhase2Word(engine, actions, path);
     steps.phase2excel = await runPhase2Excel(engine, actions, path);
+    steps.phase2powerpoint = await runPhase2PowerPoint(engine, actions, path);
     steps.phase2links = await runPhase2Links(engine, actions, path);
     steps.phase2pageimages = await runPhase2PageImages(engine, actions, path);
     steps.phase2forms = await runPhase2Forms(engine, actions, path);
@@ -140,6 +141,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2paragraph as { ok: boolean }).ok &&
       (steps.phase2word as { ok: boolean }).ok &&
       (steps.phase2excel as { ok: boolean }).ok &&
+      (steps.phase2powerpoint as { ok: boolean }).ok &&
       (steps.phase2crop as { ok: boolean }).ok &&
       (steps.phase2labels as { ok: boolean }).ok &&
       (steps.phase2print as { ok: boolean }).ok &&
@@ -2270,6 +2272,101 @@ async function runPhase2Excel(engine: EngineClient, actions: AppActions, path: s
   return r;
 }
 
+/** Phase 2, export vers PowerPoint : une diapositive par page, pages choisies, page numérisée, refus. */
+async function runPhase2PowerPoint(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  const visible = <T extends Element>(sel: string) => Array.from(document.querySelectorAll<T>(sel)).filter((el) => !el.closest("[hidden]") && !el.closest(".hidden"));
+  const toasts = () => document.querySelector('[aria-label="Notifications"]')?.textContent ?? "";
+  const dialog = () => document.querySelector<HTMLElement>("[data-export-office=powerpoint]")?.closest<HTMLElement>('[role="dialog"]') ?? null;
+  const { exportOffice, pickPowerPointPath } = engine;
+  let target = "";
+  let asked = "";
+  let report: OfficeReport | null = null;
+  engine.pickPowerPointPath = async (p) => {
+    asked = p;
+    return target;
+  };
+  engine.exportOffice = async (doc, step) => {
+    const out = await exportOffice(doc, step);
+    if (out) report = out;
+    return out;
+  };
+  /** Ouvre la fenêtre d'export du document affiché. */
+  const show = async (name: string) => {
+    (await waitFor(() => visible<HTMLButtonElement>('button[aria-label="Exporter vers PowerPoint"]').find((b) => !b.disabled), 6000)).click();
+    await waitFor(dialog, 4000);
+    target = dir + name;
+    report = null;
+    await sleep(100 + pauseMs);
+  };
+  const open = async (name: string) => {
+    const doc = await actions.openPath(dir + name);
+    if (!doc) throw new Error(name + " introuvable");
+    await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
+    return doc;
+  };
+  const go = async (said: string) => {
+    (await waitFor(() => Array.from(dialog()?.querySelectorAll<HTMLButtonElement>("button") ?? []).find((b) => b.textContent?.trim() === "Exporter…" && !b.disabled), 3000)).click();
+    const ok = await until(async () => (toasts().includes(said) && !dialog() ? true : null), 20000);
+    await sleep(pauseMs);
+    return !!ok;
+  };
+  let step = "une diapositive par page";
+  try {
+    const doc = await open("tableaux.pdf");
+    await show("tableaux.pptx");
+    const said = await go("Présentation PowerPoint enregistrée : « tableaux.pptx » (diapositives : 3).");
+    const all = report as OfficeReport | null;
+    r.all = { said, asked, report: all };
+    checks.all = said && asked.endsWith("tableaux.pptx") && all?.pages === 3 && all.tables === 3 && all.scanned === 0 && all.bytes > 5000;
+    checks.open = toasts().includes("Ouvrir");
+
+    step = "page affichée seulement";
+    await show("page.pptx");
+    (await waitFor(() => Array.from(dialog()?.querySelectorAll<HTMLElement>("label") ?? []).find((l) => l.textContent?.includes("Page affichée"))?.querySelector<HTMLInputElement>('input[type="radio"]'), 3000)).click();
+    await sleep(100 + pauseMs);
+    const one = await go("« page.pptx » (diapositives : 1).");
+    const single = report as OfficeReport | null;
+    r.one = { one, report: single };
+    checks.one = one && single?.pages === 1 && single.chars < (all?.chars ?? 0);
+
+    step = "refus d'un autre type de fichier";
+    const slides = { titleName: "T", bodyName: "C", blankName: "V" };
+    const wrong = await exportOffice(doc.id, { kind: "start", target: dir + "fuite.docx", slides }).then(() => "accepté", (e) => String(e));
+    await actions.closeDoc(doc.id);
+    await sleep(200);
+
+    step = "page numérisée";
+    const scan = await open("06-scan-sans-texte.pdf");
+    await show("scan.pptx");
+    const image = await go("Pages numérisées, restées en image");
+    const kept = report as OfficeReport | null;
+    r.scan = { image, report: kept };
+    checks.scan = image && !!kept && kept.scanned > 0 && kept.pictures > 0;
+    await actions.closeDoc(scan.id);
+    await sleep(200);
+
+    step = "copie interdite";
+    const locked = await actions.openPath(dir + "09-chiffre-aes256.pdf", "test1234");
+    if (!locked) throw new Error("document protégé non ouvert");
+    await waitFor(() => (actions.activeId() === locked.id ? true : null), 4000);
+    const off = await until(async () => (visible<HTMLButtonElement>('button[aria-label="Export vers PowerPoint désactivé par l\'auteur"]')[0]?.disabled ? true : null), 4000);
+    const refused = await exportOffice(locked.id, { kind: "start", target: dir + "fuite.pptx", slides }).then(() => "accepté", (e) => String(e));
+    await actions.closeDoc(locked.id);
+    r.refused = { off, refused, wrong };
+    checks.refused = !!off && refused.includes("copy_forbidden") && wrong.includes("présentation PowerPoint attendue");
+  } catch (err) {
+    r.error = `${step} : ${String(err)}`;
+  } finally {
+    Object.assign(engine, { exportOffice, pickPowerPointPath });
+  }
+  r.checks = checks;
+  r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length === 5;
+  return r;
+}
+
 export async function runStage(stage: string, engine: EngineClient, actions: AppActions, first: DocInfo | null) {
   const r: Record<string, unknown> = { stage, focus: watchFocus() };
   try {
@@ -2310,6 +2407,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.excel = await runPhase2Excel(engine, actions, path, await engine.e2ePause());
       r.ok = (r.excel as { ok: boolean }).ok;
+    } else if (stage === "powerpoint") {
+      // Seulement l'export vers PowerPoint.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.powerpoint = await runPhase2PowerPoint(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.powerpoint as { ok: boolean }).ok;
     } else if (stage === "rogner") {
       // Seulement le rognage des pages.
       const path = first?.path;

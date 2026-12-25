@@ -104,6 +104,7 @@ export const tauriEngine: EngineClient = {
   pickTextPath: (defaultPath) => save({ defaultPath, filters: [{ name: t("Texte"), extensions: ["txt"] }] }),
   pickWordPath: (defaultPath) => save({ defaultPath, filters: [{ name: t("Document Word"), extensions: ["docx"] }] }),
   pickExcelPath: (defaultPath) => save({ defaultPath, filters: [{ name: t("Classeur Excel"), extensions: ["xlsx"] }] }),
+  pickPowerPointPath: (defaultPath) => save({ defaultPath, filters: [{ name: t("Présentation PowerPoint"), extensions: ["pptx"] }] }),
   async pickFolder() {
     const r = await open({ multiple: false, directory: true });
     return Array.isArray(r) ? (r[0] ?? null) : r;

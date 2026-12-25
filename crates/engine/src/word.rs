@@ -1,5 +1,6 @@
 //! Phase 2, « Exporter vers Word » : ce que contient chaque page, dit comme un traitement de texte le
-//! dirait (paragraphes, listes, tableaux, colonnes, images). `docx` en écrit le fichier.
+//! dirait (paragraphes, listes, tableaux, colonnes, images). `docx` en écrit le fichier ; `xlsx` et
+//! `pptx` partent de la même lecture.
 //!
 //! Un PDF ne connaît que des lettres et des dessins posés à une place. Une page est lue ainsi :
 //! - ses traits forment les tableaux ; ceux qui restent soulignent un texte, le barrent ou le séparent ;
@@ -116,6 +117,51 @@ pub(crate) struct Picture {
     pub alt: String,
     /// Signe que ce petit dessin peut être en tête d'un texte.
     pub sign: Option<char>,
+    /// Présentation : tracés du dessin, au lieu d'une image.
+    pub shapes: Vec<Shape>,
+    /// Présentation : éléments d'un même dessin.
+    pub group: usize,
+}
+
+/// Suite d'un tracé.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Seg {
+    Move(f32, f32),
+    Line(f32, f32),
+    Curve([f32; 6]),
+    Close,
+}
+
+/// Contour d'une forme.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Pencil {
+    pub width: f32,
+    pub color: [u8; 3],
+    pub alpha: u8,
+    /// Longueurs des tirets et des blancs.
+    pub dash: Vec<f32>,
+    /// Bouts : 0 nets, 1 ronds, 2 carrés.
+    pub cap: i32,
+}
+
+/// Forme dessinée : tracé, couleur et opacité du fond, contour.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Shape {
+    pub rect: R,
+    pub path: Vec<Seg>,
+    pub fill: Option<([u8; 3], u8)>,
+    pub line: Option<Pencil>,
+}
+
+/// Texte écrit de travers, une ligne à la fois : départ de sa ligne de base et angle, en degrés dans le
+/// sens des aiguilles d'une montre.
+#[derive(Debug, Clone)]
+pub(crate) struct Tilted {
+    pub runs: Vec<Run>,
+    pub at: (f32, f32),
+    pub angle: f32,
+    /// Fin de la ligne de base, pour y accrocher la suite.
+    end: (f32, f32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -180,6 +226,9 @@ pub(crate) struct Page {
     pub bands: Vec<Band>,
     /// Images posées à une place de la page, dans l'ordre du dessin.
     pub placed: Vec<Picture>,
+    /// Présentation : étiquettes des dessins, et textes de travers.
+    pub loose: Vec<Item>,
+    pub tilted: Vec<Tilted>,
 }
 
 /// Lettres d'un texte, avec leur abscisse et leur style.
@@ -219,6 +268,11 @@ pub struct Export {
     pub(crate) pages: Vec<Page>,
     /// Titres d'après les balises : texte réduit à ses lettres, niveau.
     pub(crate) titles: Vec<(String, u8)>,
+    /// Pour une présentation : dessins gardés en formes, textes de travers et étiquettes gardés en texte,
+    /// blocs rangés chacun dans le cadre qui le porte.
+    slides: bool,
+    /// Étiquettes des dessins de la page en cours.
+    labels: Vec<Obj>,
     pub report: Report,
 }
 
@@ -228,6 +282,11 @@ struct Leaf {
     h: FPDF_PAGEOBJECT,
     kind: i32,
     rect: R,
+    /// De ses mesures à celles de la page.
+    m: Matrix,
+    /// En partie caché par une découpe ; fondu avec ce qu'il recouvre autrement que par son opacité.
+    cut: bool,
+    odd: bool,
 }
 
 /// Trait droit.
@@ -263,6 +322,8 @@ struct Ink {
     drawn: Vec<usize>,
     /// Petits signes : disque, cercle, carré.
     signs: HashMap<usize, char>,
+    /// Angle des textes de travers, par objet.
+    tilts: HashMap<usize, f32>,
 }
 
 /// Lettre et son avance, d'après la page elle-même.
@@ -281,6 +342,14 @@ struct Reader<'a> {
     chars: HashMap<usize, Vec<Spot>>,
     spots: Spots,
     out: Ink,
+    slides: bool,
+}
+
+/// Point d'un objet, sur la page affichée.
+fn seen_at(frame: &Frame, m: &Matrix, x: f32, y: f32) -> (f32, f32) {
+    let (x, y) = point(m, x as f64, y as f64);
+    let (x, y) = frame.to_view(x as f32, y as f32);
+    (x, frame.height() - y)
 }
 
 fn overlap(a: &R, b: &R) -> bool {
@@ -307,21 +376,20 @@ impl Reader<'_> {
     }
 
     fn at(&self, m: &Matrix, x: f32, y: f32) -> (f32, f32) {
-        let (x, y) = point(m, x as f64, y as f64);
-        let (x, y) = self.frame.to_view(x as f32, y as f32);
-        (x, self.frame.height() - y)
+        seen_at(&self.frame, m, x, y)
     }
 
-    fn walk(&mut self, o: FPDF_PAGEOBJECT, parent: &Matrix, depth: u32) {
+    fn walk(&mut self, o: FPDF_PAGEOBJECT, parent: &Matrix, depth: u32, odd: bool) {
         let b = self.b;
         let kind = unsafe { b.FPDFPageObj_GetType(o) };
         let m = mul(&object_matrix(b, o), parent);
         if kind == FORM {
+            let odd = odd || unsafe { b.FPDFPageObj_HasTransparency(o) } != 0;
             if depth < 8 {
                 for i in 0..unsafe { b.FPDFFormObj_CountObjects(o) } {
                     let child = unsafe { b.FPDFFormObj_GetObject(o, i as _) };
                     if !child.is_null() {
-                        self.walk(child, &m, depth + 1);
+                        self.walk(child, &m, depth + 1, odd);
                     }
                 }
             }
@@ -335,12 +403,14 @@ impl Reader<'_> {
         let leaf = self.out.leaves.len();
         let page = R { x0: 0.0, y0: 0.0, x1: self.frame.width(), y1: self.frame.height() };
         let gone = seen[0] >= seen[2] && whole[0] < whole[2] || seen[1] >= seen[3] && whole[1] < whole[3] || rect.x1 < 0.0 || rect.y1 < 0.0 || rect.x0 > page.x1 || rect.y0 > page.y1;
-        self.out.leaves.push(Leaf { h: o, kind, rect });
+        let cut = (0..4).any(|i| (seen[i] - whole[i]).abs() > 0.5) || kind == PATH && round_clip(b, o);
+        self.out.leaves.push(Leaf { h: o, kind, rect, m, cut, odd });
         if gone {
             return;
         }
         match kind {
             TEXT => self.text(o, &m, self.down(whole), leaf),
+            PATH if self.slides && self.white_card(o, &rect) => self.out.drawn.push(leaf),
             PATH => self.path(o, &m, leaf),
             _ => self.out.drawn.push(leaf),
         }
@@ -368,6 +438,13 @@ impl Reader<'_> {
         }
         let mode = unsafe { b.FPDFTextObj_GetTextRenderMode(o) };
         let hidden = mode == INVISIBLE;
+        // Ni penché, ni en miroir : il s'écrirait de même, tourné.
+        let (u, v) = ((m[0] * f64::from(fs), m[1] * f64::from(fs)), (m[2] * f64::from(fs), m[3] * f64::from(fs)));
+        let (lu, lv) = (u.0.hypot(u.1), v.0.hypot(v.1));
+        if !horizontal && !hidden && u.0 * v.1 - u.1 * v.0 > 0.0 && (u.0 * v.0 + u.1 * v.1).abs() < lu * lv * 0.05 && (lu / lv - 1.0).abs() < 0.15 {
+            let (p, q) = (self.at(m, 0.0, 0.0), self.at(m, fs, 0.0));
+            self.out.tilts.insert(leaf, (q.1 - p.1).atan2(q.0 - p.0).to_degrees());
+        }
         let pieces = if horizontal { self.pieces(&obj) } else { vec![obj] };
         // Rempli et tracé : du faux gras aussi.
         if mode == FILLED_AND_STROKED {
@@ -495,6 +572,24 @@ impl Reader<'_> {
         out
     }
 
+    /// Aplat blanc posé sur un fond : sur du papier il ne se verrait pas, sur une diapositive si.
+    fn white_card(&self, o: FPDF_PAGEOBJECT, r: &R) -> bool {
+        let b = self.b;
+        let (mut fills, mut stroke) = (0i32, 0i32);
+        let [mut red, mut green, mut blue, mut a] = [0u32; 4];
+        unsafe { b.FPDFPath_GetDrawMode(o, &mut fills, &mut stroke) };
+        let white = fills != 0 && unsafe { b.FPDFPageObj_GetFillColor(o, &mut red, &mut green, &mut blue, &mut a) } != 0 && red.min(green).min(blue) > 250 && a > 12;
+        white && self.covers(r)
+    }
+
+    /// Quelque chose est-il déjà dessiné sous `r` ?
+    fn covers(&self, r: &R) -> bool {
+        // Les derniers dessinés seulement : une carte en a des dizaines de milliers.
+        const LAST: usize = 1500;
+        let r = grown(r, 0.2);
+        self.out.shades.iter().rev().take(LAST).any(|s| overlap(&s.rect, &r)) || self.out.drawn.iter().rev().take(LAST).any(|l| overlap(&self.out.leaves[*l].rect, &r))
+    }
+
     fn path(&mut self, o: FPDF_PAGEOBJECT, m: &Matrix, leaf: usize) {
         let b = self.b;
         let (mut fills, mut stroke) = (0i32, 0i32);
@@ -506,9 +601,10 @@ impl Reader<'_> {
             opacity.set(a.min(255) as u8);
             (a > 12).then_some([r as u8, g as u8, bl as u8])
         };
-        let line = (stroke != 0).then(|| color(&|r, g, bl, a| unsafe { b.FPDFPageObj_GetStrokeColor(o, r, g, bl, a); })).flatten().filter(|c| c.iter().any(|v| *v < 250));
-        let tint = (fills != 0).then(|| color(&|r, g, bl, a| unsafe { b.FPDFPageObj_GetFillColor(o, r, g, bl, a); })).flatten();
         let rect = self.out.leaves[leaf].rect;
+        // Un trait blanc ne se voit que sur un fond.
+        let line = (stroke != 0).then(|| color(&|r, g, bl, a| unsafe { b.FPDFPageObj_GetStrokeColor(o, r, g, bl, a); })).flatten().filter(|c| c.iter().any(|v| *v < 250) || self.covers(&rect));
+        let tint = (fills != 0).then(|| color(&|r, g, bl, a| unsafe { b.FPDFPageObj_GetFillColor(o, r, g, bl, a); })).flatten();
         if line.is_none() && tint.is_none_or(|c| c.iter().all(|v| *v > 250)) {
             return;
         }
@@ -604,6 +700,139 @@ impl Reader<'_> {
     }
 }
 
+/* ---------------------------------------------------------------- formes */
+
+/// L'objet est-il découpé par autre chose qu'un rectangle ?
+fn round_clip(b: &dyn PdfiumLibraryBindings, o: FPDF_PAGEOBJECT) -> bool {
+    let clip = unsafe { b.FPDFPageObj_GetClipPath(o) };
+    !clip.is_null()
+        && (0..unsafe { b.FPDFClipPath_CountPaths(clip) }).any(|i| {
+            let n = unsafe { b.FPDFClipPath_CountPathSegments(clip, i) };
+            n > 6 || (0..n).any(|j| unsafe { b.FPDFPathSegment_GetType(b.FPDFClipPath_GetPathSegment(clip, i, j)) } == 1)
+        })
+}
+
+/// Coins d'un tracé, sous-tracé par sous-tracé.
+fn corners(path: &[Seg]) -> Vec<Vec<(f32, f32)>> {
+    let mut out: Vec<Vec<(f32, f32)>> = Vec::new();
+    for s in path {
+        match s {
+            Seg::Move(x, y) => out.push(vec![(*x, *y)]),
+            Seg::Line(x, y) => out.last_mut().into_iter().for_each(|l| l.push((*x, *y))),
+            Seg::Curve(c) => out.last_mut().into_iter().for_each(|l| l.extend([(c[0], c[1]), (c[2], c[3]), (c[4], c[5])])),
+            Seg::Close => {}
+        }
+    }
+    out
+}
+
+/// Aire signée d'un contour.
+fn turn(p: &[(f32, f32)]) -> f32 {
+    (0..p.len()).map(|i| (p[i], p[(i + 1) % p.len()])).map(|(a, b)| a.0 * b.1 - b.0 * a.1).sum::<f32>() / 2.0
+}
+
+/// Tracé d'un objet de la page, s'il peut être redessiné à l'identique : ni motif, ni dégradé, ni fusion
+/// de couleurs, ni découpe.
+fn outline(b: &dyn PdfiumLibraryBindings, frame: &Frame, leaf: &Leaf) -> Option<Shape> {
+    let o = leaf.h;
+    if leaf.kind != PATH || leaf.odd {
+        return None;
+    }
+    let (mut fills, mut stroke) = (0i32, 0i32);
+    unsafe { b.FPDFPath_GetDrawMode(o, &mut fills, &mut stroke) };
+    let color = |line: bool| {
+        let [mut r, mut g, mut bl, mut a] = [0u32; 4];
+        let ok = unsafe { if line { b.FPDFPageObj_GetStrokeColor(o, &mut r, &mut g, &mut bl, &mut a) } else { b.FPDFPageObj_GetFillColor(o, &mut r, &mut g, &mut bl, &mut a) } } != 0;
+        // PDFium donne ce gris-là aux motifs et aux dégradés.
+        (ok && [r, g, bl] != [191; 3]).then_some(([r as u8, g as u8, bl as u8], a.min(255) as u8))
+    };
+    let fill = if fills != 0 { Some(color(false)?) } else { None };
+    let pen = if stroke != 0 { Some(color(true)?) } else { None };
+    let solid = fill.is_none_or(|c| c.1 == 255) && pen.is_none_or(|c| c.1 == 255);
+    if solid && unsafe { b.FPDFPageObj_HasTransparency(o) } != 0 {
+        return None;
+    }
+    let m = &leaf.m;
+    let scale = (m[0] * m[3] - m[1] * m[2]).abs().sqrt() as f32;
+    let line = match pen {
+        None => None,
+        Some((color, alpha)) => {
+            // Étiré dans un seul sens, un trait n'a plus partout la même épaisseur.
+            let (p, q) = (m[0].hypot(m[1]), m[2].hypot(m[3]));
+            if p.max(q) > p.min(q) * 1.15 {
+                return None;
+            }
+            let mut width = 0f32;
+            unsafe { b.FPDFPageObj_GetStrokeWidth(o, &mut width) };
+            let n = unsafe { b.FPDFPageObj_GetDashCount(o) }.clamp(0, 16) as usize;
+            let mut dash = vec![0f32; n];
+            if n > 0 {
+                unsafe { b.FPDFPageObj_GetDashArray(o, dash.as_mut_ptr(), n) };
+            }
+            dash.iter_mut().for_each(|d| *d *= scale);
+            if dash.iter().sum::<f32>() <= 0.0 {
+                dash.clear();
+            }
+            Some(Pencil { width: (width * scale).max(0.25), color, alpha, dash, cap: unsafe { b.FPDFPageObj_GetLineCap(o) } })
+        }
+    };
+    let count = unsafe { b.FPDFPath_CountSegments(o) };
+    if count > 6000 {
+        return None;
+    }
+    let mut path: Vec<Seg> = Vec::with_capacity(count.max(0) as usize);
+    let mut bend: Vec<(f32, f32)> = Vec::new();
+    for i in 0..count {
+        let s = unsafe { b.FPDFPath_GetPathSegment(o, i) };
+        let (mut x, mut y) = (0f32, 0f32);
+        if s.is_null() || unsafe { b.FPDFPathSegment_GetPoint(s, &mut x, &mut y) } == 0 {
+            return None;
+        }
+        let (x, y) = seen_at(frame, m, x, y);
+        if !(x.abs() < 2e4 && y.abs() < 2e4) {
+            return None;
+        }
+        match unsafe { b.FPDFPathSegment_GetType(s) } {
+            2 => path.push(Seg::Move(x, y)),
+            1 => {
+                bend.push((x, y));
+                if let [p, q, r] = bend[..] {
+                    path.push(Seg::Curve([p.0, p.1, q.0, q.1, r.0, r.1]));
+                    bend.clear();
+                }
+            }
+            _ => path.push(Seg::Line(x, y)),
+        }
+        if unsafe { b.FPDFPathSegment_GetClose(s) } != 0 {
+            path.push(Seg::Close);
+        }
+    }
+    let subs = corners(&path);
+    let rect = detect::bounds(&subs.concat());
+    if leaf.cut {
+        // Un rectangle sans contour reste un rectangle une fois découpé.
+        let [one] = &subs[..] else { return None };
+        let square = |p: &(f32, f32)| ((p.0 - rect.x0).abs() < 0.1 || (p.0 - rect.x1).abs() < 0.1) && ((p.1 - rect.y0).abs() < 0.1 || (p.1 - rect.y1).abs() < 0.1);
+        if line.is_some() || one.len() > 5 || !one.iter().all(square) || round_clip(b, o) {
+            return None;
+        }
+        let r = leaf.rect;
+        let path = vec![Seg::Move(r.x0, r.y0), Seg::Line(r.x1, r.y0), Seg::Line(r.x1, r.y1), Seg::Line(r.x0, r.y1), Seg::Close];
+        return Some(Shape { rect: r, path, fill, line });
+    }
+    // Deux contours de même sens qui se recouvrent : une présentation y ferait un trou.
+    if fills == 2 && subs.len() > 1 {
+        if subs.len() > 400 {
+            return None;
+        }
+        let all: Vec<(R, bool)> = subs.iter().map(|s| (detect::bounds(s), turn(s) > 0.0)).collect();
+        if (0..all.len()).any(|i| (0..i).any(|k| all[i].1 == all[k].1 && overlap(&all[i].0, &all[k].0))) {
+            return None;
+        }
+    }
+    Some(Shape { rect, path, fill, line })
+}
+
 /* ---------------------------------------------------------------- images */
 
 /// Dessine les seuls objets `keep` dans le cadre `r`.
@@ -666,6 +895,112 @@ fn original(o: FPDF_PAGEOBJECT) -> (Option<Vec<u8>>, bool) {
     unsafe { b.FPDFImageObj_GetImageDataRaw(o, raw.as_mut_ptr() as _, n) };
     let good = raw.starts_with(&[0xFF, 0xD8]) && matches!(jpeg_components(&raw), Some(1 | 3));
     (good.then_some(raw), photo)
+}
+
+/// Objets de texte cachés par une image opaque `r` dessinée après eux.
+fn hidden_under(ink: &Ink, ph: f32, from: usize, r: &R) -> Vec<usize> {
+    ink.texts.iter().filter(|(o, l)| !blank(o) && *l < from && inside(&R { x0: o.l, y0: ph - o.t, x1: o.r, y1: ph - o.b }, r, 0.5)).map(|t| t.1).collect()
+}
+
+/// Image des seuls objets `keep`, à la finesse des images qu'ils contiennent ; vrai si elle est opaque.
+fn raster(page: &PdfPage, frame: &Frame, ink: &Ink, keep: &HashSet<usize>, r: R) -> Result<Option<(Picture, bool)>> {
+    let b = raw_bindings();
+    let images = keep.iter().filter(|l| ink.leaves[**l].kind == IMAGE).count();
+    let one = (keep.len() == 1).then(|| *keep.iter().next().unwrap());
+    let mut scale = 200.0 / 72.0;
+    let mut photo = false;
+    let mut raw = None;
+    if images == keep.len() {
+        // À la finesse de l'image elle-même.
+        let mut best = 0f32;
+        for l in keep {
+            let leaf = &ink.leaves[*l];
+            let (mut iw, mut ih) = (0u32, 0u32);
+            unsafe { b.FPDFImageObj_GetImagePixelSize(leaf.h, &mut iw, &mut ih) };
+            let all = R { x0: 0.0, y0: 0.0, x1: leaf.rect.w().max(1.0), y1: leaf.rect.h().max(1.0) };
+            best = best.max((iw as f32 * ih as f32 / all.area()).sqrt());
+            let (data, p) = original(leaf.h);
+            photo |= p;
+            if one.is_some() {
+                raw = data;
+            }
+        }
+        scale = best.clamp(1.0, 330.0 / 72.0);
+    }
+    scale = scale.min((8e6 / r.area().max(1.0)).sqrt());
+    let (w, h, rgba) = painted(page, &ink.leaves, keep, &r, scale)?;
+    if rgba.as_chunks::<4>().0.iter().all(|p| p[3] < 8 || p[..3].iter().all(|v| *v > 252)) {
+        return Ok(None);
+    }
+    let opaque = rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
+    let upright = one.is_some_and(|l| {
+        let m = object_matrix(b, ink.leaves[l].h);
+        let whole = bbox(&m, &[0.0, 0.0, 1.0, 1.0]);
+        frame.rot == 0 && m[1].abs() < 1e-3 && m[2].abs() < 1e-3 && m[0] > 0.0 && m[3] > 0.0 && ((whole[2] - whole[0]) as f32 - r.w()).abs() < 0.7 && ((whole[3] - whole[1]) as f32 - r.h()).abs() < 0.7
+    });
+    let (bytes, jpeg) = match raw.filter(|_| opaque && upright) {
+        Some(raw) => (raw, true),
+        None => encoded(w, h, &rgba, photo)?,
+    };
+    Ok(Some((Picture { bytes, jpeg, rect: r, behind: false, alt: String::new(), sign: None, shapes: Vec::new(), group: 0 }, opaque)))
+}
+
+/// Partie d'un dessin de présentation.
+enum Piece {
+    Shapes(Vec<Shape>),
+    /// Objets qui ne peuvent être qu'une image.
+    Leaves(HashSet<usize>),
+}
+
+fn blended(b: &dyn PdfiumLibraryBindings, leaf: &Leaf) -> bool {
+    leaf.odd || unsafe { b.FPDFPageObj_HasTransparency(leaf.h) } != 0
+}
+
+/// Découpe un dessin, de l'arrière vers l'avant, en formes et en images. `None` : trop de tracés, ou trop
+/// de morceaux qui n'en sont pas.
+fn traced(b: &dyn PdfiumLibraryBindings, frame: &Frame, ink: &Ink, keep: &HashSet<usize>, spent: &mut usize) -> Option<Vec<(R, Piece)>> {
+    const SHAPES: usize = 400;
+    const POINTS: usize = 30_000;
+    let mut order: Vec<usize> = keep.iter().copied().collect();
+    order.sort_unstable();
+    if order.len() > SHAPES {
+        return None;
+    }
+    let mut out: Vec<(R, Piece)> = Vec::new();
+    let mut cost = 0;
+    for l in order {
+        let leaf = &ink.leaves[l];
+        match outline(b, frame, leaf) {
+            Some(s) => {
+                cost += s.path.len() + 20;
+                if s.fill.is_none() && s.line.is_none() || s.path.len() < 2 {
+                    continue;
+                }
+                let rect = grown(&s.rect, s.line.as_ref().map_or(0.0, |l| l.width / 2.0));
+                match out.last_mut() {
+                    Some((r, Piece::Shapes(v))) => {
+                        *r = union(r, &rect);
+                        v.push(s);
+                    }
+                    _ => out.push((rect, Piece::Shapes(vec![s]))),
+                }
+            }
+            // Fondu avec ce qu'il recouvre (ombre, « produit ») : seul, il n'aurait pas le même aspect.
+            None if blended(b, leaf) && out.iter().any(|p| overlap(&p.0, &leaf.rect)) => return None,
+            None => match out.last_mut() {
+                Some((r, Piece::Leaves(v))) if leaf.kind != IMAGE && v.iter().all(|l| ink.leaves[*l].kind != IMAGE) => {
+                    *r = union(r, &leaf.rect);
+                    v.insert(l);
+                }
+                _ => out.push((leaf.rect, Piece::Leaves(HashSet::from([l])))),
+            },
+        }
+    }
+    if *spent + cost > POINTS || out.len() > 60 {
+        return None;
+    }
+    *spent += cost;
+    Some(out)
 }
 
 impl Export {
@@ -748,8 +1083,10 @@ impl Export {
         for i in 0..parts.len() {
             groups.entry(root(&mut id, i)).or_default().push(i);
         }
-        let mut out = Vec::new();
+        let mut out: Vec<Picture> = Vec::new();
         let mut taken: HashSet<usize> = HashSet::new();
+        // Tracés déjà gardés sur la page : au-delà, un plan ou une carte reste une image.
+        let mut spent = 0;
         for g in groups.values() {
             let r = g.iter().map(|i| parts[*i].rect).reduce(|a, b| union(&a, &b)).unwrap();
             let r = R { x0: r.x0.max(0.0), y0: r.y0.max(0.0), x1: r.x1.min(pw), y1: r.y1.min(ph) };
@@ -761,7 +1098,17 @@ impl Export {
             let mut alt = String::new();
             // Schéma, logo : ses étiquettes en font partie.
             let schema = images < keep.len() && (keep.len() > 5 || keep.iter().any(|l| ink.drawn.contains(l))) && !g.iter().any(|i| parts[*i].under) && r.area() < whole.area() * 0.7;
-            if schema {
+            if schema && self.slides {
+                let near = grown(&r, 3.0);
+                let labels: Vec<(Obj, usize)> = ink.texts.iter().filter(|(o, l)| !taken.contains(l) && o.horizontal && !blank(o) && near.holds(((o.l + o.r) / 2.0, ph - (o.t + o.b) / 2.0))).cloned().collect();
+                let letters: usize = labels.iter().map(|(o, _)| o.text.trim().chars().count()).sum();
+                let area: f32 = labels.iter().map(|(o, _)| (o.r - o.l) * (o.t - o.b)).sum();
+                // Chaque étiquette restera un texte, à sa place dans le dessin.
+                if labels.len() > 2 && letters < 500 && area < r.area() * 0.3 {
+                    taken.extend(labels.iter().map(|l| l.1));
+                    self.labels.extend(labels.into_iter().map(|l| l.0));
+                }
+            } else if schema {
                 let near = grown(&r, 3.0);
                 let labels: Vec<&(Obj, usize)> = ink.texts.iter().filter(|(o, l)| !taken.contains(l) && o.horizontal && !o.text.trim().is_empty() && near.holds(((o.l + o.r) / 2.0, ph - (o.t + o.b) / 2.0))).collect();
                 let letters: usize = labels.iter().map(|(o, _)| o.text.trim().chars().count()).sum();
@@ -773,26 +1120,27 @@ impl Export {
                 }
             }
             let r = keep.iter().filter(|l| ink.leaves[**l].kind == TEXT).map(|l| ink.leaves[*l].rect).fold(r, |a, b| union(&a, &b));
-            let one = (keep.len() == 1).then(|| *keep.iter().next().unwrap());
-            let mut scale = 200.0 / 72.0;
-            let mut photo = false;
-            let mut raw = None;
-            if images == keep.len() {
-                // À la finesse de l'image elle-même.
-                let mut best = 0f32;
-                for l in &keep {
-                    let leaf = &ink.leaves[*l];
-                    let (mut iw, mut ih) = (0u32, 0u32);
-                    unsafe { b.FPDFImageObj_GetImagePixelSize(leaf.h, &mut iw, &mut ih) };
-                    let all = R { x0: 0.0, y0: 0.0, x1: leaf.rect.w().max(1.0), y1: leaf.rect.h().max(1.0) };
-                    best = best.max((iw as f32 * ih as f32 / all.area()).sqrt());
-                    let (data, p) = original(leaf.h);
-                    photo |= p;
-                    if one.is_some() {
-                        raw = data;
+            if self.slides
+                && let Some(pieces) = traced(b, frame, ink, &keep, &mut spent)
+            {
+                let sign = if keep.len() == 1 { ink.signs.get(keep.iter().next().unwrap()).copied() } else { None };
+                let group = if pieces.len() > 1 && r.area() < whole.area() * 0.6 { out.len() + 1 } else { 0 };
+                for (rect, what) in pieces {
+                    match what {
+                        Piece::Shapes(shapes) => out.push(Picture { bytes: Vec::new(), jpeg: false, rect, behind: false, alt: String::new(), sign, shapes, group }),
+                        Piece::Leaves(keep) => {
+                            if let Some((p, opaque)) = raster(page, frame, ink, &keep, rect)? {
+                                if opaque {
+                                    let from = *keep.iter().min().unwrap();
+                                    taken.extend(hidden_under(ink, ph, from, &p.rect));
+                                }
+                                out.push(Picture { group, ..p });
+                            }
+                        }
                     }
                 }
-                scale = best.clamp(1.0, 330.0 / 72.0);
+                taken.extend(&keep);
+                continue;
             }
             // Aplat d'une couleur : quelques points suffisent.
             if g.len() == 1
@@ -800,33 +1148,18 @@ impl Export {
                 && let Some(s) = ink.shades.iter().find(|s| s.leaf == parts[g[0]].leaf)
             {
                 let px = [s.color[0], s.color[1], s.color[2], s.alpha].repeat(16);
-                out.push(Picture { bytes: encoded(4, 4, &px, false)?.0, jpeg: false, rect: r, behind: false, alt, sign: ink.signs.get(&parts[g[0]].leaf).copied() });
+                out.push(Picture { bytes: encoded(4, 4, &px, false)?.0, jpeg: false, rect: r, behind: false, alt, sign: ink.signs.get(&parts[g[0]].leaf).copied(), shapes: Vec::new(), group: 0 });
                 continue;
             }
-            scale = scale.min((8e6 / r.area().max(1.0)).sqrt());
-            let (w, h, rgba) = painted(page, &ink.leaves, &keep, &r, scale)?;
-            if rgba.as_chunks::<4>().0.iter().all(|p| p[3] < 8 || p[..3].iter().all(|v| *v > 252)) {
-                continue;
-            }
-            let opaque = rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
-            let upright = one.is_some_and(|l| {
-                let m = object_matrix(b, ink.leaves[l].h);
-                let whole = bbox(&m, &[0.0, 0.0, 1.0, 1.0]);
-                frame.rot == 0 && m[1].abs() < 1e-3 && m[2].abs() < 1e-3 && m[0] > 0.0 && m[3] > 0.0 && ((whole[2] - whole[0]) as f32 - r.w()).abs() < 0.7 && ((whole[3] - whole[1]) as f32 - r.h()).abs() < 0.7
-            });
-            let (bytes, jpeg) = match raw.filter(|_| opaque && upright) {
-                Some(raw) => (raw, true),
-                None => encoded(w, h, &rgba, photo)?,
-            };
+            let Some((p, opaque)) = raster(page, frame, ink, &keep, r)? else { continue };
             // Texte caché sous une image opaque : il ne se voit pas dans le PDF.
             if opaque && images == keep.len() {
                 let from = *keep.iter().min().unwrap();
-                let under = |o: &Obj, l: usize| l < from && inside(&R { x0: o.l, y0: ph - o.t, x1: o.r, y1: ph - o.b }, &r, 0.5);
-                taken.extend(ink.texts.iter().filter(|(o, l)| !blank(o) && under(o, *l)).map(|t| t.1));
+                taken.extend(hidden_under(ink, ph, from, &r));
             }
             taken.extend(&keep);
             let sign = if keep.len() == 1 { ink.signs.get(keep.iter().next().unwrap()).copied() } else { None };
-            out.push(Picture { bytes, jpeg, rect: r, behind: false, alt, sign });
+            out.push(Picture { alt, sign, ..p });
         }
         ink.texts.retain(|(o, l)| o.horizontal && !taken.contains(l));
         for p in &mut out {
@@ -937,12 +1270,13 @@ fn abutted(mut c: Vec<R>) -> Vec<R> {
     c
 }
 
-fn grids(ink: &Ink, page: &R) -> Vec<Grid> {
+/// Tableaux tracés de la page, et quadrillages de ses graphiques.
+fn grids(ink: &Ink, page: &R) -> (Vec<Grid>, Vec<R>) {
     let lines = |flat: bool| detect::joined(ink.rules.iter().filter(|r| r.flat == flat && r.width < 8.0).map(|r| r.line).collect());
     let (mut h, mut v) = (lines(true), lines(false));
     enclose(&mut h, &mut v);
     if h.len() > 3000 || v.len() > 3000 {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let cells = abutted(detect::cells(&h, &v));
     let ids = detect::tables(&cells);
@@ -951,6 +1285,7 @@ fn grids(ink: &Ink, page: &R) -> Vec<Grid> {
         groups.entry(id).or_default().push(*c);
     }
     let mut out: Vec<Grid> = Vec::new();
+    let mut charts: Vec<R> = Vec::new();
     for g in groups.values() {
         let xs = cluster(g.iter().flat_map(|c| [c.x0, c.x1]).collect(), 2.0);
         let ys = cluster(g.iter().flat_map(|c| [c.y0, c.y1]).collect(), 2.0);
@@ -979,7 +1314,17 @@ fn grids(ink: &Ink, page: &R) -> Vec<Grid> {
         // Un cadre autour de la page n'est pas un tableau ; un quadrillage traversé par un dessin est un graphique.
         let frame = g.len() == 1 && area.area() > page.area() * 0.35;
         let chart = ink.drawn.iter().map(|l| &ink.leaves[*l].rect).filter(|r| overlap(r, &area) && !inside(&area, r, 1.0)).any(|r| !grid.slots.iter().any(|s| inside(r, &grid.rect(s), 3.0)) && r.w() > 6.0 && r.h() > 6.0);
-        if words > 0 && !frame && !chart {
+        // Des barres qui passent d'une rangée à l'autre sans suivre les lignes : un graphique aussi.
+        let bar = |r: &R| {
+            let on = |v: &[f32], x: f32| v.iter().any(|l| (l - x).abs() < 2.0);
+            let crosses = |v: &[f32], a: f32, b: f32| v.iter().any(|l| a < l - 2.0 && b > l + 2.0);
+            let off = [on(&grid.xs, r.x0), on(&grid.xs, r.x1), on(&grid.ys, r.y0), on(&grid.ys, r.y1)].iter().filter(|o| !**o).count();
+            (crosses(&grid.xs, r.x0, r.x1) || crosses(&grid.ys, r.y0, r.y1)) && off >= 3
+        };
+        let bars = ink.shades.iter().filter(|s| overlap(&s.rect, &area) && inside(&s.rect, &grown(&area, 3.0), 0.0) && bar(&s.rect)).count();
+        if chart || bars >= 2 {
+            charts.push(area);
+        } else if words > 0 && !frame {
             out.push(grid);
         }
     }
@@ -990,7 +1335,7 @@ fn grids(ink: &Ink, page: &R) -> Vec<Grid> {
         i += 1;
         !areas.iter().enumerate().any(|(j, a)| j != i - 1 && inside(a, &areas[i - 1], 0.5) && a.area() < areas[i - 1].area())
     });
-    out
+    (out, charts)
 }
 
 /* ---------------------------------------------------------------- texte */
@@ -1532,7 +1877,7 @@ impl Export {
         if let Some(c) = script {
             let kana = o.text.chars().any(|c| matches!(c as u32, 0x3040..=0x30FF));
             let family = if (0xAC00..=0xD7AF).contains(&(c as u32)) { "Malgun Gothic" } else if kana || name.contains("Heisei") || name.contains("Koz") { "Yu Gothic" } else { "Microsoft YaHei" };
-            face = Face { family: family.into(), above: 1.06, height: 1.32, scale: 1.0, advances: Default::default(), ..face };
+            face = Face { family: family.into(), above: 1.06, height: 1.32, rise: 0.8, scale: 1.0, advances: Default::default(), ..face };
         }
         // Un écart infime ne vaut pas une mise à l'échelle.
         if (face.scale - 1.0).abs() < 0.02 {
@@ -1543,6 +1888,35 @@ impl Export {
         self.faces.push(face);
         self.known.insert(key, self.faces.len() - 1);
         self.faces.len() - 1
+    }
+
+    /// Ajoute un texte de travers à la ligne qu'il continue, ou commence une ligne.
+    fn tilt(&mut self, o: &Obj, angle: f32, ph: f32, out: &mut Vec<Tilted>) {
+        let text: String = o.text.chars().filter(|c| !c.is_control() && *c != '\u{ad}').collect();
+        if text.trim().is_empty() {
+            return;
+        }
+        let c = fill(o);
+        let style = Style { face: self.face_of(o), size: o.size, color: [c[0] as u8, c[1] as u8, c[2] as u8], underline: false, strike: false, raise: 0, spacing: 0.0, link: None };
+        let long: f32 = text.chars().map(|c| glyph_width(o, c).unwrap_or(o.size * 0.5)).sum();
+        let (cos, sin) = (angle.to_radians().cos(), angle.to_radians().sin());
+        let at = (o.x, ph - o.y);
+        let end = (at.0 + cos * long, at.1 + sin * long);
+        if let Some(t) = out.last_mut().filter(|t| (t.angle - angle).abs() < 0.5) {
+            // Écart le long de la ligne, et en travers.
+            let (dx, dy) = (at.0 - t.end.0, at.1 - t.end.1);
+            let (along, across) = (dx * cos + dy * sin, dy * cos - dx * sin);
+            if across.abs() < o.size * 0.1 && (-o.size * 0.3..o.size * 0.7).contains(&along) {
+                let last = t.runs.last_mut().unwrap();
+                if along > o.size * 0.15 && !last.text.ends_with(' ') && !text.starts_with(' ') {
+                    last.text.push(' ');
+                }
+                if last.style == style { last.text += &text } else { t.runs.push(Run { text, style }) }
+                t.end = end;
+                return;
+            }
+        }
+        out.push(Tilted { runs: vec![Run { text, style }], at, angle, end });
     }
 
     /// Lettres d'un paragraphe et leur style.
@@ -1805,7 +2179,7 @@ impl Export {
             }
             // Suite d'une ligne à tabulations.
             if let Some(x) = out.last_mut().filter(|x| same_line(x) && p.lines == 1) {
-                if nested && x.tabs.is_empty() && ink.x0 - x.end < first.size * 2.5 {
+                if nested && x.tabs.is_empty() && ink.x0 - x.end < first.size * if self.slides { 0.8 } else { 2.5 } {
                     if ink.x0 - x.end > first.size * 0.12 {
                         x.runs.last_mut().unwrap().text.push(' ');
                     }
@@ -2354,6 +2728,11 @@ impl Export {
         Export::default()
     }
 
+    /// Lecture pour une présentation.
+    pub fn slides() -> Export {
+        Export { slides: true, ..Export::default() }
+    }
+
     /// Lit une page.
     pub fn page(&mut self, doc: &PdfDocument, index: i32) -> Result<()> {
         let b = raw_bindings();
@@ -2363,12 +2742,12 @@ impl Export {
         let (pw, ph) = (frame.width(), frame.height());
         let whole = R { x0: 0.0, y0: 0.0, x1: pw, y1: ph };
         let tp = unsafe { b.FPDFText_LoadPage(h) };
-        let mut reader = Reader { b, frame, tp, chars: HashMap::new(), spots: Spots::new(), out: Ink::default() };
+        let mut reader = Reader { b, frame, tp, chars: HashMap::new(), spots: Spots::new(), out: Ink::default(), slides: self.slides };
         reader.read_chars();
         for i in 0..unsafe { b.FPDFPage_CountObjects(h) } {
             let o = unsafe { b.FPDFPage_GetObject(h, i) };
             if !o.is_null() {
-                reader.walk(o, &crate::content::IDENTITY, 0);
+                reader.walk(o, &crate::content::IDENTITY, 0, false);
             }
         }
         if !tp.is_null() {
@@ -2427,8 +2806,32 @@ impl Export {
             ink.shades.clear();
         }
 
+        // Textes de travers : un graphique en a quelques-uns, un plan des centaines, laissés au dessin.
+        let mut tilted: Vec<Tilted> = Vec::new();
+        self.labels.clear();
+        if self.slides && ink.texts.iter().filter(|t| ink.tilts.contains_key(&t.1)).count() <= 150 {
+            let (turned, straight): (Vec<_>, Vec<_>) = std::mem::take(&mut ink.texts).into_iter().partition(|t| ink.tilts.contains_key(&t.1));
+            ink.texts = straight;
+            for (o, l) in turned {
+                self.tilt(&o, ink.tilts[&l], ph, &mut tilted);
+            }
+        }
+
         // Traits : tableaux, puis soulignements.
-        let grids = grids(&ink, &whole);
+        let (mut grids, charts) = grids(&ink, &whole);
+        let mut boxes: Vec<R> = Vec::new();
+        if self.slides {
+            // Un cadre seul reste un dessin, et son texte à part.
+            boxes = grids.iter().filter(|g| g.slots.len() < 2).map(Grid::area).collect();
+            grids.retain(|g| g.slots.len() > 1);
+            // Autour d'un graphique, chaque texte est une étiquette.
+            for c in &charts {
+                let near = R { x0: c.x0 - 34.0, y0: c.y0 - 14.0, x1: c.x1 + 14.0, y1: c.y1 + 26.0 };
+                let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut ink.texts).into_iter().partition(|(o, _)| o.horizontal && near.holds(((o.l + o.r) / 2.0, ph - (o.t + o.b) / 2.0)));
+                ink.texts = rest;
+                self.labels.extend(mine.into_iter().map(|t| t.0));
+            }
+        }
         for g in &grids {
             let a = grown(&g.area(), 2.5);
             for r in ink.rules.iter_mut() {
@@ -2494,14 +2897,14 @@ impl Export {
             let t = Table { xs: g.xs.clone(), ys: g.ys.clone(), cells };
             fixed.push(Elem { rect: area, core: (area.y0, area.y1), kind: Kind::Table(Box::new(t)) });
         }
+        // Présentation : le texte d'un encadré ne se range qu'avec lui-même.
+        let cards = if self.slides { cards(&ink, &shades, boxes, &texts, &fixed, &whole) } else { Vec::new() };
         // Premier rangement, sans image : il dit quels filets et quels aplats sont à un tableau.
-        let rows = row_elems(texts.clone(), &region.frames, ph);
         let span = |e: &[Elem]| e.iter().fold((f32::MAX, f32::MIN), |a, e| (a.0.min(e.rect.x0), a.1.max(e.rect.x1)));
-        let all: Vec<Elem> = rows.iter().cloned().chain(fixed.iter().cloned()).collect();
         let mut tables: Vec<(R, Vec<f32>)> = Vec::new();
-        if !all.is_empty() {
+        for all in zones(&cards, texts.clone(), fixed.clone(), &region.frames, ph) {
             let bands = self.bands(all.clone(), span(&all), &region, false);
-            collect_tables(&bands, &mut tables);
+            collect_tables(&bands, self.slides, &mut tables);
         }
         for (t, xs) in &tables {
             let a = grown(t, 2.5);
@@ -2521,6 +2924,31 @@ impl Export {
         ink.shades = shades;
         let mut placed = self.pictures(&page, &frame, &mut ink)?;
         let kept: HashSet<i32> = ink.texts.iter().map(|(_, l)| *l as i32).collect();
+        if self.slides {
+            let texts: Vec<Obj> = texts.into_iter().filter(|o| kept.contains(&o.index)).collect();
+            let (shades, rules) = (std::mem::take(&mut ink.shades), ink.rules.clone());
+            let zone = Region { marks: &marks, rules: &rules, shades: &shades, frames: Vec::new(), page: whole };
+            let mut bands = Vec::new();
+            for all in zones(&cards, texts, fixed, &[], ph) {
+                bands.extend(self.bands(all.clone(), span(&all), &zone, false));
+            }
+            let mut loose = Vec::new();
+            for l in clusters(std::mem::take(&mut self.labels), &placed, ph) {
+                let rows = row_elems(l, &[], ph);
+                loose.extend(self.paragraphs(rows.clone(), span(&rows), &zone, true));
+            }
+            // Les filets restent des traits.
+            for r in under {
+                let ends = [Seg::Move(r.line.a.max(0.0), r.line.at), Seg::Line(r.line.b.min(pw), r.line.at)];
+                let line = Pencil { width: r.width, color: r.color, alpha: 255, dash: if r.dashed { vec![r.width * 3.0, r.width * 3.0] } else { Vec::new() }, cap: 0 };
+                let rect = R { x0: r.line.a.max(0.0), y0: r.line.at, x1: r.line.b.min(pw), y1: r.line.at };
+                placed.push(Picture { bytes: Vec::new(), jpeg: false, rect, behind: true, alt: String::new(), sign: None, shapes: vec![Shape { rect, path: ends.to_vec(), fill: None, line: Some(line) }], group: 0 });
+            }
+            placed.retain(|p| p.sign.is_none_or(|c| !bands.iter_mut().flat_map(|b| &mut b.cols).any(|col| bulleted(&mut col.2, &p.rect, c))));
+            self.report.pages += 1;
+            self.pages.push(Page { index, width: pw, height: ph, bands, placed, loose, tilted });
+            return Ok(());
+        }
         let rows = row_elems(texts.into_iter().filter(|o| kept.contains(&o.index)).collect(), &[], ph);
         // Les images que rien ne recouvre entrent dans le texte.
         let mut elems: Vec<Elem> = rows.into_iter().chain(fixed).collect();
@@ -2566,7 +2994,7 @@ impl Export {
             headings(&reading.nodes, &mut self.titles);
         }
         self.report.pages += 1;
-        self.pages.push(Page { index, width: pw, height: ph, bands, placed });
+        self.pages.push(Page { index, width: pw, height: ph, bands, placed, loose: Vec::new(), tilted });
         Ok(())
     }
 
@@ -2581,6 +3009,106 @@ impl Export {
         self.report.bytes = bytes.len() as u64;
         Ok(self.report)
     }
+}
+
+/// Encadrés d'une diapositive : aplats, formes fermées et images qui portent du texte, du plus petit au
+/// plus grand. Les cases colorées d'un tableau, collées les unes aux autres, n'en sont pas.
+fn cards(ink: &Ink, shades: &[Shade], boxes: Vec<R>, texts: &[Obj], fixed: &[Elem], page: &R) -> Vec<R> {
+    let b = raw_bindings();
+    let ph = page.y1;
+    let closed = |l: &usize| {
+        let leaf = &ink.leaves[*l];
+        leaf.kind == IMAGE || leaf.kind == PATH && unsafe { b.FPDFPath_CountSegments(leaf.h) } <= 24
+    };
+    let mut all: Vec<R> = shades.iter().filter(|s| !s.used).map(|s| s.rect).chain(ink.drawn.iter().filter(|l| closed(l)).map(|l| ink.leaves[*l].rect)).chain(boxes).collect();
+    all.retain(|r| r.area() < page.area() * 0.6 && r.w().min(r.h()) > 6.0);
+    all.sort_by(|a, b| a.area().total_cmp(&b.area()));
+    // La même forme dessinée deux fois : ombre, fond puis contour.
+    let near = |a: &R, b: &R| (a.x0 - b.x0).abs().max((a.x1 - b.x1).abs()).max((a.y0 - b.y0).abs()).max((a.y1 - b.y1).abs()) < 3.0;
+    all.dedup_by(|a, b| near(a, b));
+    let touch = |a: &R, b: &R| {
+        let (w, h) = (a.x1.min(b.x1) - a.x0.max(b.x0), a.y1.min(b.y1) - a.y0.max(b.y0));
+        let (beside, above) = (w.abs() < 2.5 && h > a.h().min(b.h()) * 0.6, h.abs() < 2.5 && w > a.w().min(b.w()) * 0.6);
+        beside && (a.h() - b.h()).abs() < 3.0 || above && (a.w() - b.w()).abs() < 3.0
+    };
+    let words: Vec<(R, f32)> = texts.iter().filter(|o| !blank(o)).map(|o| (R { x0: o.l, y0: ph - o.t, x1: o.r, y1: ph - o.b }, ph - o.y)).collect();
+    let kept: Vec<R> = all
+        .iter()
+        .filter(|r| {
+            let mine: Vec<&(R, f32)> = words.iter().filter(|w| r.holds(w.0.mid())).collect();
+            if mine.is_empty() || mine.iter().any(|w| !inside(&w.0, r, 4.0)) || all.iter().any(|q| touch(r, q)) || fixed.iter().any(|f| overlap(&f.rect, r) && !inside(&f.rect, r, 2.0)) {
+                return false;
+            }
+            // Bande d'un tableau : une seule ligne, en plusieurs morceaux.
+            let one = mine.iter().all(|w| (w.1 - mine[0].1).abs() < 2.0);
+            let mut x: Vec<(f32, f32)> = mine.iter().map(|w| (w.0.x0, w.0.x1)).collect();
+            x.sort_by(|a, b| a.0.total_cmp(&b.0));
+            !(one && x.windows(2).any(|w| w[1].0 - w[0].1 > 12.0))
+        })
+        .copied()
+        .collect();
+    kept
+}
+
+/// Range textes et tableaux par encadré ; d'abord ce qui n'est dans aucun.
+fn zones(cards: &[R], texts: Vec<Obj>, fixed: Vec<Elem>, frames: &[[f32; 4]], ph: f32) -> Vec<Vec<Elem>> {
+    let home = |p: (f32, f32)| cards.iter().position(|c| c.holds(p)).map_or(0, |i| i + 1);
+    let mut objs: Vec<Vec<Obj>> = vec![Vec::new(); cards.len() + 1];
+    let mut last = 0;
+    for o in texts {
+        // Une espace seule suit le mot d'avant.
+        if !blank(&o) {
+            last = home(((o.l + o.r) / 2.0, ph - (o.b + o.t) / 2.0));
+        }
+        objs[last].push(o);
+    }
+    let mut out: Vec<Vec<Elem>> = objs.into_iter().map(|o| row_elems(o, frames, ph)).collect();
+    for e in fixed {
+        out[home(e.rect.mid())].push(e);
+    }
+    out.retain(|z| !z.is_empty());
+    let corner = |z: &Vec<Elem>| z.iter().fold((f32::MAX, f32::MAX), |a, e| (a.0.min(e.rect.y0), a.1.min(e.rect.x0)));
+    by_rows(&mut out, 8.0, |z| corner(z));
+    out
+}
+
+/// Range de haut en bas, et de gauche à droite ce qui est à la même hauteur, à `tol` près. `place` : haut,
+/// gauche. (Comparer deux à deux « à peu près à la même hauteur » ne donnerait pas un ordre.)
+pub(crate) fn by_rows<T>(v: &mut [T], tol: f32, place: impl Fn(&T) -> (f32, f32)) {
+    v.sort_by(|a, b| place(a).0.total_cmp(&place(b).0));
+    let mut i = 0;
+    while i < v.len() {
+        let top = place(&v[i]).0;
+        let end = (i..v.len()).find(|k| place(&v[*k]).0 - top >= tol).unwrap_or(v.len());
+        v[i..end].sort_by(|a, b| place(a).1.total_cmp(&place(b).1));
+        i = end.max(i + 1);
+    }
+}
+
+/// Étiquettes d'un dessin : les lignes d'une même étiquette ensemble, les autres à part.
+fn clusters(objs: Vec<Obj>, placed: &[Picture], ph: f32) -> Vec<Vec<Obj>> {
+    let rects: Vec<R> = placed.iter().flat_map(|p| &p.shapes).filter(|s| s.path.len() > 2).map(|s| s.rect).collect();
+    let mid = |o: &Obj| ((o.l + o.r) / 2.0, ph - (o.b + o.t) / 2.0);
+    let homes: Vec<Vec<usize>> = objs.iter().map(|o| (0..rects.len()).filter(|i| rects[*i].holds(mid(o))).collect()).collect();
+    let mut id: Vec<usize> = (0..objs.len()).collect();
+    for i in 0..objs.len() {
+        for j in 0..i {
+            let (a, b) = (&objs[i], &objs[j]);
+            let size = a.size.min(b.size);
+            let dy = (a.y - b.y).abs();
+            let beside = dy < size * 0.3 && (a.l - b.r).max(b.l - a.r) < size * 0.45;
+            let below = dy >= size * 0.3 && dy < size * 1.45 && (a.size - b.size).abs() < size * 0.06 && a.l < b.r && b.l < a.r;
+            if (beside || below) && homes[i] == homes[j] && id[i] != id[j] {
+                let (from, to) = (id[i].max(id[j]), id[i].min(id[j]));
+                id.iter_mut().filter(|k| **k == from).for_each(|k| *k = to);
+            }
+        }
+    }
+    let mut out: BTreeMap<usize, Vec<Obj>> = BTreeMap::new();
+    for (o, k) in objs.into_iter().zip(id) {
+        out.entry(k).or_default().push(o);
+    }
+    out.into_values().collect()
 }
 
 fn headings(nodes: &[crate::structure::ReadNode], out: &mut Vec<(String, u8)>) {
@@ -2628,11 +3156,28 @@ fn holds_picture(t: &Table, p: &R) -> bool {
     })
 }
 
-fn collect_tables(bands: &[Band], out: &mut Vec<(R, Vec<f32>)>) {
+/// Vrai tableau pour une présentation, ou blocs posés côte à côte ?
+pub(crate) fn tabular(t: &Table) -> bool {
+    let (rows, cols) = (t.ys.len() - 1, t.xs.len() - 1);
+    if t.cells.len() < 2 || t.cells.iter().any(|c| c.items.iter().any(|i| matches!(i, Item::Table(n) if tabular(n)))) {
+        return false;
+    }
+    let drawn = t.cells.iter().filter(|c| c.fill.is_some() || c.borders.iter().any(Option::is_some)).count();
+    if drawn * 2 >= t.cells.len() {
+        return rows > 1 || cols > 1;
+    }
+    // Sans traits ni couleurs : des rangées de cases d'une ligne.
+    let full: Vec<&Cell> = t.cells.iter().filter(|c| !c.items.is_empty()).collect();
+    let short = full.iter().filter(|c| matches!(&c.items[..], [Item::Para(p)] if p.lines == 1 && p.tabs.is_empty())).count();
+    rows >= 3 && cols >= 2 && short * 5 >= full.len() * 4 && full.len() * 3 >= rows * cols * 2
+}
+
+fn collect_tables(bands: &[Band], slides: bool, out: &mut Vec<(R, Vec<f32>)>) {
     for i in bands.iter().flat_map(|b| &b.cols).flat_map(|c| &c.2) {
         if let Item::Table(t) = i
             && t.cells.len() > 1
             && t.ys.len() > 2
+            && (!slides || tabular(t))
         {
             out.push((i.rect(), t.xs.clone()));
         }
@@ -2663,7 +3208,7 @@ fn underline_paragraphs(bands: &mut [Band], rules: Vec<Rule>, placed: &mut Vec<P
                 let rect = R { x0: a.max(0.0), y0: y - d, x1: b.min(page.x1), y1: y + d };
                 let px: Vec<u8> = [r.color[0], r.color[1], r.color[2], 255].repeat(4);
                 let (bytes, _) = encoded(2, 2, &px, false)?;
-                placed.push(Picture { bytes, jpeg: false, rect, behind: true, alt: String::new(), sign: None });
+                placed.push(Picture { bytes, jpeg: false, rect, behind: true, alt: String::new(), sign: None, shapes: Vec::new(), group: 0 });
             }
         }
     }

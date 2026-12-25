@@ -955,7 +955,7 @@ fn write(e: &mut Export, title: &str, o: &SheetOptions) -> Result<Vec<u8>> {
     let shapes: Vec<(i32, bool)> = pages.iter().map(|p| (p.index, p.width > p.height)).collect();
     let content = contents(&mut pages, o.layout);
     if e.faces.is_empty() {
-        e.faces.push(Face { family: "Calibri".into(), bold: false, italic: false, caps: false, above: 0.95, height: 1.22, scale: 1.0, advances: Default::default() });
+        e.faces.push(Face { family: "Calibri".into(), bold: false, italic: false, caps: false, above: 0.95, height: 1.22, rise: 0.78, scale: 1.0, advances: Default::default() });
     }
 
     let mut said: Vec<String> = Vec::new();

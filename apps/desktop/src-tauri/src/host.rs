@@ -85,7 +85,7 @@ struct ActivePrint {
     cancelled: bool,
 }
 
-/// Export vers Word en cours : copie du document (champs fondus dans les pages, calques masqués retirés)
+/// Export vers Word, Excel ou PowerPoint en cours : copie du document (champs fondus dans les pages, calques masqués retirés)
 /// et ce qui en a déjà été lu.
 struct OfficeJob {
     doc: u32,
@@ -94,6 +94,7 @@ struct OfficeJob {
     title: String,
     target: PathBuf,
     sheets: Option<eng::xlsx::SheetOptions>,
+    slides: Option<eng::pptx::SlideOptions>,
 }
 
 /// Sortie vers l'application. Une écriture qui échoue veut dire que l'application est partie :
@@ -595,11 +596,11 @@ fn start_print(docs: &HashMap<u32, Entry>, doc: u32, opts: eng::print_win::Print
     Ok((job, perms.print_high_quality))
 }
 
-/// Une étape de l'export vers Word ou Excel ; le bilan à la fin, rien avant.
+/// Une étape de l'export vers Word, Excel ou PowerPoint ; le bilan à la fin, rien avant.
 fn office_step(pdfium: &'static Pdfium, docs: &HashMap<u32, Entry>, current: &mut Option<OfficeJob>, doc: u32, step: OfficeStep) -> Result<Option<eng::word::Report>, String> {
     let locked = |m: String| if m.contains("os error 32") || m.contains("os error 5") { "file_locked".to_string() } else { m };
     match step {
-        OfficeStep::Start { target, sheets } => {
+        OfficeStep::Start { target, sheets, slides } => {
             *current = None;
             let e = get(docs, doc)?;
             // Le contenu exporté est une copie : refusé si l'auteur interdit la copie.
@@ -617,7 +618,8 @@ fn office_step(pdfium: &'static Pdfium, docs: &HashMap<u32, Entry>, current: &mu
             let plain = eng::word::visible(pdfium, plain).map_err(|e| e.to_string())?;
             let copy = pdfium.load_pdf_from_byte_vec(plain, None).map_err(|e| format!("{e:?}"))?;
             let title = e.path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            *current = Some(OfficeJob { doc, copy, export: eng::word::Export::new(), title, target, sheets });
+            let export = if slides.is_some() { eng::word::Export::slides() } else { eng::word::Export::new() };
+            *current = Some(OfficeJob { doc, copy, export, title, target, sheets, slides });
             Ok(None)
         }
         OfficeStep::Page { page } => {
@@ -628,9 +630,10 @@ fn office_step(pdfium: &'static Pdfium, docs: &HashMap<u32, Entry>, current: &mu
         }
         OfficeStep::Finish => {
             let job = current.take().filter(|j| j.doc == doc).ok_or("export_lost")?;
-            let made = match &job.sheets {
-                Some(o) => job.export.finish_sheets(&job.title, &job.target, o),
-                None => job.export.finish(&job.title, &job.target),
+            let made = match (&job.sheets, &job.slides) {
+                (_, Some(o)) => job.export.finish_slides(&job.title, &job.target, o),
+                (Some(o), _) => job.export.finish_sheets(&job.title, &job.target, o),
+                _ => job.export.finish(&job.title, &job.target),
             };
             made.map(Some).map_err(|e| locked(format!("{e:#}")))
         }

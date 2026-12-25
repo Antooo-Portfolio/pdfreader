@@ -1,5 +1,5 @@
-/** Phase 2, « Exporter vers Word » et « Exporter vers Excel » : pages choisies dans un fichier .docx ou
- *  .xlsx modifiable. Le moteur lit les pages une à une ; l'export peut être arrêté entre deux pages
+/** Phase 2, « Exporter vers Word », « Excel » et « PowerPoint » : pages choisies dans un fichier .docx,
+ *  .xlsx ou .pptx modifiable. Le moteur lit les pages une à une ; l'export peut être arrêté entre deux pages
  *  (rien n'est alors écrit). */
 import { t, Button, Dialog, getLanguage, ProgressBar, RadioGroup, Select, TextField, useToast } from "@pdfreader/ui";
 import { useEffect, useRef, useState } from "react";
@@ -16,7 +16,7 @@ export function ExportOfficeDialog({
   onRecognize,
   onClose,
 }: {
-  format: "word" | "excel";
+  format: "word" | "excel" | "powerpoint";
   engine: EngineClient;
   info: DocInfo;
   /** Page affichée (à partir de 1). */
@@ -29,6 +29,7 @@ export function ExportOfficeDialog({
 }) {
   const toast = useToast();
   const excel = format === "excel";
+  const slides = format === "powerpoint";
   const [which, setWhich] = useState<"chosen" | "current" | "all" | "range">(chosen?.length ? "chosen" : "all");
   const [range, setRange] = useState("");
   const [layout, setLayout] = useState<SheetOptions["layout"]>("table");
@@ -52,7 +53,7 @@ export function ExportOfficeDialog({
   const run = async () => {
     if (typeof pages === "string" || !pages.length || busy) return;
     const base = info.path.replace(/\.pdf$/i, "");
-    const target = await (excel ? engine.pickExcelPath(base + ".xlsx") : engine.pickWordPath(base + ".docx"));
+    const target = await (excel ? engine.pickExcelPath(base + ".xlsx") : slides ? engine.pickPowerPointPath(base + ".pptx") : engine.pickWordPath(base + ".docx"));
     if (!target) return;
     cancel.current = false;
     setStopping(false);
@@ -62,6 +63,7 @@ export function ExportOfficeDialog({
         kind: "start",
         target,
         sheets: excel ? { layout, numbers, dayFirst: getLanguage() === "fr", tableName: t("Tableau"), pageName: t("Page") } : undefined,
+        slides: slides ? { titleName: t("Titre seul"), bodyName: t("Titre et contenu"), blankName: t("Vide") } : undefined,
       });
       let done = 0;
       for (const page of pages) {
@@ -79,7 +81,7 @@ export function ExportOfficeDialog({
       const name = target.split(/[\\/]/).pop() ?? target;
       const open = {
         label: t("Ouvrir"),
-        onAction: () => void engine.openExported(target).catch(() => toast({ tone: "error", message: excel ? t("Aucun programme n'a pu ouvrir ce classeur Excel.") : t("Aucun programme n'a pu ouvrir ce fichier Word.") })),
+        onAction: () => void engine.openExported(target).catch(() => toast({ tone: "error", message: excel ? t("Aucun programme n'a pu ouvrir ce classeur Excel.") : slides ? t("Aucun programme n'a pu ouvrir cette présentation PowerPoint.") : t("Aucun programme n'a pu ouvrir ce fichier Word.") })),
       };
       const scanned = r?.scanned ?? 0;
       if (scanned) {
@@ -87,15 +89,19 @@ export function ExportOfficeDialog({
           tone: "info",
           message: excel
             ? t("« {name} » est enregistré, sans les pages numérisées ({count}). Reconnaissez d'abord leur texte pour les retrouver dans Excel.", { name, count: scanned })
-            : scanned === pages.length
-              ? t("« {name} » est enregistré, mais ses pages sont des images : reconnaissez d'abord le texte du PDF pour pouvoir le modifier dans Word.", { name })
-              : t("« {name} » est enregistré. Pages numérisées, restées en image : {count}. Reconnaissez d'abord leur texte pour pouvoir le modifier dans Word.", { name, count: scanned }),
+            : slides
+              ? t("« {name} » est enregistré. Pages numérisées, restées en image : {count}. Reconnaissez d'abord leur texte pour pouvoir le modifier dans PowerPoint.", { name, count: scanned })
+              : scanned === pages.length
+                ? t("« {name} » est enregistré, mais ses pages sont des images : reconnaissez d'abord le texte du PDF pour pouvoir le modifier dans Word.", { name })
+                : t("« {name} » est enregistré. Pages numérisées, restées en image : {count}. Reconnaissez d'abord leur texte pour pouvoir le modifier dans Word.", { name, count: scanned }),
           action: onRecognize ? { label: t("Reconnaître le texte"), onAction: onRecognize } : open,
         });
       } else if (excel && layout === "table" && !r?.byTable) {
         toast({ tone: "info", message: t("Aucun tableau trouvé : « {name} » contient le texte, une feuille par page.", { name }), action: open });
       } else if (excel) {
         toast({ tone: "success", message: t("Classeur Excel enregistré : « {name} » (tableaux : {tables}, feuilles : {sheets}).", { name, tables: r?.tables ?? 0, sheets: r?.sheets ?? 0 }), action: open });
+      } else if (slides) {
+        toast({ tone: "success", message: t("Présentation PowerPoint enregistrée : « {name} » (diapositives : {count}).", { name, count: r?.pages ?? 0 }), action: open });
       } else {
         toast({ tone: "success", message: t("Document Word enregistré : « {name} ».", { name }), action: open });
       }
@@ -117,13 +123,17 @@ export function ExportOfficeDialog({
         message: m.includes("copy_forbidden")
           ? excel
             ? t("L'auteur de ce document interdit la copie de son contenu, et donc son export vers Excel.")
-            : t("L'auteur de ce document interdit la copie de son contenu, et donc son export vers Word.")
+            : slides
+              ? t("L'auteur de ce document interdit la copie de son contenu, et donc son export vers PowerPoint.")
+              : t("L'auteur de ce document interdit la copie de son contenu, et donc son export vers Word.")
           : m.includes("file_locked")
             ? t("Ce fichier est ouvert dans un autre programme. Fermez-le, puis recommencez.")
             : m.includes("file_too_big")
               ? excel
                 ? t("Ce fichier est trop gros pour être exporté vers Excel (512 Mo au plus). Extrayez d'abord les pages voulues dans un nouveau fichier.")
-                : t("Ce fichier est trop gros pour être exporté vers Word (512 Mo au plus). Extrayez d'abord les pages voulues dans un nouveau fichier.")
+                : slides
+                  ? t("Ce fichier est trop gros pour être exporté vers PowerPoint (512 Mo au plus). Extrayez d'abord les pages voulues dans un nouveau fichier.")
+                  : t("Ce fichier est trop gros pour être exporté vers Word (512 Mo au plus). Extrayez d'abord les pages voulues dans un nouveau fichier.")
               : m.includes("export_lost")
                 ? t("L'export a été interrompu. Recommencez.")
                 : t("L'export a échoué : {detail}", { detail: m }),
@@ -141,7 +151,7 @@ export function ExportOfficeDialog({
 
   return (
     <Dialog
-      title={excel ? t("Exporter vers Excel") : t("Exporter vers Word")}
+      title={excel ? t("Exporter vers Excel") : slides ? t("Exporter vers PowerPoint") : t("Exporter vers Word")}
       isOpen
       isDismissable={!busy}
       onOpenChange={(o) => {
@@ -172,7 +182,9 @@ export function ExportOfficeDialog({
         <p className="text-muted">
           {excel
             ? t("Les tableaux du PDF deviennent des cellules Excel, avec de vrais nombres et de vraies dates pour calculer. Les images et les formules de calcul ne sont pas reprises.")
-            : t("Le texte, les tableaux et les images deviennent modifiables dans Word. Les commentaires ne sont pas repris, et la mise en page peut légèrement changer.")}
+            : slides
+              ? t("Chaque page devient une diapositive, avec des textes, des tableaux et des formes modifiables dans PowerPoint. Les commentaires et les animations ne sont pas repris.")
+              : t("Le texte, les tableaux et les images deviennent modifiables dans Word. Les commentaires ne sont pas repris, et la mise en page peut légèrement changer.")}
         </p>
         <div className="flex flex-col gap-1">
           <RadioGroup label={t("Pages")} options={options} value={which} onChange={(v) => setWhich(v as typeof which)} isDisabled={busy} />

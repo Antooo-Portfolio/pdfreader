@@ -310,13 +310,13 @@ pub struct Created {
     pub missing: usize,
 }
 
-/// Export vers Word ou Excel, page par page : l'interface suit l'avancement et peut arrêter entre deux pages.
+/// Export vers Word, Excel ou PowerPoint, page par page : l'interface suit l'avancement et peut arrêter entre deux pages.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum OfficeStep {
     /// Prépare une copie du document ; refuse tout de suite un fichier de sortie déjà ouvert ailleurs.
-    /// `sheets` : classeur Excel, rangé ainsi ; absent, document Word.
-    Start { target: PathBuf, sheets: Option<pdfreader_engine::xlsx::SheetOptions> },
+    /// `sheets` : classeur Excel, rangé ainsi ; `slides` : présentation PowerPoint ; aucun, document Word.
+    Start { target: PathBuf, sheets: Option<pdfreader_engine::xlsx::SheetOptions>, slides: Option<pdfreader_engine::pptx::SlideOptions> },
     Page { page: i32 },
     /// Écrit le fichier et rend le bilan.
     Finish,

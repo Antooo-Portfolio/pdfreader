@@ -212,10 +212,12 @@ pub(crate) fn letters(objs: &[Obj], rows: &[Row]) -> Vec<Letter> {
             }
         }
         let mut prev: Option<&Obj> = None;
+        // Un objet vide entre deux mots : l'espace y était écrite à part, une étroite suffit.
+        let mut hollow = false;
         for &p in &row.parts {
             let o = &objs[p];
             if let (Some(q), false) = (prev, blank(o))
-                && o.l - q.r > q.size.min(o.size) * 0.2
+                && o.l - q.r > q.size.min(o.size) * if hollow { 0.08 } else { 0.2 }
                 && let Some(last) = out.last().copied().filter(|l| !space(l.c) && !o.text.starts_with(space))
             {
                 out.push(Letter { c: ' ', part: last.part, at: None, row: ri });
@@ -230,7 +232,8 @@ pub(crate) fn letters(objs: &[Obj], rows: &[Row]) -> Vec<Letter> {
                 // PDFium rend par ce code le tiret d'un mot coupé en fin de ligne.
                 out.push(Letter { c: if c == '\u{2}' { '-' } else { c }, part: p, at: Some(at), row: ri });
             }
-            if !blank(o) {
+            hollow = blank(o);
+            if !hollow {
                 prev = Some(o);
             }
         }
@@ -288,9 +291,11 @@ fn close(a: f32, b: f32, size: f32) -> bool {
     (a - b).abs() <= size * 0.12 + 0.4
 }
 
-/// Styles d'une ligne : police et couleur de chacun de ses morceaux.
-fn styles(objs: &[Obj], row: &Row) -> HashSet<(usize, [u32; 4])> {
-    row.parts.iter().filter(|p| !blank(&objs[**p])).map(|p| (objs[*p].font as usize, fill(&objs[*p]))).collect()
+/// Styles d'une ligne : police et couleur de chacun de ses morceaux. Une police jointe deux fois au
+/// document (PowerPoint range à part les apostrophes et les tirets) en est une seule.
+fn styles(objs: &[Obj], row: &Row, names: &mut HashMap<usize, String>) -> HashSet<(String, [u32; 4])> {
+    let mut name = |o: &Obj| names.entry(o.font as usize).or_insert_with(|| font_name(raw_bindings(), o.font)).clone();
+    row.parts.iter().filter(|p| !blank(&objs[**p])).map(|p| (name(&objs[*p]), fill(&objs[*p]))).collect()
 }
 
 pub(crate) fn fill(o: &Obj) -> [u32; 4] {
@@ -310,7 +315,8 @@ fn word_width(o: &Obj, word: &str) -> f32 {
 
 pub(crate) fn blocks(objs: &[Obj], scene: &Scene) -> Vec<Block> {
     let all = rows(objs, &scene.frames);
-    let keys: Vec<_> = all.iter().map(|r| styles(objs, r)).collect();
+    let mut names = HashMap::new();
+    let keys: Vec<_> = all.iter().map(|r| styles(objs, r, &mut names)).collect();
     let reversed: Vec<bool> = all.iter().map(|r| r.parts.iter().any(|p| objs[*p].text.contains(right_to_left))).collect();
     let starts: Vec<(String, usize)> = all.iter().map(|r| first_word(objs, r)).collect();
     let words: Vec<f32> = starts.iter().map(|(w, o)| word_width(&objs[*o], w)).collect();
@@ -378,7 +384,7 @@ pub(crate) fn blocks(objs: &[Obj], scene: &Scene) -> Vec<Block> {
                 let tol = p.size * 0.05;
                 let full = if ragged { p.width() + need > widest - tol } else { p.r + need > right - tol };
                 let page = ragged || p.r + need > edge(n.l, n.size) - tol;
-                let goes_on = starts[i].trim_start_matches(|c: char| !c.is_alphanumeric()).starts_with(char::is_lowercase) || tail.ends_with([',', '-', '\u{2}', '\u{ad}']);
+                let goes_on = starts[i].trim_start_matches(|c: char| !c.is_alphanumeric()).starts_with(char::is_lowercase) || tail.ends_with([',', '-', '\u{2}', '\u{ad}']) && tail.contains(char::is_alphanumeric);
                 let indented = !ragged && cur.len() > 1 && n.l > body + n.size * 0.5;
                 let ends = tail.ends_with(['.', ':', ';', '!', '?']);
                 let long = p.width() >= p.size * 18.0 || (run.len() >= 4 && !ends);

@@ -843,18 +843,22 @@ async fn doc_export_text(doc: u32, pages: Vec<i32>, path: String, engine: State<
     engine.ask(Request::ExportText { doc, pages, target: PathBuf::from(path) }).await
 }
 
-/// Fichiers Word et Excel écrits depuis l'ouverture de l'application : les seuls que « Ouvrir » accepte.
+/// Fichiers Word, Excel et PowerPoint écrits depuis l'ouverture de l'application : les seuls que « Ouvrir » accepte.
 #[derive(Default)]
 struct OfficeFiles {
     current: Mutex<Option<String>>,
     written: Mutex<std::collections::HashSet<String>>,
 }
 
-/// Étape d'un export vers Word ou Excel ; à la fin, le bilan.
+/// Étape d'un export vers Word, Excel ou PowerPoint ; à la fin, le bilan.
 #[tauri::command]
 async fn doc_export_office(doc: u32, step: OfficeStep, engine: State<'_, Engine>, files: State<'_, OfficeFiles>) -> Result<Value, String> {
-    if let OfficeStep::Start { target, sheets } = &step {
-        let (wanted, refused) = if sheets.is_some() { ("xlsx", "classeur Excel attendu") } else { ("docx", "fichier Word attendu") };
+    if let OfficeStep::Start { target, sheets, slides } = &step {
+        let (wanted, refused) = match (sheets, slides) {
+            (_, Some(_)) => ("pptx", "présentation PowerPoint attendue"),
+            (Some(_), _) => ("xlsx", "classeur Excel attendu"),
+            _ => ("docx", "fichier Word attendu"),
+        };
         if !target.extension().is_some_and(|e| e.eq_ignore_ascii_case(wanted)) {
             return Err(refused.into());
         }
@@ -868,7 +872,7 @@ async fn doc_export_office(doc: u32, step: OfficeStep, engine: State<'_, Engine>
     Ok(v)
 }
 
-/// Ouvre un fichier Word ou Excel que l'application vient d'écrire, dans le programme choisi par Windows.
+/// Ouvre un fichier Word, Excel ou PowerPoint que l'application vient d'écrire, dans le programme choisi par Windows.
 #[tauri::command]
 fn open_exported(path: String, files: State<'_, OfficeFiles>) -> Result<(), String> {
     if !files.written.lock().unwrap().contains(&path) {

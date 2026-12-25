@@ -25,6 +25,7 @@ import {
   Crop,
   FileOutput,
   FileSpreadsheet,
+  Presentation,
   FileType,
   FilePlus2,
   ImageDown,
@@ -123,7 +124,7 @@ export function OrganizeView({
   onOpenPath: (path: string) => void;
   /** Exporter les pages choisies en image (absent si l'auteur interdit la copie). */
   onExportImage?: (chosen: number[]) => void;
-  onExportOffice?: (format: "word" | "excel", chosen: number[]) => void;
+  onExportOffice?: (format: "word" | "excel" | "powerpoint", chosen: number[]) => void;
   /** Retour à la lecture, éventuellement sur une page (à partir de 1). */
   onClose: (page?: number) => void;
 }) {
@@ -578,6 +579,7 @@ export function OrganizeView({
           <>
             <IconButton label={t("Exporter les pages choisies vers Word")} icon={<FileType size={18} />} onPress={() => onExportOffice("word", chosen)} isDisabled={!chosen.length || busy} />
             <IconButton label={t("Exporter les pages choisies vers Excel")} icon={<FileSpreadsheet size={18} />} onPress={() => onExportOffice("excel", chosen)} isDisabled={!chosen.length || busy} />
+            <IconButton label={t("Exporter les pages choisies vers PowerPoint")} icon={<Presentation size={18} />} onPress={() => onExportOffice("powerpoint", chosen)} isDisabled={!chosen.length || busy} />
           </>
         )}
         {onExportImage && (

@@ -251,6 +251,7 @@ pub mod paragraph;
 pub mod stamps;
 pub mod word;
 mod docx;
+pub mod pptx;
 pub mod xlsx;
 pub mod structure;
 pub mod frame;
