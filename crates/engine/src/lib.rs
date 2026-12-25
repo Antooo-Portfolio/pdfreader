@@ -262,6 +262,7 @@ pub mod redact;
 pub mod replace;
 pub mod clean;
 pub mod layers;
+pub mod layerview;
 pub mod links;
 pub mod content;
 pub mod pageimages;

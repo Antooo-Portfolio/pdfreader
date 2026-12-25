@@ -19,6 +19,7 @@ mod keepcontent;
 mod keepcorpus;
 mod labels;
 mod layers;
+mod layerview;
 mod links;
 mod metadata;
 mod ocr;

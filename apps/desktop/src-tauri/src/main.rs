@@ -721,6 +721,12 @@ async fn doc_scan(doc: u32, op: ScanOp, engine: State<'_, Engine>) -> Result<Val
     engine.ask(Request::Scan { doc, op }).await
 }
 
+/// Calques : liste et affichage (rien n'en va dans le fichier).
+#[tauri::command]
+async fn doc_layers(doc: u32, op: protocol::LayerOp, engine: State<'_, Engine>) -> Result<Value, String> {
+    engine.ask(Request::Layers { doc, op }).await
+}
+
 /// Filigrane, en-têtes et pieds de page : réglage en place, application, retrait (annulables).
 #[tauri::command]
 async fn doc_stamps(doc: u32, op: StampOp, engine: State<'_, Engine>) -> Result<Value, String> {
@@ -1455,6 +1461,7 @@ fn main() {
             doc_stamps,
             doc_ocr,
             doc_scan,
+            doc_layers,
             doc_redact,
             doc_edit_link,
             doc_edit_document,

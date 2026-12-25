@@ -741,6 +741,7 @@ export function App({ engine }: { engine: EngineClient }) {
           author={author}
           onAuthorChange={(n) => void changeAuthor(n)}
           onAnnotated={onAnnotated}
+          onRedraw={() => dispatch({ type: "redrawn", id: d.info.id })}
           onPagesChanged={(info) => dispatch({ type: "restructured", info })}
           onProtected={(info, r) => {
             // Enregistré et rouvert : plus de modification en attente, copies de récupération inutiles.
@@ -800,6 +801,7 @@ export function App({ engine }: { engine: EngineClient }) {
             <PrintDialog
               engine={engine}
               info={d.info}
+              versions={d.pageVersions}
               currentPage={docActions.current.get(d.info.id)?.currentPage() ?? 1}
               settings={printSettings}
               onSettings={changePrintSettings}

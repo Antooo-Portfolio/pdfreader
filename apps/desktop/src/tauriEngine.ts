@@ -120,6 +120,7 @@ export const tauriEngine: EngineClient = {
   stamps: (doc, op) => invoke("doc_stamps", { doc, op }),
   ocr: (doc, op) => invoke("doc_ocr", { doc, op }),
   scan: (doc, op) => invoke("doc_scan", { doc, op }),
+  layers: (doc, op) => invoke("doc_layers", { doc, op }),
   redact: (doc, areas, fill) => invoke("doc_redact", { doc, areas, fill }),
   pageImages: (doc, page, op) => invoke("doc_page_images", { doc, page, op }),
   formEdit: (doc, page, op, select) => invoke("doc_form_edit", { doc, page, op, select }),

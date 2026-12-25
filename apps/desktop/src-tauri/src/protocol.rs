@@ -137,6 +137,8 @@ pub enum Request {
     Ocr { doc: u32, op: OcrOp },
     /// Redresser et nettoyer un scan : page par page, puis « finish » (annulable avec les pages).
     Scan { doc: u32, op: ScanOp },
+    /// Calques : liste, et affichage choisi (le document ne change pas).
+    Layers { doc: u32, op: LayerOp },
     /// Caviarder : supprime réellement ce qui est sous les zones, recouvertes de `fill`
     /// (annulable avec les pages ; le document est ensuite enregistré en entier).
     Redact { doc: u32, areas: Vec<RedactArea>, fill: [u8; 3] },
@@ -230,6 +232,7 @@ impl Request {
             | Stamps { doc, .. }
             | Ocr { doc, .. }
             | Scan { doc, .. }
+            | Layers { doc, .. }
             | Redact { doc, .. }
             | EditLink { doc, .. }
             | PageImages { doc, .. }
@@ -254,6 +257,47 @@ impl Request {
         }
     }
 
+    /// La demande peut-elle changer le document ? Dans le doute, oui.
+    pub fn edits(&self) -> bool {
+        use Request::*;
+        !matches!(
+            self,
+            Open { .. }
+                | Annot { op: AnnotOp::List, .. }
+                | TextLayer { .. }
+                | Reading { .. }
+                | Layers { .. }
+                | CountHighlights { .. }
+                | Print { .. }
+                | Snapshot { .. }
+                | Save { .. }
+                | ChangedOnDisk { .. }
+                | Reload { .. }
+                | Fields { .. }
+                | Links { .. }
+                | Bookmarks { .. }
+                | SetBookmarks { .. }
+                | Properties { .. }
+                | PageEdges { .. }
+                | Attachments { .. }
+                | AttachmentBytes { .. }
+                | Signatures { .. }
+                | SignedVersion { .. }
+                | SearchSnippets { .. }
+                | Search { .. }
+                | Close { .. }
+                | Compare { .. }
+                | CompareLook { .. }
+                | ExtractPages { .. }
+                | SplitPages { .. }
+                | ExportImage { .. }
+                | ExportText { .. }
+                | ExportOffice { .. }
+                | Scan { op: ScanOp::Page { .. } | ScanOp::Cancel, .. }
+                | Tile { .. }
+        )
+    }
+
     /// Délai au-delà duquel un moteur muet est considéré bloqué. Les opérations qui lisent ou
     /// écrivent tout le fichier ont droit à beaucoup plus de temps que l'affichage.
     pub fn patience(&self) -> std::time::Duration {
@@ -269,6 +313,7 @@ impl Request {
             | Pages { .. }
             | Stamps { .. }
             | Ocr { .. }
+            | Scan { .. }
             | Redact { .. }
             | EditLink { .. }
             | EditDocument { .. }
@@ -291,6 +336,8 @@ impl Request {
             | ExportOffice { .. }
             | Combine { .. }
             | Create { .. } => 600,
+            // Lus sans que l'utilisateur le demande : un fichier qui bloque ne doit pas tout retenir.
+            Layers { .. } => 60,
             _ => 30,
         };
         std::time::Duration::from_secs(secs)
@@ -404,6 +451,16 @@ pub enum ScanOp {
     Page { page: i32, first: bool, options: eng::scans::ScanOptions },
     Finish,
     Cancel,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum LayerOp {
+    List,
+    Show { index: usize, on: bool },
+    All { on: bool },
+    /// Retour à l'affichage que demande le document.
+    Reset,
 }
 
 /// Zones à caviarder d'une page : points PDF depuis le bas à gauche de la page affichée
