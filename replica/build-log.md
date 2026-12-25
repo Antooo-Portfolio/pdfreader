@@ -1784,3 +1784,26 @@ Branche locale `phase2-tampons`. Barre de l'outil Tampon : « Créer un tampon�
 Tests : `fill::custom_stamps` (tailles, proportions du logo, page tournée, coin de page, alphabets, relecture),
 `db::tests::upgrade_keeps_data` (base 0.18.0 mise à niveau) ; scénario `--stage tampons`.
 Vérification complète verte : 147 tests, scénario de 36 parties trois fois ; captures de la boîte et de la barre relues.
+
+## Phase 2 — créer un PDF : pages blanches et presse-papiers (2026-12-25)
+
+Branche locale `phase2-creer`. Sur l'accueil, le bouton « PDF depuis des images… » devient le menu « Créer un PDF » :
+pages blanches, presse-papiers (aussi Ctrl+V), images.
+
+- **Pages blanches** : cinq formats, deux orientations, 1 à 500 pages.
+- **Texte copié** : montré dans la boîte, où il se corrige. `create::text_pdf` le met en pages lui-même (coupure entre
+  les mots, mots trop longs coupés, coupure entre idéogrammes, tabulations tous les demi-pouces, saut de page gardé) et
+  écrit le fichier avec lopdf. Polices de Windows réduites aux lettres employées (`embed`) ; un caractère absent de la
+  police choisie est cherché dans une vingtaine d'autres, sinon remplacé par « ? » et annoncé.
+- **Image copiée** : le format « PNG » d'abord (transparence), sinon l'image de Windows. L'interface n'en reçoit qu'un
+  aperçu ; l'original reste dans l'application et est oublié à la fermeture de la boîte.
+- **Fichiers copiés** dans l'Explorateur : PDF et images passent à « Combiner des fichiers ».
+- **Vie privée** : le presse-papiers n'est lu qu'à la demande.
+- **Limites** : texte sans mise en forme ; arabe, hébreu et hindi mal disposés (la boîte prévient) ; 1 million de
+  caractères au plus. Page web : pas faite.
+
+Tests : `create.rs`. Celui du presse-papiers lit le vrai presse-papiers de Windows, dans une station de fenêtres à part
+(second programme) : celui de l'utilisateur n'est jamais touché. Scénario : `--stage creer`, contenu fourni par
+`e2e_clipboard`.
+Vérification complète verte : 153 tests, scénario de 37 parties trois fois ; captures du menu, des boîtes et de la page de
+texte relues.

@@ -82,7 +82,11 @@ pub fn add_image_page(doc: &PdfDocument, at: i32, path: &Path, opts: &ImagePageO
     if std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > MAX_FILE {
         bail!("image_too_big");
     }
-    let bytes = std::fs::read(path).context("image illisible")?;
+    add_image_bytes(doc, at, std::fs::read(path).context("image illisible")?, opts)
+}
+
+/// Comme [`add_image_page`], l'image étant déjà en mémoire (contenu d'un fichier image).
+pub fn add_image_bytes(doc: &PdfDocument, at: i32, bytes: Vec<u8>, opts: &ImagePageOptions) -> Result<()> {
     let fmt = image::guess_format(&bytes).context("format d'image non reconnu")?;
     if !matches!(fmt, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Bmp | ImageFormat::Gif | ImageFormat::Tiff) {
         bail!("format d'image non pris en charge");

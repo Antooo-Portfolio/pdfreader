@@ -14,7 +14,7 @@ use pdfreader_engine as eng;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::protocol::{AnnotOp, Answer, CertOp, DocInfo, DocOp, Envelope, OpenResult, OcrOp, PageOp, PageTextOp, Request, SaveResult, SignRequest, StampOp, TextEditOp, WordStep, read_frame, write_frame};
+use crate::protocol::{AnnotOp, Answer, CertOp, Created, DocInfo, DocOp, Envelope, NewContent, OpenResult, OcrOp, PageOp, PageTextOp, Request, SaveResult, SignRequest, StampOp, TextEditOp, WordStep, read_frame, write_frame};
 
 /// Commentaire créé (s'il y en a un) et liste à jour des commentaires de la page.
 #[derive(Debug, Serialize)]
@@ -335,6 +335,9 @@ pub fn main(lib_dir: PathBuf) {
             }
             Request::Combine { sources, target, image_page } => {
                 out.reply(id, combine(pdfium, &sources, &target, &image_page));
+            }
+            Request::Create { content, target } => {
+                out.reply(id, create(pdfium, content, data, &target));
             }
             Request::Compress { doc, options, target } => {
                 out.reply(id, compress_doc(pdfium, &mut docs, doc, options, target));
@@ -1643,6 +1646,32 @@ fn combine(pdfium: &'static Pdfium, sources: &[PathBuf], target: &Path, image_pa
     }
     eng::save(&out, target, false).map_err(|e| e.to_string())?;
     Ok(out.pages().len())
+}
+
+fn create(pdfium: &'static Pdfium, content: NewContent, data: Vec<u8>, target: &Path) -> Result<Created, String> {
+    let fail = |e: anyhow::Error| e.to_string();
+    let empty = || pdfium.create_new_pdf().map_err(|e| format!("{e:?}"));
+    let mut missing = 0;
+    let doc = match content {
+        NewContent::Blank { count, width, height } => {
+            let doc = empty()?;
+            eng::create::blank_pages(&doc, count, width, height).map_err(fail)?;
+            doc
+        }
+        NewContent::Text { text, page } => {
+            let r = eng::create::text_pdf(&text, &page).map_err(fail)?;
+            missing = r.missing;
+            pdfium.load_pdf_from_byte_vec(r.bytes, None).map_err(|e| format!("{e:?}"))?
+        }
+        NewContent::Image { page } => {
+            let doc = empty()?;
+            eng::images::add_image_bytes(&doc, 0, data, &page).map_err(|e| format!("image_unreadable: {e}"))?;
+            doc
+        }
+    };
+    // Accès refusé : le fichier à remplacer est ouvert ailleurs.
+    eng::save(&doc, target, false).map_err(fail).map_err(|m| if m.contains("os error 32") || m.contains("os error 5") { "file_locked".to_string() } else { m })?;
+    Ok(Created { pages: doc.pages().len() as usize, missing })
 }
 
 fn frames(doc: &PdfDocument) -> Vec<eng::Frame> {

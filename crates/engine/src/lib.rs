@@ -235,6 +235,9 @@ pub mod labels;
 pub mod metadata;
 pub mod export;
 pub mod images;
+pub mod create;
+#[cfg(windows)]
+pub mod clipboard;
 pub mod security;
 #[cfg(windows)]
 pub mod sign;

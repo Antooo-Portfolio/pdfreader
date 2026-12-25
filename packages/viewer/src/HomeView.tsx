@@ -1,9 +1,10 @@
-import { t, Button, Checkbox, Dialog, GridList, GridListItem, IconButton, Kbd, EmptyState, Select, ToolButton, ToolGroup, SearchField, Spinner, locale, useToast } from "@pdfreader/ui";
+import { t, Button, Checkbox, Dialog, GridList, GridListItem, IconButton, isModalOpen, Kbd, EmptyState, Menu, MenuItem, MenuTrigger, Select, ToolButton, ToolGroup, SearchField, Spinner, locale, useToast } from "@pdfreader/ui";
 import { clsx } from "clsx";
-import { ArrowDown, ArrowUp, Columns2, Combine, FileImage, FileText, FolderOpen, Image as ImageIcon, LayoutGrid, List, Star, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { ArrowDown, ArrowUp, ChevronDown, ClipboardPaste, Columns2, Combine, File, FileImage, FilePlus2, FileText, FolderOpen, Image as ImageIcon, LayoutGrid, List, Star, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Tab, TabList, Tabs } from "react-aria-components";
-import { type EngineClient, type ImagePageOptions, isImagePath, type RecentFile } from "./engine";
+import { BlankPdfDialog, ClipboardPdfDialog } from "./CreatePdfDialog";
+import { type ClipboardContent, type EngineClient, type ImagePageOptions, isImagePath, type RecentFile } from "./engine";
 
 function when(ms: number): string {
   const d = new Date(ms);
@@ -26,6 +27,39 @@ export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick, onC
   const [view, setView] = useState<View>("list");
   const [query, setQuery] = useState("");
   const [combining, setCombining] = useState<{ files: string[]; images: boolean } | null>(null);
+  const [creating, setCreating] = useState<"blank" | ClipboardContent | null>(null);
+  const toast = useToast();
+
+  const fromImages = async () => {
+    const files = await engine.pickFiles("images");
+    if (files.length) setCombining({ files, images: true });
+  };
+  /** Fichiers copiés : combinés (ou convertis) ; texte ou image : boîte de création. */
+  const fromClipboard = useCallback(async () => {
+    try {
+      const c = await engine.readClipboard();
+      const files = c.files.filter((f) => isImagePath(f) || f.toLowerCase().endsWith(".pdf"));
+      if (files.length) setCombining({ files, images: files.every(isImagePath) });
+      else if (c.files.length) toast({ tone: "info", message: t("Parmi les fichiers copiés, aucun n'est un PDF ou une image.") });
+      else if (c.text !== null || c.image) setCreating(c);
+      else toast({ tone: "info", message: t("Le presse-papiers ne contient ni texte, ni image, ni fichier : copiez d'abord ce que vous voulez mettre en PDF.") });
+    } catch (e) {
+      toast({ tone: "error", message: String(e).includes("clipboard_busy") ? t("Le presse-papiers est occupé par un autre programme. Réessayez.") : t("Le presse-papiers n'a pas pu être lu : {detail}", { detail: String(e) }) });
+    }
+  }, [engine, toast]);
+
+  // Ctrl+V sur l'accueil (hors d'un champ de saisie).
+  useEffect(() => {
+    if (!isActive) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (!e.ctrlKey || e.shiftKey || e.altKey || e.repeat || e.key.toLowerCase() !== "v" || isModalOpen() || el?.closest("input, textarea, [contenteditable]")) return;
+      e.preventDefault();
+      void fromClipboard();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isActive, fromClipboard]);
 
   const load = () =>
     engine
@@ -79,15 +113,25 @@ export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick, onC
             {t("Accueil")}
           </h1>
           <div className="flex flex-wrap gap-2">
-            <Button
-              icon={<FileImage size={16} />}
-              onPress={async () => {
-                const files = await engine.pickFiles("images");
-                if (files.length) setCombining({ files, images: true });
-              }}
-            >
-              {t("PDF depuis des images…")}
-            </Button>
+            <MenuTrigger>
+              <Button icon={<FilePlus2 size={16} />}>
+                <span className="flex items-center gap-1.5">
+                  {t("Créer un PDF")}
+                  <ChevronDown size={14} aria-hidden className="text-muted" />
+                </span>
+              </Button>
+              <Menu aria-label={t("Créer un PDF")}>
+                <MenuItem icon={<File size={16} />} onAction={() => setCreating("blank")}>
+                  {t("Pages blanches…")}
+                </MenuItem>
+                <MenuItem icon={<ClipboardPaste size={16} />} shortcut="Ctrl+V" onAction={() => void fromClipboard()}>
+                  {t("Depuis le presse-papiers…")}
+                </MenuItem>
+                <MenuItem icon={<FileImage size={16} />} onAction={() => void fromImages()}>
+                  {t("Depuis des images…")}
+                </MenuItem>
+              </Menu>
+            </MenuTrigger>
             <Button
               icon={<Combine size={16} />}
               onPress={async () => {
@@ -105,6 +149,19 @@ export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick, onC
             </Button>
           </div>
         </header>
+        {creating === "blank" && <BlankPdfDialog engine={engine} onDone={(path) => (setCreating(null), path && onOpenPath(path))} />}
+        {creating && creating !== "blank" && (
+          <ClipboardPdfDialog
+            engine={engine}
+            content={creating}
+            onDone={(path) => {
+              setCreating(null);
+              // L'image n'est gardée que tant que la boîte est ouverte.
+              void engine.releaseClipboard().catch(() => undefined);
+              if (path) onOpenPath(path);
+            }}
+          />
+        )}
         {combining && <CombineDialog engine={engine} initial={combining.files} fromImages={combining.images} onDone={(path) => (setCombining(null), path && onOpenPath(path))} />}
 
         <div className="flex flex-wrap items-end justify-between gap-3">

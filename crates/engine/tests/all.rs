@@ -8,6 +8,7 @@ mod backdrop;
 mod clean;
 mod compare;
 mod compress;
+mod create;
 mod crop;
 mod detect;
 mod export;

@@ -670,6 +670,13 @@ export interface EngineClient {
   /** Combine des PDF (tels qu'enregistrés) et des images (une page chacune), dans l'ordre, en un
    *  nouveau fichier ; renvoie le nombre de pages. */
   combine(paths: string[], path: string, imagePage: ImagePageOptions): Promise<number>;
+  /** Crée un PDF. `missing` : caractères qu'aucune police installée ne sait écrire (remplacés par « ? »). */
+  createPdf(content: NewPdf, path: string): Promise<{ pages: number; missing: number }>;
+  readClipboard(): Promise<ClipboardContent>;
+  /** Oublie l'image gardée par `readClipboard`. */
+  releaseClipboard(): Promise<void>;
+  /** Tests seulement : ce que `readClipboard` rendra (image : chemin d'un PNG). */
+  e2eClipboard(content: { files: string[]; text: string | null; image: string | null }): Promise<void>;
   /** Fichiers ouverts par un second lancement (double-clic) ou déposés sur la fenêtre. */
   onExternalFiles(cb: (paths: string[]) => void): Promise<() => void>;
   /** Fermeture de la fenêtre : `cb` renvoie true pour laisser fermer. */
@@ -755,6 +762,19 @@ export interface ImagePageOptions {
   /** Marge autour de l'image (points). */
   margin: number;
 }
+
+/** Contenu du presse-papiers. Des fichiers copiés excluent le reste. */
+export interface ClipboardContent {
+  files: string[];
+  text: string | null;
+  /** `preview` : image réduite, en adresse « data: ». L'original reste côté application. */
+  image: { width: number; height: number; preview: string } | null;
+}
+/** PDF à créer de toutes pièces (mesures en points). « image » : celle du presse-papiers lu en dernier. */
+export type NewPdf =
+  | { kind: "blank"; count: number; width: number; height: number }
+  | { kind: "text"; text: string; page: { width: number; height: number; margin: number; family: "sans" | "serif" | "mono"; size: number } }
+  | { kind: "image"; page: ImagePageOptions };
 
 export type ImageFormat = "png" | "jpeg";
 export interface ImageOptions {

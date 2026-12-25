@@ -375,6 +375,11 @@ fn installed(face: &str, bold: bool, italic: bool) -> Option<Sfnt> {
     (drawn && (style & 1 != 0) == bold && (style & 2 != 0) == italic && f.embeddable()).then_some(f)
 }
 
+/// Police installée de ce nom, en style normal (Windows en donnerait une autre si elle manquait).
+pub(crate) fn face_file(face: &str) -> Option<Sfnt> {
+    system::families().iter().any(|f| f == face).then(|| installed(face, false, false)).flatten()
+}
+
 fn squash_name(face: &str) -> String {
     face.chars().filter(char::is_ascii_alphanumeric).collect()
 }
@@ -415,7 +420,7 @@ impl Spare {
     }
 }
 
-fn reduced(font: Sfnt, text: &BTreeSet<char>) -> Option<Spare> {
+pub(crate) fn reduced(font: Sfnt, text: &BTreeSet<char>) -> Option<Spare> {
     let codes: BTreeMap<u16, char> = text.iter().map(|c| Some((font.glyph(*c)?, *c))).collect::<Option<_>>()?;
     let file = font.subset(&codes.keys().copied().collect())?;
     Some(Spare::Embedded { font: Box::new(font), file, codes })
