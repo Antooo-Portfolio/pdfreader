@@ -1395,6 +1395,19 @@ EN = {
     "Une seule pour tout, texte compris": "A single one for everything, including text",
     "Virgule décimale : 1 234,56": "Decimal comma: 1 234,56",
     "« {name} » est enregistré, sans les pages numérisées ({count}). Reconnaissez d'abord leur texte pour les retrouver dans Excel.": "“{name}” has been saved without the scanned pages ({count}). Recognise their text first to get them in Excel.",
+    "Aucun programme n'a pu ouvrir cette présentation PowerPoint.": "No program could open this PowerPoint presentation.",
+    "Ce fichier est trop gros pour être exporté vers PowerPoint (512 Mo au plus). Extrayez d'abord les pages voulues dans un nouveau fichier.": "This file is too large to be exported to PowerPoint (512 MB at most). Extract the pages you want into a new file first.",
+    "Chaque page devient une diapositive, avec des textes, des tableaux et des formes modifiables dans PowerPoint. Les commentaires et les animations ne sont pas repris.": "Each page becomes a slide, with text, tables and shapes you can edit in PowerPoint. Comments and animations are not included.",
+    "Export vers PowerPoint désactivé par l'auteur": "Export to PowerPoint disabled by the author",
+    "Exporter les pages choisies vers PowerPoint": "Export the selected pages to PowerPoint",
+    "Exporter vers PowerPoint": "Export to PowerPoint",
+    "L'auteur de ce document interdit la copie de son contenu, et donc son export vers PowerPoint.": "The author of this document does not allow its content to be copied, so it cannot be exported to PowerPoint.",
+    "Présentation PowerPoint": "PowerPoint presentation",
+    "Présentation PowerPoint enregistrée : « {name} » (diapositives : {count}).": "PowerPoint presentation saved: “{name}” (slides: {count}).",
+    "Titre et contenu": "Title and Content",
+    "Titre seul": "Title Only",
+    "Vide": "Blank",
+    "« {name} » est enregistré. Pages numérisées, restées en image : {count}. Reconnaissez d'abord leur texte pour pouvoir le modifier dans PowerPoint.": "“{name}” has been saved. Scanned pages left as images: {count}. Recognise their text first to be able to edit it in PowerPoint.",
 }
 
 

@@ -653,11 +653,12 @@ export interface EngineClient {
   /** Texte des pages (toutes si `pages` est vide) écrit dans un fichier texte. */
   exportText(doc: number, pages: number[], path: string): Promise<{ path: string; chars: number }>;
   pickTextPath(defaultPath: string): Promise<string | null>;
-  /** Étape d'un export vers Word ou Excel : préparer, lire une page, écrire (rend le bilan), abandonner. */
+  /** Étape d'un export vers Word, Excel ou PowerPoint : préparer, lire une page, écrire (rend le bilan), abandonner. */
   exportOffice(doc: number, step: OfficeStep): Promise<OfficeReport | null>;
   pickWordPath(defaultPath: string): Promise<string | null>;
   pickExcelPath(defaultPath: string): Promise<string | null>;
-  /** Ouvre un fichier Word ou Excel que l'application vient d'écrire. */
+  pickPowerPointPath(defaultPath: string): Promise<string | null>;
+  /** Ouvre un fichier Word, Excel ou PowerPoint que l'application vient d'écrire. */
   openExported(path: string): Promise<void>;
   /** Exporte une page en image ; `unique` : renomme si le fichier existe. */
   exportImage(doc: number, page: number, options: ImageOptions, path: string, unique: boolean): Promise<{ path: string; width: number; height: number; dpi: number; bytes: number }>;
@@ -1071,8 +1072,14 @@ export interface SheetOptions {
   tableName: string;
   pageName: string;
 }
-/** Étape d'un export vers Word, ou vers Excel si `sheets` est donné (un seul à la fois). */
-export type OfficeStep = { kind: "start"; target: string; sheets?: SheetOptions } | { kind: "page"; page: number } | { kind: "finish" } | { kind: "cancel" };
+/** Présentation PowerPoint : noms donnés à ses modèles de diapositive. */
+export interface SlideOptions {
+  titleName: string;
+  bodyName: string;
+  blankName: string;
+}
+/** Étape d'un export vers Word, vers Excel si `sheets` est donné, vers PowerPoint si `slides` l'est (un seul à la fois). */
+export type OfficeStep = { kind: "start"; target: string; sheets?: SheetOptions; slides?: SlideOptions } | { kind: "page"; page: number } | { kind: "finish" } | { kind: "cancel" };
 export interface OfficeReport {
   pages: number;
   chars: number;

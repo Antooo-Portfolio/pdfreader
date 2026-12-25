@@ -26,6 +26,7 @@ mod pageimages;
 mod pages;
 mod pagetext;
 mod paragraph;
+mod pptx;
 mod print;
 mod reading;
 mod redact;

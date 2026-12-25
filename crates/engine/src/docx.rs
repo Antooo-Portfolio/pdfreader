@@ -30,7 +30,7 @@ fn tw(v: f32) -> i32 {
 }
 
 /// Unités des dessins (914 400 par pouce).
-fn emu(v: f32) -> i64 {
+pub(crate) fn emu(v: f32) -> i64 {
     (f64::from(v) * 12700.0).round() as i64
 }
 
@@ -51,7 +51,7 @@ pub(crate) fn escape(s: &str) -> String {
 }
 
 /// Empreinte d'une image : deux fois la même n'est écrite qu'une fois.
-fn hashed(b: &[u8]) -> String {
+pub(crate) fn hashed(b: &[u8]) -> String {
     Sha256::digest(b).iter().take(10).map(|b| format!("{b:02x}")).collect()
 }
 
@@ -116,12 +116,12 @@ pub(crate) fn zipped(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
 
 /// Relations d'une partie (corps, en-tête, pied de page).
 #[derive(Default, Clone)]
-struct Links {
-    out: Vec<(String, String, bool)>,
+pub(crate) struct Links {
+    pub out: Vec<(String, String, bool)>,
 }
 
 impl Links {
-    fn id(&mut self, kind: &str, target: &str, external: bool) -> String {
+    pub fn id(&mut self, kind: &str, target: &str, external: bool) -> String {
         let row = (format!("{REL}/{kind}"), target.to_string(), external);
         let i = self.out.iter().position(|r| *r == row).unwrap_or_else(|| {
             self.out.push(row);
@@ -130,7 +130,7 @@ impl Links {
         format!("rId{}", i + 1)
     }
 
-    fn xml(&self) -> String {
+    pub fn xml(&self) -> String {
         let mut s = format!("{HEAD}<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
         for (i, (kind, target, external)) in self.out.iter().enumerate() {
             let mode = if *external { " TargetMode=\"External\"" } else { "" };
@@ -757,7 +757,7 @@ pub(crate) fn squeeze(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
-fn bullet_char(s: &str) -> Option<&'static str> {
+pub(crate) fn bullet_char(s: &str) -> Option<&'static str> {
     Some(match s.trim().chars().next()? {
         '•' | '·' | '●' | '\u{F0B7}' => "•",
         '▪' | '■' | '\u{F0A7}' | '\u{F06E}' => "▪",
@@ -774,7 +774,7 @@ fn bullet_char(s: &str) -> Option<&'static str> {
 }
 
 /// « 3) » : avant, forme, valeur, après.
-fn number(s: &str) -> Option<(String, &'static str, u32, String)> {
+pub(crate) fn number(s: &str) -> Option<(String, &'static str, u32, String)> {
     let s = s.trim();
     let from = s.find(|c: char| c.is_ascii_alphanumeric())?;
     let end = s[from..].find(|c: char| !c.is_ascii_alphanumeric()).map_or(s.len(), |e| from + e);
@@ -1082,7 +1082,7 @@ pub(crate) fn write(e: &mut Export, title: &str) -> Result<Vec<u8>> {
     (e.report.chars, e.report.tables, e.report.pictures) = (chars, tables, pictures);
 
     if e.faces.is_empty() {
-        e.faces.push(Face { family: "Calibri".into(), bold: false, italic: false, caps: false, above: 0.95, height: 1.22, scale: 1.0, advances: Default::default() });
+        e.faces.push(Face { family: "Calibri".into(), bold: false, italic: false, caps: false, above: 0.95, height: 1.22, rise: 0.78, scale: 1.0, advances: Default::default() });
     }
     let (normal, titles, levels) = ranks(e);
     let mut roles = Roles::default();

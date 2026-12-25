@@ -20,6 +20,7 @@ import {
   BookOpen,
   Bold,
   FileSpreadsheet,
+  Presentation,
   FileType,
   FilePenLine,
   Undo2,
@@ -863,7 +864,7 @@ export function DocumentView({
   const [pageHistory, setPageHistory] = useState({ canUndo: false, canRedo: false });
   /** Boîte « Exporter en image » : pages choisies dans l'organisation, s'il y en a. */
   const [exportImage, setExportImage] = useState<{ chosen?: number[] } | null>(null);
-  const [exportOffice, setExportOffice] = useState<{ format: "word" | "excel"; chosen?: number[] } | null>(null);
+  const [exportOffice, setExportOffice] = useState<{ format: "word" | "excel" | "powerpoint"; chosen?: number[] } | null>(null);
   const [protecting, setProtecting] = useState(false);
   const [compressing, setCompressing] = useState(false);
   const [cleaning, setCleaning] = useState(false);
@@ -2641,6 +2642,12 @@ export function DocumentView({
             label={perms.copy ? t("Exporter vers Excel") : t("Export vers Excel désactivé par l'auteur")}
             icon={<FileSpreadsheet size={18} />}
             onPress={() => setExportOffice({ format: "excel" })}
+            isDisabled={!perms.copy}
+          />
+          <IconButton
+            label={perms.copy ? t("Exporter vers PowerPoint") : t("Export vers PowerPoint désactivé par l'auteur")}
+            icon={<Presentation size={18} />}
+            onPress={() => setExportOffice({ format: "powerpoint" })}
             isDisabled={!perms.copy}
           />
           <IconButton
