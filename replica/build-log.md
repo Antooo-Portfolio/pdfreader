@@ -1834,3 +1834,14 @@ résultat relues.
 reproduite : si une autre fenêtre prend le focus pendant le scénario, le navigateur n'envoie plus l'événement de sortie
 d'un champ, et sa valeur n'est pas validée. Le scénario l'envoie désormais lui-même (`leave`) et note dans le rapport
 l'état du focus. Revérifié sans focus : rogner, numéros, créer ; « tampons » ne l'a pas été.
+
+## Version 0.19.0 — préparation (2026-12-25)
+
+Branche `release-0.19.0` : version, notes, site (fr, en). Contenu : recherche dans tous les PDF d'un dossier, création
+d'un PDF (pages blanches, presse-papiers), tampons personnalisés. À fusionner dans `main` seulement après la
+publication de la Release (le site cite les nouveautés).
+
+Vérifié sur les setups construits : signature de mise à jour valide, latest.json correct, aucun nom dans
+l'exécutable, mise à niveau 0.18.0 → 0.19.0 (données et lecteur par défaut inchangés), scénario complet trois
+fois sur la version installée et une fois sur le programme du setup hors ligne. La 0.18.0 officielle est remise
+en place ensuite.
