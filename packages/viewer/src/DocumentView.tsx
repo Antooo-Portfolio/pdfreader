@@ -1543,7 +1543,10 @@ export function DocumentView({
   const [wholeText, setWholeText] = useState(true);
   const canReflow = ![...editLines.values()].some((r) => !r.paragraphs);
   const [textUndo, setTextUndo] = useState(false);
-  useEffect(() => {
+  /** Annulations en cours : rien à cliquer avant la page à jour, la saisie commencée serait perdue. */
+  const [undoing, setUndoing] = useState(0);
+  // Avant l'affichage : aucun cadre de l'ancienne page ne reste cliquable.
+  useLayoutEffect(() => {
     setEditLines(new Map());
     setLineDraft(null);
   }, [info.generation]);
@@ -1586,6 +1589,7 @@ export function DocumentView({
     [engine, info.id, onAnnotated, toast, loadEditLines],
   );
   const undoTextEdit = useCallback(async () => {
+    setUndoing((n) => n + 1);
     try {
       const r = await engine.pages(info.id, { kind: "undo" });
       onPagesChanged(r.info);
@@ -1593,6 +1597,8 @@ export function DocumentView({
       setPageHistory({ canUndo: r.canUndo, canRedo: r.canRedo });
     } catch {
       setTextUndo(false);
+    } finally {
+      setUndoing((n) => n - 1);
     }
   }, [engine, info.id, onPagesChanged]);
   const undoTextRef = useRef(undoTextEdit);
@@ -3394,7 +3400,7 @@ export function DocumentView({
                       onSetField={(pg, idx, input) => void setField(pg, idx, input)}
                       onSignField={(f) => (f.readOnly ? showSignature(f.name) : void signAt(f.page, 0, 0, "signature", f))}
                       onSignArea={certSignAt}
-                      editLines={(wholeText && editLines.get(i)?.paragraphs) || (editLines.get(i)?.lines ?? null)}
+                      editLines={undoing > 0 ? null : (wholeText && editLines.get(i)?.paragraphs) || (editLines.get(i)?.lines ?? null)}
                       editingLine={lineDraft?.page === i ? lineDraft.objects.join(",") : null}
                       onEditLine={startLine}
                       pageTexts={pageTexts.get(i) ?? null}
