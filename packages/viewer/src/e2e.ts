@@ -86,6 +86,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2stamps = await runPhase2Stamps(engine, actions, path, await engine.e2ePause());
     steps.phase2ocr = await runPhase2Ocr(engine, actions, path);
     steps.phase2scan = await runPhase2Scan(engine, actions, path);
+    steps.phase2layers = await runPhase2Layers(engine, actions, path);
     steps.phase2redact = await runPhase2Redact(engine, actions, path);
     steps.phase2clean = await runPhase2Clean(engine, actions, path);
     steps.phase2paragraph = await runPhase2Paragraph(engine, actions, path);
@@ -129,6 +130,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2stamps as { ok: boolean }).ok &&
       (steps.phase2ocr as { ok: boolean }).ok &&
       (steps.phase2scan as { ok: boolean }).ok &&
+      (steps.phase2layers as { ok: boolean }).ok &&
       (steps.phase2redact as { ok: boolean }).ok &&
       (steps.phase2clean as { ok: boolean }).ok &&
       (steps.phase2reading as { ok: boolean }).ok &&
@@ -2421,6 +2423,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.scan = await runPhase2Scan(engine, actions, path, await engine.e2ePause());
       r.ok = (r.scan as { ok: boolean }).ok;
+    } else if (stage === "calques") {
+      // Seulement le panneau Calques.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.layers = await runPhase2Layers(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.layers as { ok: boolean }).ok;
     } else if (stage === "rogner") {
       // Seulement le rognage des pages.
       const path = first?.path;
@@ -2830,6 +2838,117 @@ async function runPhase2Ocr(engine: EngineClient, actions: AppActions, path: str
  *  jaunie et bordée de noir devient droite et blanche, une page à l'envers est remise debout, la page
  *  de texte ne change pas ; annulé depuis la notification ; un seul réglage sur une seule page ;
  *  enregistré, relu, puis refait sans rien trouver à corriger ; refusé sur un document protégé. */
+/** Panneau Calques : liste, affichage, retour à l'origine, et rien dans le fichier. */
+async function runPhase2Layers(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  const visible = <T extends Element>(sel: string) => Array.from(document.querySelectorAll<T>(sel)).filter((el) => !el.closest("[hidden]") && !el.closest(".hidden"));
+  const rail = () => visible<HTMLButtonElement>('button[aria-label="Calques"]')[0] ?? null;
+  const panel = () => visible<HTMLElement>("[data-layers]")[0] ?? null;
+  const box = (name: string) => Array.from(panel()?.querySelectorAll("label") ?? []).find((l) => l.textContent?.trim().startsWith(name))?.querySelector("input") ?? null;
+  const press = async (label: string) => (await waitFor(() => visible<HTMLButtonElement>("button").find((b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === label && !b.disabled), 4000)).click();
+  /** Ce que la page affichée montre à l'écran : points encrés (prise, meuble, cloisons, remarque). */
+  const spots = { socket: [116, 206], sofa: [140, 350], wallA: [340, 480], wallB: [420, 480], note: [660, 460], mark: [500, 250] } as const;
+  const read = async (src: string) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.src = src;
+    await img.decode();
+    const c = document.createElement("canvas");
+    [c.width, c.height] = [img.naturalWidth, img.naturalHeight];
+    const g = c.getContext("2d")!;
+    g.drawImage(img, 0, 0);
+    return Object.entries(spots)
+      .filter(([, [x, y]]) => g.getImageData(Math.round((x / 842) * c.width), Math.round((1 - y / 595) * c.height), 1, 1).data.slice(0, 3).some((v) => v < 245))
+      .map(([k]) => k)
+      .join(" ");
+  };
+  let id = 0;
+  const doc = () => actions.openDocs().find((d) => d.id === id);
+  /** Version d'image que l'écran emploie pour la page 1. */
+  const version = () => Math.max(...visible<HTMLImageElement>("img").map((i) => new RegExp(`/tile/[^/]+/${doc()?.id}/${doc()?.generation}/(\\d+)/0/`).exec(i.src)?.[1] ?? -1).map(Number));
+  const seen = () => read(engine.tileUrl(doc()!.id, doc()!.generation, version(), 0, 0.5, 0, 0));
+  const becomes = async (want: string) => {
+    const ok = await until(async () => (version() >= 0 && (await seen()) === want ? true : null), 6000);
+    await sleep(pauseMs);
+    return !!ok;
+  };
+  let step = "document sans calque";
+  try {
+    const plain = await actions.openPath(dir + "01-texte-10p.pdf");
+    if (!plain) throw new Error("01-texte-10p.pdf introuvable");
+    const none = await engine.layers(plain.id, { kind: "list" });
+    await sleep(1000);
+    r.none = { rows: none.rows.length, rail: !!rail() };
+    checks.none = none.rows.length === 0 && !rail();
+    await actions.closeDoc(plain.id);
+
+    step = "liste";
+    const opened = await actions.openPath(dir + "plan.pdf");
+    if (!opened) throw new Error("plan.pdf introuvable");
+    id = opened.id;
+    (await waitFor(rail, 6000)).click();
+    await waitFor(() => box("Murs"), 4000);
+    const names = Array.from(panel()!.querySelectorAll("li")).map((l) => l.textContent?.trim());
+    // La remarque d'un calque masqué, que PDFium montrerait, n'est pas affichée.
+    r.list = { names, first: await becomes("socket wallA"), seen: await seen(), locked: box("Cartouche")?.disabled };
+    checks.list = names.length === 12 && !!(r.list as { first: boolean }).first && box("Cartouche")?.disabled === true && box("Meubles")?.checked === false && box("Prises")?.checked === true;
+
+    step = "un par un";
+    box("Meubles")!.click();
+    const sofa = await becomes("socket sofa wallA");
+    box("Prises")!.click();
+    const socket = await becomes("sofa wallA");
+    box("Cloison déplacée")!.click();
+    const variant = await becomes("sofa wallB");
+    r.single = { sofa, socket, variant, other: box("Cloison d'origine")?.checked, dirty: doc()?.dirty };
+    checks.single = doc()?.dirty === false && sofa && socket && variant && box("Cloison d'origine")?.checked === false;
+
+    step = "modification et export";
+    // Une forme dessinée ensuite s'affiche avec les calques choisis ; l'export montre la même chose.
+    const export0 = async () => (await engine.exportImage(id, 0, { format: "png", dpi: 72, quality: 90, annotations: true }, dir + "plan-calques.png", false)).bytes;
+    await engine.addShape(id, 0, "square", [[480, 325], [520, 365]], [200, 0, 0], 1, 2, [200, 0, 0]);
+    const drawn = await read(engine.tileUrl(id, doc()!.generation, 9999, 0, 0.5, 0, 0));
+    const full = await export0();
+    r.edit = { drawn };
+    checks.edit = drawn === "sofa wallB mark";
+
+    step = "tout, puis l'origine";
+    await press("Tout masquer");
+    const nothing = await becomes("mark");
+    const bare = await export0();
+    await press("Tout afficher");
+    const everything = await becomes("socket sofa wallA note mark");
+    await press("Revenir à l'affichage d'origine");
+    const back = await becomes("socket wallA mark");
+    r.all = { nothing, everything, back, full, bare };
+    checks.all = nothing && everything && back && bare < full && !visible("button").some((b) => b.textContent?.trim() === "Revenir à l'affichage d'origine");
+
+    step = "enregistrer";
+    box("Meubles")!.click();
+    const again = await becomes("socket sofa wallA mark");
+    const g0 = doc()!.generation;
+    const written = await actions.save(id, dir + "plan-enregistre.pdf");
+    await waitFor(() => (doc()!.generation > g0 ? true : null), 5000);
+    // Le choix reste à l'écran…
+    const kept = (await becomes("socket sofa wallA mark")) && box("Meubles")?.checked === true;
+    // … et le fichier garde l'affichage voulu par son auteur.
+    const copy = await engine.open(dir + "plan-enregistre.pdf");
+    const state = await engine.layers(copy.id, { kind: "list" });
+    const furniture = state.rows.find((x) => x.name === "Meubles")!;
+    r.saved = { again, written, kept, on: state.on.includes(furniture.index!), changed: state.changed };
+    checks.saved = again && written && kept && !state.changed && !state.on.includes(furniture.index!);
+    engine.close(copy.id);
+    await actions.closeDoc(opened.id);
+  } catch (e) {
+    r.error = `${step} : ${String(e)}`;
+  }
+  r.checks = checks;
+  r.ok = !r.error && Object.keys(checks).length === 6 && Object.values(checks).every(Boolean);
+  return r;
+}
+
 async function runPhase2Scan(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
   const r: Record<string, unknown> = {};
   const checks: Record<string, boolean> = {};

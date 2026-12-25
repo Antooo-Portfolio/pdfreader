@@ -1437,6 +1437,21 @@ EN = {
     "remises à l'endroit : {count}": "turned upright: {count}",
     "{count} pages améliorées": "{count} pages improved",
     "{count} pages non numérisées sont restées telles quelles.": "{count} pages that are not scans were left as they were.",
+    "(verrouillé par l'auteur)": "(locked by the author)",
+    "Aucun calque": "No layers",
+    "Aucun calque de ce nom.": "No layer with that name.",
+    "Calque sans nom": "Unnamed layer",
+    "Calques": "Layers",
+    "Calques du document": "Document layers",
+    "Ce document est trop gros pour en changer les calques.": "This document is too large to change its layers.",
+    "Chercher un calque": "Find a layer",
+    "L'affichage choisi vaut aussi pour l'impression et les exports en image, Word, Excel et PowerPoint. Le fichier n'est pas modifié.": "This view also applies to printing and to image, Word, Excel and PowerPoint exports. The file is not changed.",
+    "Lecture des calques": "Reading the layers",
+    "Les calques n'ont pas pu être changés.": "The layers could not be changed.",
+    "Les calques n'ont pas pu être lus.": "The layers could not be read.",
+    "Les plans et les cartes ont souvent des calques, que l'on affiche ou masque séparément.": "Plans and maps often have layers that can be shown or hidden separately.",
+    "Revenir à l'affichage d'origine": "Restore the original view",
+    "Tout masquer": "Hide all",
 }
 
 

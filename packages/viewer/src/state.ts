@@ -19,6 +19,8 @@ export type Action =
   | { type: "restarted"; info: DocInfo; dirty: boolean }
   | { type: "closed"; id: number }
   | { type: "annotated"; id: number; page: number }
+  /** Autre affichage des calques : pages à redessiner, document inchangé. */
+  | { type: "redrawn"; id: number }
   | { type: "saved"; id: number; generation: number; path: string; fingerprint: string };
 
 export function reducer(docs: OpenDoc[], a: Action): OpenDoc[] {
@@ -36,6 +38,10 @@ export function reducer(docs: OpenDoc[], a: Action): OpenDoc[] {
     case "annotated":
       return docs.map((d) =>
         d.info.id === a.id ? { ...d, dirty: true, edits: d.edits + 1, pageVersions: { ...d.pageVersions, [a.page]: (d.pageVersions[a.page] ?? 0) + 1 } } : d,
+      );
+    case "redrawn":
+      return docs.map((d) =>
+        d.info.id === a.id ? { ...d, pageVersions: Object.fromEntries(Array.from({ length: d.info.pageCount }, (_, p) => [p, (d.pageVersions[p] ?? 0) + 1])) } : d,
       );
     case "saved":
       return docs.map((d) => {

@@ -16,6 +16,7 @@ const PREVIEW_H = 260;
 export function PrintDialog({
   engine,
   info,
+  versions,
   currentPage,
   settings,
   onSettings,
@@ -23,6 +24,7 @@ export function PrintDialog({
 }: {
   engine: EngineClient;
   info: DocInfo;
+  versions: Record<number, number>;
   /** Page courante, à partir de 1. */
   currentPage: number;
   settings: PrintSettings;
@@ -363,7 +365,7 @@ export function PrintDialog({
                   key={c.key}
                   alt=""
                   data-page={c.p + 1}
-                  src={engine.tileUrl(info.id, info.generation, 0, c.p, c.scale, 0, 0)}
+                  src={engine.tileUrl(info.id, info.generation, versions[c.p] ?? 0, c.p, c.scale, 0, 0)}
                   className={clsx("absolute max-w-none", layout === "several" && lines && "outline-1 -outline-offset-1 outline-[gray]")}
                   style={{ width: c.width * k, height: c.height * k, left: c.left * k, top: c.top * k }}
                 />

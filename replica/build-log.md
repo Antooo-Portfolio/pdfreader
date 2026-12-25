@@ -1961,3 +1961,25 @@ Scénario `--stage scan`.
 Vérification complète verte : 181 tests, scénario de 41 parties trois fois ; captures de la fenêtre et des messages relues.
 L'attente du test d'impression passe de 15 à 45 s au plus : « Microsoft Print to PDF » avait dépassé la limite une fois,
 ordinateur très occupé (trois passages seuls réussis).
+
+## Phase 2 — panneau Calques (2026-12-25)
+
+PDFium dessine les calques comme le document le demande, sans réglage possible. Les choix de l'utilisateur sont donc écrits
+(lopdf) dans une copie en mémoire qui ne sert qu'à dessiner (`layerview.rs`) ; le document ouvert ne change pas, un
+enregistrement garde l'affichage voulu par l'auteur et les signatures. Les choix restent à l'écran après l'enregistrement.
+
+- La copie est refaite après chaque modification, seulement si le panneau a servi. Tant que rien n'est modifié elle part du
+  fichier lui-même : 0,3 s pour 117 Mo en 40 000 objets, contre 2,4 s de plus par une copie de PDFium (cas d'un document modifié).
+- Vaut pour les vues, l'impression et les exports image, Word, Excel, PowerPoint. Un calque réservé à l'impression s'imprime
+  toujours, sauf si l'utilisateur y a touché.
+- Annotations d'un calque masqué : PDFium les montre à tort ; elles sont cachées dès que les calques sont lus.
+- /Configs : PDFium préfère à /D le premier réglage destiné à l'écran. « Nettoyer le document » suit maintenant la même règle
+  (il aurait pu retirer un calque visible). Test sur le rendu.
+- Lecture 0,7 s après l'ouverture ; si elle échoue, pas de nouvel essai (sinon un fichier qui fait tomber le moteur le ferait
+  tomber sans fin). Délai de 60 s.
+- Au passage : le redressement d'un scan (lot précédent) avait 30 s pour écrire tout le document, il en a 600 comme les autres.
+
+Limites : le texte d'un calque masqué reste trouvé par la recherche et sélectionnable ; l'état d'ouverture ne se change pas.
+Fichier d'essai fabriqué (`tests/data/plan.pdf`, calques dans un flux d'objets) ; pas essayé sur un vrai plan d'AutoCAD ou de
+Revit, ni sur papier. Scénario `--stage calques`.
+Vérification complète verte : 186 tests, scénario de 42 parties trois fois ; captures relues.

@@ -19,21 +19,41 @@ fn name<'a>(d: &'a Dictionary, key: &[u8]) -> Option<&'a [u8]> {
     d.get(key).ok()?.as_name().ok()
 }
 
-fn follow<'a>(doc: &'a Document, o: &'a Object) -> &'a Object {
+pub(crate) fn follow<'a>(doc: &'a Document, o: &'a Object) -> &'a Object {
     doc.dereference(o).map_or(o, |(_, o)| o)
 }
 
-fn list(doc: &Document, o: Option<&Object>) -> Vec<Object> {
+pub(crate) fn list(doc: &Document, o: Option<&Object>) -> Vec<Object> {
     match o.map(|o| follow(doc, o)) {
         Some(Object::Array(a)) => a.clone(),
         _ => Vec::new(),
     }
 }
 
+/// Réglage en vigueur : le premier de /Configs fait pour l'écran, sinon /D (comme PDFium).
+pub(crate) fn config_of(doc: &Document, oc: &Dictionary) -> Dictionary {
+    let for_view = |d: &Dictionary| match d.get(b"Intent").ok().map(|o| follow(doc, o)) {
+        Some(Object::Name(n)) => n == b"View" || n == b"All",
+        Some(Object::Array(a)) => a.iter().any(|o| o.as_name().is_ok_and(|n| n == b"View" || n == b"All")),
+        _ => false,
+    };
+    let other = list(doc, oc.get(b"Configs").ok()).iter().filter_map(|c| dict_at(doc, Some(c))).find(for_view);
+    other.or_else(|| dict_at(doc, oc.get(b"D").ok())).unwrap_or_default()
+}
+
+/// Calque fait pour l'affichage ; les autres (« Design ») sont toujours montrés.
+pub(crate) fn viewable(doc: &Document, group: &Dictionary) -> bool {
+    match group.get(b"Intent").ok().map(|o| follow(doc, o)) {
+        Some(Object::Name(n)) => n == b"View" || n == b"All",
+        Some(Object::Array(a)) => a.iter().any(|o| o.as_name().is_ok_and(|n| n == b"View" || n == b"All")),
+        _ => true,
+    }
+}
+
 /// Calques du document qui ne s'affichent pas.
-fn hidden_groups(doc: &Document) -> HashSet<ObjectId> {
+pub(crate) fn hidden_groups(doc: &Document) -> HashSet<ObjectId> {
     let Some(oc) = doc.catalog().ok().and_then(|c| dict_at(doc, c.get(b"OCProperties").ok())) else { return HashSet::new() };
-    let config = dict_at(doc, oc.get(b"D").ok()).unwrap_or_default();
+    let config = config_of(doc, &oc);
     let ids = |o: Option<&Object>| -> HashSet<ObjectId> { list(doc, o).iter().filter_map(|o| o.as_reference().ok()).collect() };
     let (on, off) = (ids(config.get(b"ON").ok()), ids(config.get(b"OFF").ok()));
     let base = name(&config, b"BaseState") != Some(b"OFF");
@@ -41,13 +61,7 @@ fn hidden_groups(doc: &Document) -> HashSet<ObjectId> {
         .into_iter()
         .filter(|id| {
             let Ok(g) = doc.get_dictionary(*id) else { return false };
-            // Un calque destiné à autre chose que l'affichage est toujours montré.
-            let intents: Vec<Vec<u8>> = match g.get(b"Intent").ok().map(|o| follow(doc, o)) {
-                Some(Object::Name(n)) => vec![n.clone()],
-                Some(Object::Array(a)) => a.iter().filter_map(|o| o.as_name().ok().map(<[u8]>::to_vec)).collect(),
-                _ => vec![b"View".to_vec()],
-            };
-            if !intents.iter().any(|n| n == b"View" || n == b"All") {
+            if !viewable(doc, g) {
                 return false;
             }
             // L'usage prévu pour l'écran passe avant le réglage du document.
@@ -61,7 +75,7 @@ fn hidden_groups(doc: &Document) -> HashSet<ObjectId> {
 }
 
 /// Ce que désigne `o` (un calque, ou une combinaison de calques) est-il masqué ?
-fn is_hidden(doc: &Document, off: &HashSet<ObjectId>, o: &Object) -> bool {
+pub(crate) fn is_hidden(doc: &Document, off: &HashSet<ObjectId>, o: &Object) -> bool {
     if o.as_reference().is_ok_and(|r| off.contains(&r)) {
         return true;
     }

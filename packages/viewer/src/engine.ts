@@ -55,7 +55,7 @@ export interface Permissions {
 export type ZoomMode = "fit-page" | "fit-width" | "custom";
 export type Layout = "continuous" | "single" | "double" | "continuous-double";
 export type Rotation = 0 | 90 | 180 | 270;
-export type PanelId = "thumbnails" | "bookmarks" | "comments" | "attachments" | "signatures" | "search";
+export type PanelId = "thumbnails" | "bookmarks" | "comments" | "attachments" | "signatures" | "layers" | "search";
 
 export interface ViewState {
   page: number;
@@ -676,6 +676,8 @@ export interface EngineClient {
   ocr(doc: number, op: OcrOp): Promise<OcrResult>;
   /** Redresser et nettoyer un scan : une page étudiée, puis écriture de toutes, ou abandon. */
   scan(doc: number, op: ScanOp): Promise<ScanResult>;
+  /** Calques : liste, et affichage choisi. Le document ne change pas ; ses pages sont redessinées. */
+  layers(doc: number, op: LayerOp): Promise<LayersResult>;
   /** Images du contenu d'une page : liste (`op` nul), ou modification (annulable avec les pages ; la
    *  génération du document change). */
   pageImages(doc: number, page: number, op: ImageOp | null): Promise<PageImagesResult>;
@@ -1067,6 +1069,26 @@ export interface ScanResult {
   info: DocInfo | null;
   canUndo: boolean;
   canRedo: boolean;
+}
+
+export type LayerOp = { kind: "list" } | { kind: "show"; index: number; on: boolean } | { kind: "all"; on: boolean } | { kind: "reset" };
+export interface LayerRow {
+  /** Rang du calque ; nul pour l'intitulé d'un groupe. */
+  index: number | null;
+  name: string;
+  level: number;
+  /** État que demande le document. */
+  initial: boolean;
+  /** Verrouillé par l'auteur. */
+  locked: boolean;
+}
+export interface LayersResult {
+  rows: LayerRow[];
+  /** Calques affichés, par rang. */
+  on: number[];
+  changed: boolean;
+  /** Les pages sont à redessiner. */
+  redraw: boolean;
 }
 
 /** Caviarder : zones d'une page, en points PDF depuis le bas à gauche (gauche, bas, droite, haut). */

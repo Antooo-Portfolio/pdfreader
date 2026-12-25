@@ -14,7 +14,7 @@ use pdfreader_engine as eng;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::protocol::{AnnotOp, Answer, CertOp, Created, DocInfo, DocOp, Envelope, NewContent, OpenResult, OcrOp, ScanOp, PageOp, PageTextOp, Request, SaveResult, SignRequest, StampOp, TextEditOp, OfficeStep, read_frame, write_frame};
+use crate::protocol::{AnnotOp, Answer, CertOp, Created, DocInfo, DocOp, Envelope, LayerOp, NewContent, OpenResult, OcrOp, ScanOp, PageOp, PageTextOp, Request, SaveResult, SignRequest, StampOp, TextEditOp, OfficeStep, read_frame, write_frame};
 
 /// Commentaire créé (s'il y en a un) et liste à jour des commentaires de la page.
 #[derive(Debug, Serialize)]
@@ -52,6 +52,29 @@ struct Entry {
     fonts: eng::pagetext::FontCache,
     /// Pages numérisées étudiées, pas encore écrites, et la génération du document qu'elles décrivent.
     scans: (u32, Vec<eng::scans::ScanFix>),
+    /// Modifié depuis l'ouverture : le fichier sur le disque ne dit plus ce qu'est le document.
+    edited: bool,
+    layers: LayerState,
+}
+
+/// Affichage des calques choisi par l'utilisateur. Rien n'en va dans le fichier.
+#[derive(Default)]
+struct LayerState {
+    /// Calques lus, et la génération du document qu'ils décrivent.
+    list: Option<(u32, eng::layerview::Layers)>,
+    choices: eng::layerview::Choices,
+    /// Copie à dessiner à la place du document (absente : le document lui-même convient).
+    view: Option<PdfDocument<'static>>,
+    /// L'affichage ne se remet à jour après une modification que si le panneau a servi.
+    used: bool,
+    stale: bool,
+}
+
+impl LayerState {
+    /// Les choix restent quand le document est enregistré puis relu.
+    fn carried(&self) -> Self {
+        LayerState { list: self.list.clone(), choices: self.choices.clone(), view: None, used: self.used, stale: true }
+    }
 }
 
 /// Copie complète du document en mémoire, avec ses signets en attente.
@@ -174,9 +197,15 @@ pub fn main(lib_dir: PathBuf) {
             }
         };
         let Some((Envelope { id, req }, data)) = frame else {
-            print_next_page(&mut printing, &docs, &mut out);
+            print_next_page(pdfium, &mut printing, &mut docs, &mut out);
             continue;
         };
+        if req.edits()
+            && let Some(e) = req.doc().and_then(|d| docs.get_mut(&d))
+        {
+            e.edited = true;
+            e.layers.stale = true;
+        }
         match req {
             Request::Print { doc, opts } => {
                 if printing.is_some() {
@@ -213,7 +242,7 @@ pub fn main(lib_dir: PathBuf) {
                     let (path, password, generation) = (e.path.clone(), e.password.clone(), e.generation + 1);
                     let fresh = eng::open_typed(pdfium, &path, password.as_deref()).map_err(|e| e.to_string())?;
                     let fingerprint = eng::fingerprint(&path).map_err(|e| e.to_string())?;
-                    let entry = Entry { doc: fresh, mtime: eng::file_mtime(&path), path, password, generation, fingerprint, outline: None, form_scripts: None, undo: Vec::new(), redo: Vec::new(), full_save: false, fonts: Default::default(), scans: Default::default() };
+                    let entry = Entry { doc: fresh, mtime: eng::file_mtime(&path), path, password, generation, fingerprint, outline: None, form_scripts: None, undo: Vec::new(), redo: Vec::new(), full_save: false, fonts: Default::default(), scans: Default::default(), edited: false, layers: Default::default() };
                     let info = info_of(doc, &entry);
                     docs.insert(doc, entry);
                     Ok(info)
@@ -224,11 +253,12 @@ pub fn main(lib_dir: PathBuf) {
                 let result = (|| -> Result<(OpenResult, Vec<u8>), eng::OpenError> {
                     let doc = eng::open_typed(pdfium, &path, password.as_deref())?;
                     let thumbnail = eng::thumbnail_png(&doc, 160).unwrap_or_default();
+                    let edited = shown_as.is_some();
                     let shown = shown_as.unwrap_or_else(|| path.clone());
                     // Copie de récupération : empreinte du fichier d'origine s'il existe encore.
                     let fingerprint = eng::fingerprint(&shown).or_else(|_| eng::fingerprint(&path)).map_err(|e| eng::OpenError::Other(e.to_string()))?;
                     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-                    let entry = Entry { doc, mtime: eng::file_mtime(&shown), path: shown, password: password.clone(), generation: generation.max(1), fingerprint, outline: None, form_scripts: None, undo: Vec::new(), redo: Vec::new(), full_save: false, fonts: Default::default(), scans: Default::default() };
+                    let entry = Entry { doc, mtime: eng::file_mtime(&shown), path: shown, password: password.clone(), generation: generation.max(1), fingerprint, outline: None, form_scripts: None, undo: Vec::new(), redo: Vec::new(), full_save: false, fonts: Default::default(), scans: Default::default(), edited, layers: Default::default() };
                     let info = info_of(doc_id, &entry);
                     docs.insert(doc_id, entry);
                     Ok((OpenResult { info, size }, thumbnail))
@@ -374,19 +404,19 @@ pub fn main(lib_dir: PathBuf) {
                 out.reply(id, r);
             }
             Request::ExportOffice { doc, step } => {
-                out.reply(id, office_step(pdfium, &docs, &mut export, doc, step));
+                out.reply(id, office_step(pdfium, &mut docs, &mut export, doc, step));
             }
             Request::Protect { doc, protection, target } => {
                 out.reply(id, protect_doc(pdfium, &mut docs, doc, protection, target));
             }
             Request::ExportImage { doc, page, options, target, unique } => {
-                let r = get(&docs, doc).and_then(|e| {
+                let r = docs.get_mut(&doc).ok_or("document fermé".to_string()).and_then(|e| {
                     // Une image du contenu en est une copie : refusée si l'auteur interdit la copie.
                     if !eng::permissions(&e.doc).copy {
                         return Err("copy_forbidden".to_string());
                     }
                     let target = if unique { free_file(&target) } else { target };
-                    let p = e.doc.pages().get(page).map_err(|e| format!("{e:?}"))?;
+                    let p = shown(pdfium, e).pages().get(page).map_err(|e| format!("{e:?}"))?;
                     let result = eng::export::export_page(&p, &options, &target).map_err(|e| e.to_string())?;
                     Ok(ExportedImage { path: target.display().to_string(), result })
                 });
@@ -449,6 +479,9 @@ pub fn main(lib_dir: PathBuf) {
                 });
                 out.reply(id, r);
             }
+            Request::Layers { doc, op } => {
+                out.reply(id, docs.get_mut(&doc).ok_or("document fermé".to_string()).and_then(|e| layers(pdfium, e, op)));
+            }
             Request::Attachments { doc } => {
                 out.reply(id, get(&docs, doc).map(|e| eng::navigation::attachments(&e.doc)));
             }
@@ -483,8 +516,8 @@ pub fn main(lib_dir: PathBuf) {
                 out.reply(id, Ok(()));
             }
             Request::Tile { doc, page, scale, x, y, size } => {
-                let r = get(&docs, doc).and_then(|e| {
-                    let p = e.doc.pages().get(page).map_err(|e| format!("{e:?}"))?;
+                let r = docs.get_mut(&doc).ok_or("document fermé".to_string()).and_then(|e| {
+                    let p = shown(pdfium, e).pages().get(page).map_err(|e| format!("{e:?}"))?;
                     let tile = eng::render_tile(&p, scale, x, y, size).map_err(|e| e.to_string())?;
                     eng::tile_webp(&tile).map_err(|e| e.to_string())
                 });
@@ -602,12 +635,12 @@ fn start_print(docs: &HashMap<u32, Entry>, doc: u32, opts: eng::print_win::Print
 }
 
 /// Une étape de l'export vers Word, Excel ou PowerPoint ; le bilan à la fin, rien avant.
-fn office_step(pdfium: &'static Pdfium, docs: &HashMap<u32, Entry>, current: &mut Option<OfficeJob>, doc: u32, step: OfficeStep) -> Result<Option<eng::word::Report>, String> {
+fn office_step(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, current: &mut Option<OfficeJob>, doc: u32, step: OfficeStep) -> Result<Option<eng::word::Report>, String> {
     let locked = |m: String| if m.contains("os error 32") || m.contains("os error 5") { "file_locked".to_string() } else { m };
     match step {
         OfficeStep::Start { target, sheets, slides } => {
             *current = None;
-            let e = get(docs, doc)?;
+            let e = docs.get_mut(&doc).ok_or("document fermé")?;
             // Le contenu exporté est une copie : refusé si l'auteur interdit la copie.
             if !eng::permissions(&e.doc).copy {
                 return Err("copy_forbidden".into());
@@ -619,7 +652,7 @@ fn office_step(pdfium: &'static Pdfium, docs: &HashMap<u32, Entry>, current: &mu
             if target.exists() {
                 std::fs::OpenOptions::new().write(true).open(&target).map_err(|e| locked(e.to_string()))?;
             }
-            let plain = eng::security::plain_bytes(&e.doc).map_err(|e| e.to_string())?;
+            let plain = eng::security::plain_bytes(shown(pdfium, e)).map_err(|e| e.to_string())?;
             let plain = eng::word::visible(pdfium, plain).map_err(|e| e.to_string())?;
             let copy = pdfium.load_pdf_from_byte_vec(plain, None).map_err(|e| format!("{e:?}"))?;
             let title = e.path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -650,13 +683,13 @@ fn office_step(pdfium: &'static Pdfium, docs: &HashMap<u32, Entry>, current: &mu
 }
 
 /// Rien en attente : une face de plus pour l'impression en cours.
-fn print_next_page(printing: &mut Option<ActivePrint>, docs: &HashMap<u32, Entry>, out: &mut Out) {
+fn print_next_page(pdfium: &'static Pdfium, printing: &mut Option<ActivePrint>, docs: &mut HashMap<u32, Entry>, out: &mut Out) {
     let Some(mut p) = printing.take() else { return };
     if p.cancelled {
         out.reply::<()>(p.id, Err("print_cancelled".into()));
         return; // la tâche abandonnée annule le document côté spouleur
     }
-    let Some(e) = docs.get(&p.doc) else {
+    let Some(e) = docs.get_mut(&p.doc) else {
         out.reply::<()>(p.id, Err("document fermé".into()));
         return;
     };
@@ -665,7 +698,7 @@ fn print_next_page(printing: &mut Option<ActivePrint>, docs: &HashMap<u32, Entry
         out.reply(p.id, p.job.finish().map(|_| n).map_err(|e| e.to_string()));
         return;
     }
-    match p.job.side(&e.doc, p.next, p.vector) {
+    match p.job.side(shown(pdfium, e), p.next, p.vector) {
         Ok(()) => {
             p.next += 1;
             out.send(Answer::Progress { id: p.id, done: p.next, total: n }, &[]);
@@ -706,10 +739,11 @@ fn save(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, target
     let password = e.password.clone();
     let generation = e.generation + 1;
     let old_fingerprint = e.fingerprint.clone();
+    let layers = e.layers.carried();
     let doc = eng::open_typed(pdfium, &target, password.as_deref()).map_err(|e| e.to_string())?;
     let bytes = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
     let fingerprint = eng::fingerprint(&target).map_err(|e| e.to_string())?;
-    let entry = Entry { doc, path: target.clone(), password, mtime: eng::file_mtime(&target), generation, fingerprint: fingerprint.clone(), outline: None, form_scripts: None, undo: Vec::new(), redo: Vec::new(), full_save: false, fonts: Default::default(), scans: Default::default() };
+    let entry = Entry { doc, path: target.clone(), password, mtime: eng::file_mtime(&target), generation, fingerprint: fingerprint.clone(), outline: None, form_scripts: None, undo: Vec::new(), redo: Vec::new(), full_save: false, fonts: Default::default(), scans: Default::default(), edited: false, layers };
     docs.insert(id, entry);
     Ok(SaveResult { path: target.display().to_string(), bytes, generation, fingerprint, old_fingerprint })
 }
@@ -943,6 +977,99 @@ fn scan(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, op: Sc
     }
     (r.can_undo, r.can_redo) = (!e.undo.is_empty(), !e.redo.is_empty());
     Ok(r)
+}
+
+/// Calques du document (aucun : liste vide) et leur état à l'écran.
+#[derive(Debug, Default, Serialize)]
+struct LayersResult {
+    rows: Vec<eng::layerview::Row>,
+    /// Calques affichés, par rang.
+    on: Vec<usize>,
+    /// L'affichage diffère de celui que demande le document.
+    changed: bool,
+    /// Les pages sont à redessiner.
+    redraw: bool,
+}
+
+/// Contenu en clair du document : le fichier lui-même tant que rien n'a changé (bien plus rapide
+/// qu'une copie faite par PDFium), sinon une copie.
+fn read_plain<T>(e: &Entry, read: impl Fn(&[u8]) -> anyhow::Result<T>) -> Result<T, String> {
+    if std::fs::metadata(&e.path).is_ok_and(|m| m.len() > eng::outline::MAX_FILE_BYTES) {
+        return Err("file_too_big".into());
+    }
+    if !e.edited
+        && !eng::is_encrypted(&e.doc)
+        && eng::file_mtime(&e.path) == e.mtime
+        && let Ok(bytes) = std::fs::read(&e.path)
+        && let Ok(r) = read(&bytes)
+    {
+        return Ok(r);
+    }
+    read(&eng::security::plain_bytes(&e.doc).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+/// Copie du document qui montre les calques choisis (None : le document convient).
+fn arrange(pdfium: &'static Pdfium, e: &Entry) -> Result<Option<PdfDocument<'static>>, String> {
+    let Some((_, list)) = &e.layers.list else { return Ok(None) };
+    match read_plain(e, |b| eng::layerview::arranged(b, list, &e.layers.choices))? {
+        Some(bytes) => pdfium.load_pdf_from_byte_vec(bytes, None).map(Some).map_err(|err| format!("{err:?}")),
+        None => Ok(None),
+    }
+}
+
+/// Document à dessiner : celui qui est ouvert, ou sa copie aux calques choisis, refaite si le document
+/// a changé. Si elle ne peut plus l'être (les calques ne sont plus les mêmes), les choix sont oubliés.
+fn shown<'a>(pdfium: &'static Pdfium, e: &'a mut Entry) -> &'a PdfDocument<'static> {
+    if e.layers.used && e.layers.stale {
+        e.layers.view = arrange(pdfium, e).unwrap_or_else(|_| {
+            e.layers.choices.clear();
+            None
+        });
+        e.layers.stale = false;
+    }
+    e.layers.view.as_ref().unwrap_or(&e.doc)
+}
+
+fn layers(pdfium: &'static Pdfium, e: &mut Entry, op: LayerOp) -> Result<LayersResult, String> {
+    let mut redraw = false;
+    if e.layers.list.as_ref().is_none_or(|(g, _)| *g != e.generation) {
+        let list = read_plain(e, eng::layerview::read)?.unwrap_or_default();
+        // Annotations d'un calque masqué : la copie les cache, que l'utilisateur ait choisi ou non.
+        redraw = list.hidden_notes && !e.layers.used;
+        e.layers.used |= list.hidden_notes;
+        e.layers.stale |= redraw;
+        e.layers.list = Some((e.generation, list));
+        // Choix faits sur d'autres calques (pages remplacées, nettoyage…) : vérifiés aussitôt.
+        shown(pdfium, e);
+    }
+    let Some((_, list)) = &e.layers.list else { return Ok(LayersResult::default()) };
+    let mut choices = e.layers.choices.clone();
+    match op {
+        LayerOp::List => {}
+        LayerOp::Show { index, on } => list.show(&mut choices, index, on),
+        LayerOp::All { on } => list.show_all(&mut choices, on),
+        LayerOp::Reset => choices.clear(),
+    }
+    if choices != e.layers.choices {
+        let before = std::mem::replace(&mut e.layers.choices, choices);
+        match arrange(pdfium, e) {
+            Ok(view) => {
+                (e.layers.view, e.layers.used, e.layers.stale) = (view, true, false);
+                redraw = true;
+            }
+            Err(err) => {
+                e.layers.choices = before;
+                return Err(err);
+            }
+        }
+    }
+    let Some((_, list)) = &e.layers.list else { return Ok(LayersResult::default()) };
+    Ok(LayersResult {
+        on: (0..list.len()).filter(|i| list.is_on(&e.layers.choices, *i)).collect(),
+        rows: list.rows.clone(),
+        changed: !e.layers.choices.is_empty(),
+        redraw,
+    })
 }
 
 /// Lien ajouté, modifié ou supprimé : document à jour.
@@ -1543,7 +1670,7 @@ fn write_and_reopen(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id:
         Ok(())
     })
     .map_err(|err| if err.to_string().contains("os error 32") || err.to_string().contains("os error 5") { "file_locked".to_string() } else { err.to_string() })?;
-    let (generation, old_fingerprint) = (e.generation + 1, e.fingerprint.clone());
+    let (generation, old_fingerprint, layers) = (e.generation + 1, e.fingerprint.clone(), e.layers.carried());
     let doc = eng::open_typed(pdfium, &target, password.as_deref()).map_err(|e| e.to_string())?;
     let fingerprint = eng::fingerprint(&target).map_err(|e| e.to_string())?;
     let entry = Entry {
@@ -1560,6 +1687,8 @@ fn write_and_reopen(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id:
         full_save: false,
         fonts: Default::default(),
         scans: Default::default(),
+        edited: false,
+        layers,
     };
     let info = info_of(id, &entry);
     docs.insert(id, entry);

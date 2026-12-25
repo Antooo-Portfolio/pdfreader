@@ -30,6 +30,7 @@ import {
   Shrink,
   Droplets,
   ScanLine,
+  Layers as LayersIcon,
   ScanText,
   Link2,
   ImagePlus,
@@ -95,6 +96,7 @@ import { ExportOfficeDialog } from "./ExportOfficeDialog";
 import { OrganizeView } from "./OrganizeView";
 import { ProtectDialog } from "./ProtectDialog";
 import { PageView } from "./PageView";
+import { LayersPanel, useLayers } from "./LayersPanel";
 import { AttachmentsPanel, BookmarksPanel, ThumbnailsPanel } from "./Panels";
 import type { OpenFile } from "./CompareDialog";
 import { SearchPanel } from "./SearchPanel";
@@ -117,6 +119,8 @@ interface Props {
   onAuthorChange: (name: string) => void;
   /** Une page a été modifiée (document à enregistrer, tuiles à recharger). */
   onAnnotated: (page: number) => void;
+  /** Toutes les pages sont à redessiner, sans que le document ait changé. */
+  onRedraw: () => void;
   onSave: () => void;
   onOpen: () => void;
   onPrint: () => void;
@@ -337,6 +341,7 @@ export function DocumentView({
   author,
   onAuthorChange,
   onAnnotated,
+  onRedraw,
   onSave,
   onOpen,
   onPrint,
@@ -2082,6 +2087,7 @@ export function DocumentView({
 
   // ------------------------------------------------------------ signatures numériques
   const signatures = useSignatures(engine, info);
+  const layers = useLayers(engine, info, isActive, panel === "layers", onRedraw);
   const [signatureFocus, setSignatureFocus] = useState<{ field: string; signal: number } | null>(null);
   const [signatureBannerClosed, setSignatureBannerClosed] = useState<string | null>(null);
   const signatureSummary = signaturesSummary(signatures.state, signatures.trusted);
@@ -3496,6 +3502,8 @@ export function DocumentView({
               />
             ) : panel === "attachments" ? (
               <AttachmentsPanel engine={engine} docId={info.id} onOpenPdf={(a) => void openAttachment(a)} onSave={(a) => void saveAttachment(a)} onClose={() => setPanel(null)} />
+            ) : panel === "layers" ? (
+              <LayersPanel layers={layers} onClose={() => setPanel(null)} />
             ) : panel === "signatures" ? (
               <SignaturesPanel
                 state={signatures.state}
@@ -3553,6 +3561,9 @@ export function DocumentView({
           <ToolButton label={t("Commentaires")} icon={<MessageSquare size={18} />} isSelected={panel === "comments"} onChange={(on) => setPanel(on ? "comments" : null)} />
           {(info.attachmentCount > 0 || panel === "attachments") && (
             <ToolButton label={t("Pièces jointes ({count})", { count: info.attachmentCount })} icon={<Paperclip size={18} />} isSelected={panel === "attachments"} onChange={(on) => setPanel(on ? "attachments" : null)} />
+          )}
+          {(!!layers.data?.rows.length || panel === "layers") && (
+            <ToolButton label={t("Calques")} icon={<LayersIcon size={18} />} isSelected={panel === "layers"} onChange={(on) => setPanel(on ? "layers" : null)} />
           )}
           {(info.signatureCount > 0 || panel === "signatures") && (
             <ToolButton label={t("Signatures ({count})", { count: info.signatureCount })} icon={<ShieldCheck size={18} />} isSelected={panel === "signatures"} onChange={(on) => setPanel(on ? "signatures" : null)} />
