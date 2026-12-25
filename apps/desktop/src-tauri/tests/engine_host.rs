@@ -217,3 +217,33 @@ fn page_text_move_after_save_changes_tile() {
     assert_ne!(before, after);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Recherche dans un dossier : lots de pages d'un fichier fermé, plafond par lot, erreurs typées.
+#[test]
+fn engine_host_finds_in_closed_files() {
+    if !lib_dir().join("pdfium.dll").exists() || !corpus("01-texte-10p.pdf").exists() {
+        eprintln!("PDFium ou corpus absent : test ignoré");
+        return;
+    }
+    let mut host = Host::start(false);
+    let mut find = |name: &str, from: i32, count: i32, query: &str| host.call(json!({ "cmd": "FindInFile", "path": corpus(name), "from": from, "count": count, "query": query, "match_case": false, "whole_word": false })).0;
+
+    let first = find("01-texte-10p.pdf", 0, 4, "contrat");
+    assert_eq!(first["t"], "ok", "{first}");
+    let value = &first["value"];
+    assert_eq!((value["pages"].as_i64(), value["hasText"].as_bool()), (Some(10), Some(true)));
+    let hits = value["hits"].as_array().unwrap();
+    assert!(!hits.is_empty() && hits.iter().all(|h| h["page"].as_i64().unwrap() < 4 && h["matched"].as_str().unwrap().to_lowercase() == "contrat"));
+    let last = find("01-texte-10p.pdf", 4, 20, "contrat");
+    assert!(last["value"]["hits"].as_array().unwrap().iter().all(|h| (4..10).contains(&h["page"].as_i64().unwrap())));
+
+    // Un mot partout : 200 résultats par lot, et c'est dit.
+    let many = find("02-texte-1000p.pdf", 0, 20, "e");
+    assert_eq!((many["value"]["hits"].as_array().unwrap().len(), many["value"]["truncated"].as_bool()), (200, Some(true)));
+
+    let scan = find("06-scan-sans-texte.pdf", 0, 20, "contrat");
+    assert_eq!(scan["value"]["hasText"], false);
+    assert_eq!(find("09-chiffre-aes256.pdf", 0, 20, "contrat")["error"], "encrypted");
+    let absent = find("absent.pdf", 0, 20, "contrat");
+    assert!(absent["error"].as_str().unwrap().starts_with("unreadable"), "{absent}");
+}

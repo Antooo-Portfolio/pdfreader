@@ -153,6 +153,7 @@ pub fn main(lib_dir: PathBuf) {
     let mut docs: HashMap<u32, Entry> = HashMap::new();
     let mut printing: Option<ActivePrint> = None;
     let mut word: Option<WordJob> = None;
+    let mut finding: Option<(PathBuf, PdfDocument)> = None;
 
     loop {
         // Les demandes passent toujours avant l'impression : l'affichage reste fluide.
@@ -335,6 +336,9 @@ pub fn main(lib_dir: PathBuf) {
             }
             Request::Combine { sources, target, image_page } => {
                 out.reply(id, combine(pdfium, &sources, &target, &image_page));
+            }
+            Request::FindInFile { path, from, count, query, match_case, whole_word } => {
+                out.reply(id, find_in_file(pdfium, &mut finding, path, from, count, &query, (match_case, whole_word)));
             }
             Request::Create { content, target } => {
                 out.reply(id, create(pdfium, content, data, &target));
@@ -1646,6 +1650,39 @@ fn combine(pdfium: &'static Pdfium, sources: &[PathBuf], target: &Path, image_pa
     }
     eng::save(&out, target, false).map_err(|e| e.to_string())?;
     Ok(out.pages().len())
+}
+
+/// Résultats gardés, au plus, pour un lot de pages d'un fichier du dossier.
+const FOUND_PER_BATCH: usize = 200;
+
+/// Résultats d'un lot de pages d'un fichier du dossier.
+#[derive(Debug, Serialize)]
+struct FoundInFile {
+    pages: i32,
+    #[serde(flatten)]
+    batch: eng::navigation::SnippetBatch,
+}
+
+fn find_in_file(pdfium: &'static Pdfium, open: &mut Option<(PathBuf, PdfDocument<'static>)>, path: PathBuf, from: i32, count: i32, query: &str, (match_case, whole_word): (bool, bool)) -> Result<FoundInFile, String> {
+    // Fichier « qui fait tomber le moteur » des tests de bout en bout.
+    if path.ends_with("arrete-le-moteur.pdf") && std::env::var("PDFREADER_E2E").is_ok() {
+        std::process::abort();
+    }
+    if open.as_ref().is_none_or(|(p, _)| *p != path) {
+        *open = None;
+        let doc = eng::open_typed(pdfium, &path, None).map_err(|e| match e {
+            eng::OpenError::PasswordRequired => "encrypted".to_string(),
+            other => format!("unreadable: {other}"),
+        })?;
+        *open = Some((path, doc));
+    }
+    let Some((_, doc)) = open else { return Err("unreadable".into()) };
+    let pages = doc.pages().len();
+    let batch = eng::navigation::search_snippets(doc, from, count, query, match_case, whole_word, eng::navigation::MAX_SNIPPET_HITS - FOUND_PER_BATCH).map_err(|e| format!("unreadable: {e}"));
+    if from.saturating_add(count) >= pages || batch.is_err() {
+        *open = None;
+    }
+    Ok(FoundInFile { pages, batch: batch? })
 }
 
 fn create(pdfium: &'static Pdfium, content: NewContent, data: Vec<u8>, target: &Path) -> Result<Created, String> {

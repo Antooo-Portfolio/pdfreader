@@ -3,6 +3,7 @@
 
 mod db;
 mod engine;
+mod folder;
 mod host;
 mod protocol;
 
@@ -892,6 +893,44 @@ async fn pdf_combine(paths: Vec<String>, path: String, image_page: pdfreader_eng
     engine.ask(Request::Combine { sources: paths.into_iter().map(PathBuf::from).collect(), target, image_page }).await
 }
 
+/// Recherche dans un dossier : arrête la précédente, liste les PDF, donne le numéro de celle-ci.
+#[tauri::command]
+async fn folder_search_start(folder: String, deep: bool, app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let search = app.state::<folder::FolderSearch>().start();
+        let list = folder::list(Path::new(&folder), deep)?;
+        Ok(serde_json::json!({ "search": search, "list": list }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Arrête la recherche : ses processus rendent les fichiers et la mémoire.
+#[tauri::command]
+async fn folder_search_stop(search: u64, app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<folder::FolderSearch>().stop(search)).await.map_err(|e| e.to_string())
+}
+
+/// Mots cherchés, et comment.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Wanted {
+    query: String,
+    match_case: bool,
+    whole_word: bool,
+}
+
+/// Cherche dans quelques pages d'un des fichiers, avec le processus `worker`.
+#[tauri::command]
+async fn folder_search_file(search: u64, worker: usize, path: String, from: i32, count: i32, wanted: Wanted, app: AppHandle) -> Result<Value, String> {
+    if !path.to_ascii_lowercase().ends_with(".pdf") {
+        return Err("fichier .pdf attendu".into());
+    }
+    let Wanted { query, match_case, whole_word } = wanted;
+    let req = Request::FindInFile { path: PathBuf::from(path), from, count, query, match_case, whole_word };
+    tauri::async_runtime::spawn_blocking(move || app.state::<folder::FolderSearch>().ask(search, worker, req)).await.map_err(|e| e.to_string())?
+}
+
 /// Image du presse-papiers montrée dans la boîte de création, gardée jusqu'à la création du PDF.
 #[derive(Default)]
 struct ClipboardImage(Mutex<Option<Vec<u8>>>);
@@ -1052,7 +1091,7 @@ async fn doc_search_snippets(
 }
 
 /// Préférences non exportées : propres à ce poste.
-const PREFS_NOT_EXPORTED: [&str; 2] = ["updatesLastCheck", "trustedSigners"];
+const PREFS_NOT_EXPORTED: [&str; 3] = ["updatesLastCheck", "trustedSigners", "searchFolder"];
 const PREFS_FILE_MAX: u64 = 1024 * 1024;
 
 fn valid_pref_key(k: &str) -> bool {
@@ -1340,6 +1379,7 @@ fn main() {
             app.manage(PendingUpdate::default());
             app.manage(WordFiles::default());
             app.manage(ClipboardImage::default());
+            app.manage(folder::FolderSearch::new(pdfium_dir(&handle)));
             app.manage(TestClipboard::default());
             Ok(())
         })
@@ -1420,6 +1460,9 @@ fn main() {
             doc_split_pages,
             pdf_combine,
             pdf_create,
+            folder_search_start,
+            folder_search_file,
+            folder_search_stop,
             clipboard_read,
             clipboard_release,
             e2e_clipboard,

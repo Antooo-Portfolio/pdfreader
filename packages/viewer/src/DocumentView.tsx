@@ -77,7 +77,7 @@ import { CommentsPanel } from "./CommentsPanel";
 import { CertSignDialog, type SignPlace } from "./CertSignDialog";
 import { CustomStampDialog, fillStamp } from "./CustomStampDialog";
 import { SignatureDialog } from "./FillTools";
-import type { CustomStamp, DocInfo, DocOp, SignatureReport, FormFieldKind, LinkTarget, PdfRect, FontFamily, ImageKey, ImageOp, PageImage, SaveResult, TextBlock, TextEditResult, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, Attachment, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, ZoomMode } from "./engine";
+import type { CustomStamp, DocInfo, DocOp, SignatureReport, FormFieldKind, LinkTarget, PdfRect, FontFamily, ImageKey, ImageOp, PageImage, SaveResult, TextBlock, TextEditResult, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, Attachment, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, Wanted, ZoomMode } from "./engine";
 import { PT_TO_CSS } from "./engine";
 import { clampZoom, computeLayout, type DocLayout, fitZoom, groupRows, isContinuous, isSpread, PAGE_GAP, rotateBox, rowAt, unrotatePoint } from "./layout";
 import { CompressDialog } from "./CompressDialog";
@@ -132,6 +132,8 @@ interface Props {
   protectedView: boolean;
   /** Ouvre un fichier dans un nouvel onglet (pièce jointe PDF). */
   onOpenPath: (path: string) => void;
+  /** Même recherche dans tous les PDF du dossier de ce document. */
+  onSearchFolder: (query: string) => void;
   /** Tous les documents ouverts. */
   openFiles: OpenFile[];
   /** Comparer ce document avec une autre version. */
@@ -201,6 +203,8 @@ export interface DocActions {
   view: () => { page: number; layout: Layout; zoomMode: ZoomMode; back: number; forward: number };
   /** Recherche avancée : ouvre le panneau avec cette requête. */
   advancedSearch: (query: string) => void;
+  /** Résultat d'une recherche dans un dossier : la page, le mot surligné, les suivants par F3. */
+  findHit: (wanted: Wanted, page: number, box: Box | null) => void;
   readAloud: (toEnd: boolean) => void;
   stopReading: () => void;
   /** Lecture à voix haute en cours (page lue), sinon null. */
@@ -342,6 +346,7 @@ export function DocumentView({
   onProperties,
   protectedView,
   onOpenPath,
+  onSearchFolder,
   openFiles,
   onCompare,
   hiddenTools,
@@ -694,6 +699,9 @@ export function DocumentView({
   const [matchCase, setMatchCase] = useState(false);
   const [wholeWord, setWholeWord] = useState(false);
   const [search, setSearch] = useState<SearchState>(EMPTY_SEARCH);
+  /** Résultat à montrer d'abord, au lieu du premier de la page affichée. */
+  const findTarget = useRef<{ page: number; box: Box | null } | null>(null);
+  const [findSignal, setFindSignal] = useState(0);
   const searchRef = useRef(search);
   searchRef.current = search;
 
@@ -727,14 +735,20 @@ export function DocumentView({
     },
     [info.pages, zoom, rotation, layoutMode],
   );
+  // Un document qui vient de s'ouvrir prend son zoom après le lancement de la recherche.
+  const showHitRef = useRef(showHit);
+  showHitRef.current = showHit;
 
   useEffect(() => {
-    setSearch(EMPTY_SEARCH);
     const q = query.trim();
+    // Pas de « Aucun résultat » avant d'avoir cherché.
+    setSearch({ ...EMPTY_SEARCH, searching: findOpen && !!q });
     if (!findOpen || !q) return;
     let cancelled = false;
     const timer = setTimeout(async () => {
-      const startPage = pageRef.current - 1;
+      const target = findTarget.current;
+      findTarget.current = null;
+      const startPage = target?.page ?? pageRef.current - 1;
       let perPage = new Map<number, Box[][]>();
       let flat: [number, number][] = [];
       let current = -1;
@@ -755,7 +769,12 @@ export function DocumentView({
           }
           let jump = false;
           if (current < 0) {
-            const i = flat.findIndex(([p]) => p >= startPage);
+            const near = target?.box;
+            const exact = near ? flat.findIndex(([p, j]) => {
+              const b = p === startPage ? perPage.get(p)?.[j]?.[0] : undefined;
+              return !!b && Math.abs(b[0] - near[0]) < 2 && Math.abs(b[1] - near[1]) < 2;
+            }) : -1;
+            const i = exact >= 0 ? exact : flat.findIndex(([p]) => p >= startPage);
             if (i >= 0) {
               current = i;
               jump = true;
@@ -767,7 +786,7 @@ export function DocumentView({
             jump = true;
           }
           setSearch(s);
-          if (jump) showHit(s, current);
+          if (jump) showHitRef.current(s, current);
         }
       } catch (e) {
         if (!cancelled) {
@@ -780,9 +799,7 @@ export function DocumentView({
       cancelled = true;
       clearTimeout(timer);
     };
-    // showHit dépend du zoom : relancer la recherche à chaque zoom serait inutile.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, matchCase, wholeWord, findOpen, engine, info.id, info.generation, info.pageCount]);
+  }, [query, matchCase, wholeWord, findOpen, findSignal, engine, info.id, info.generation, info.pageCount]);
 
   const stepHit = useCallback(
     (dir: 1 | -1) => {
@@ -804,6 +821,19 @@ export function DocumentView({
       findInput.current?.select();
     });
   }, []);
+  const findHit = useCallback(
+    (wanted: Wanted, p: number, box: Box | null) => {
+      jump(p + 1, box ? Math.max(0, box[1] - 48) : null);
+      findTarget.current = { page: p, box };
+      setQuery(wanted.query);
+      setMatchCase(wanted.matchCase);
+      setWholeWord(wanted.wholeWord);
+      setFindOpen(true);
+      setFindSignal((n) => n + 1);
+      requestAnimationFrame(() => scroller.current?.focus());
+    },
+    [jump],
+  );
   const closeFind = useCallback(() => {
     setFindOpen(false);
     scroller.current?.focus();
@@ -2152,6 +2182,7 @@ export function DocumentView({
       forward: goForward,
       view: () => ({ page: pageRef.current, layout: layoutModeRef.current, zoomMode: zoomModeRef.current, back: history.current.back.length, forward: history.current.fwd.length }),
       advancedSearch: (q) => openAdvanced(q),
+      findHit,
       readAloud: (toEnd) => void readPage(pageRef.current, toEnd),
       stopReading,
       reading: () => speechRef.current?.page ?? null,
@@ -2172,7 +2203,7 @@ export function DocumentView({
       addImages: (paths) => imgActions.current.addImages(paths),
       replaceImage: (path) => imgActions.current.replaceImage(path),
     });
-  }, [register, onToolChange, jump, goBack, goForward, openAdvanced, readPage, stopReading, createShape, placeStamp, replyTo, setStatus, markupSelection, createNote, createInk, updateAnnot, deleteAnnot, loadAnnots, loadFields, setField, addText, addMark, addTextBox, saveSignature, placeSignature]);
+  }, [register, onToolChange, jump, goBack, goForward, openAdvanced, findHit, readPage, stopReading, createShape, placeStamp, replyTo, setStatus, markupSelection, createNote, createInk, updateAnnot, deleteAnnot, loadAnnots, loadFields, setField, addText, addMark, addTextBox, saveSignature, placeSignature]);
   useEffect(() => () => register?.(null), [register]);
 
   // ------------------------------------------------------------ sélection du texte au clavier
@@ -3453,6 +3484,7 @@ export function DocumentView({
                 onJump={(p, top) => jump(p, top)}
                 onLink={onLink}
                 onSelectComment={selectAnnot}
+                onSearchFolder={onSearchFolder}
                 onClose={() => setPanel(null)}
               />
             ) : (

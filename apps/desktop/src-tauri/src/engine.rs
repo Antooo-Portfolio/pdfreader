@@ -615,7 +615,7 @@ fn respond(responder: UriSchemeResponder, status: u16, content_type: &str, body:
 }
 
 #[cfg(windows)]
-mod job {
+pub mod job {
     //! Objet de tâche Windows : le moteur meurt avec l'application, sa mémoire est plafonnée et
     //! une exception non gérée l'arrête sans boîte de dialogue.
     use std::os::windows::io::AsRawHandle;

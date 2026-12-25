@@ -151,6 +151,14 @@ def scenario(n, exe, stage=""):
     for name, data in (("signe-autorite", signed), ("signe-falsifie", signed.replace(b"(Contrat signe)", b"(Contrat FAUX!)", 1))):
         with open(os.path.join(d, name + ".pdf"), "wb") as f:
             f.write(data)
+    # Dossier à fouiller : un sous-dossier, et des fichiers où l'on ne peut rien chercher.
+    f = os.path.join(d, "dossier")
+    os.makedirs(os.path.join(f, "archives"))
+    for src, dst in (("01-texte-10p.pdf", "rapport.pdf"), ("16-contrat-v1.pdf", "archives/contrat.pdf"), ("09-chiffre-aes256.pdf", "protege.pdf"), ("06-scan-sans-texte.pdf", "scan.pdf"), ("01-texte-10p.pdf", "arrete-le-moteur.pdf"), ("02-texte-1000p.pdf", "volume.pdf")):
+        shutil.copy(os.path.join(CORPUS, src), os.path.join(f, dst))
+    for name in ("abime.pdf", "notes.txt"):
+        with open(os.path.join(f, name), "w") as out:
+            out.write("contrat")
     # Fichier marqué « vient d'Internet ».
     with open(os.path.join(d, "13-internet.pdf") + ":Zone.Identifier", "w") as f:
         f.write("[ZoneTransfer]\nZoneId=3\n")
@@ -198,7 +206,7 @@ def main():
     a.add_argument("--exe", default=os.path.join(ROOT, "target", "release", "PDFReader.exe"))
     a.add_argument("--runs", type=int, default=3)
     a.add_argument("--serial", action="store_true")
-    a.add_argument("--stage", default="", help="une seule étape du scénario, à répéter (« annotations », « filigrane », « lecture », « paragraphe », « word », « rogner », « numeros », « impression », « tampons », « creer »)")
+    a.add_argument("--stage", default="", help="une seule étape du scénario, à répéter (« annotations », « filigrane », « lecture », « paragraphe », « word », « rogner », « numeros », « impression », « tampons », « creer », « dossier »)")
     a = a.parse_args()
     if a.tests is not None:
         programs = test_programs()

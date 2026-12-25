@@ -152,7 +152,7 @@ export function FindBar(p: FindBarProps) {
       : none
         ? t("Aucun résultat")
         : p.total === 0
-          ? "Recherche…"
+          ? t("Recherche…")
           : t("{index} sur {total}", { index: p.index || "–", total: `${p.total}${p.searching ? "+" : ""}` });
   return (
     <div role="search" aria-label={t("Rechercher dans le document")} className="flex items-center gap-1.5 rounded-lg border border-border bg-surface-raised p-1.5 shadow-raised">

@@ -55,6 +55,9 @@ export const tauriEngine: EngineClient = {
   attachmentPdfPath: (doc, index) => invoke<string>("attachment_open_pdf", { doc, index }),
   searchSnippets: (doc, from, count, query, matchCase, wholeWord, already) =>
     invoke<{ hits: SnippetHit[]; truncated: boolean }>("doc_search_snippets", { doc, from, count, query, matchCase, wholeWord, already }),
+  folderSearchStart: (folder, deep) => invoke("folder_search_start", { folder, deep }),
+  folderSearchFile: (search, worker, path, from, count, wanted) => invoke("folder_search_file", { search, worker, path, from, count, wanted }),
+  folderSearchStop: (search) => invoke("folder_search_stop", { search }),
   search: (doc, from, count, query, matchCase, wholeWord) => invoke<SearchBatch>("doc_search", { doc, from, count, query, matchCase, wholeWord }),
   setViewState: (fingerprint, state) => invoke("view_state_set", { fingerprint, state }),
   preferences: () => invoke<Record<string, unknown>>("pref_all"),
