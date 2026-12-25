@@ -135,6 +135,8 @@ pub enum Request {
     Stamps { doc: u32, op: StampOp },
     /// Reconnaître le texte (OCR) : page par page, puis « finish » (annulable avec les pages).
     Ocr { doc: u32, op: OcrOp },
+    /// Redresser et nettoyer un scan : page par page, puis « finish » (annulable avec les pages).
+    Scan { doc: u32, op: ScanOp },
     /// Caviarder : supprime réellement ce qui est sous les zones, recouvertes de `fill`
     /// (annulable avec les pages ; le document est ensuite enregistré en entier).
     Redact { doc: u32, areas: Vec<RedactArea>, fill: [u8; 3] },
@@ -227,6 +229,7 @@ impl Request {
             | Pages { doc, .. }
             | Stamps { doc, .. }
             | Ocr { doc, .. }
+            | Scan { doc, .. }
             | Redact { doc, .. }
             | EditLink { doc, .. }
             | PageImages { doc, .. }
@@ -391,6 +394,16 @@ pub enum OcrOp {
     Page { page: i32, lang: Option<String>, first: bool, skip_text: bool },
     Finish,
     Remove,
+}
+
+/// Redresser et nettoyer un scan : une page étudiée (`first` : début d'une série ; le document ne
+/// change pas encore), puis les pages étudiées sont écrites d'un coup, ou oubliées.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ScanOp {
+    Page { page: i32, first: bool, options: eng::scans::ScanOptions },
+    Finish,
+    Cancel,
 }
 
 /// Zones à caviarder d'une page : points PDF depuis le bas à gauche de la page affichée

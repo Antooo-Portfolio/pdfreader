@@ -132,6 +132,28 @@ pub(crate) fn prepended(s: &[u8], text: &str) -> Vec<u8> {
     [text.as_bytes(), CUT, s].concat()
 }
 
+/// Transforme tout le contenu d'une page par `m`, sauf ce que PDFReader y a posé dans des flux à part,
+/// reconnaissables à `ours`, avant ou après lui.
+pub(crate) fn turn(doc: &mut Document, page: ObjectId, m: &Matrix, ours: &str) -> Result<()> {
+    let parts = Parts::read(doc, page)?;
+    let apart = |b: &[u8]| b.windows(ours.len()).any(|w| w == ours.as_bytes());
+    let (Some(from), Some(to)) = (parts.0.iter().position(|(_, b)| !apart(b)), parts.0.iter().rposition(|(_, b)| !apart(b))) else { return Ok(()) };
+    let join = |p: &[(ObjectId, Vec<u8>)]| p.iter().map(|(_, b)| b.as_slice()).collect::<Vec<_>>().join(CUT);
+    let mut body = join(&parts.0[from..=to]);
+    // Efface les « Q » en trop, qui annuleraient la transformation.
+    let open = content::scan(&mut body).open;
+    let mut out = join(&parts.0[..from]);
+    out.extend_from_slice(CUT);
+    out.extend_from_slice(format!("q {}\n", cm(m)).as_bytes());
+    out.extend_from_slice(CUT);
+    out.extend_from_slice(&body);
+    out.extend_from_slice(CUT);
+    out.extend_from_slice("Q ".repeat(open + 1).as_bytes());
+    out.extend_from_slice(CUT);
+    out.extend_from_slice(&join(&parts.0[to + 1..]));
+    parts.write(doc, page, &out)
+}
+
 /// Polices intégrées identiques (ajoutées à chaque relecture du document) : gardées une seule fois.
 pub(crate) fn share_fonts(doc: &mut Document) {
     let files: Vec<ObjectId> = doc.objects.values().filter_map(|o| o.as_dict().ok()?.get(b"FontFile2").ok()?.as_reference().ok()).collect();

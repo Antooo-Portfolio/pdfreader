@@ -145,6 +145,21 @@ pub fn languages() -> Vec<OcrLanguage> {
     }
 }
 
+/// Lisibilité d'une image BGRA : longueurs, au carré, des vrais mots lus (trois lettres au moins). À
+/// l'envers, l'OCR ne lit que des bribes. Zéro si l'OCR n'est pas disponible.
+pub(crate) fn legible(bgra: Vec<u8>, width: u32, height: u32) -> usize {
+    #[cfg(windows)]
+    {
+        let lines = win::recognize(bgra, width, height, None).unwrap_or_default();
+        lines.iter().flatten().filter(|(t, _)| t.chars().count() >= 3 && t.chars().all(char::is_alphabetic)).map(|(t, _)| t.chars().count().pow(2)).sum()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (bgra, width, height);
+        0
+    }
+}
+
 /// Reconnaît le texte d'une page (telle qu'elle s'affiche). `lang` : étiquette d'une langue
 /// installée, ou `None` pour celles du profil Windows.
 pub fn recognize_page(page: &PdfPage, lang: Option<&str>) -> Result<Vec<OcrLine>> {

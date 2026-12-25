@@ -14,7 +14,7 @@ use pdfreader_engine as eng;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::protocol::{AnnotOp, Answer, CertOp, Created, DocInfo, DocOp, Envelope, NewContent, OpenResult, OcrOp, PageOp, PageTextOp, Request, SaveResult, SignRequest, StampOp, TextEditOp, OfficeStep, read_frame, write_frame};
+use crate::protocol::{AnnotOp, Answer, CertOp, Created, DocInfo, DocOp, Envelope, NewContent, OpenResult, OcrOp, ScanOp, PageOp, PageTextOp, Request, SaveResult, SignRequest, StampOp, TextEditOp, OfficeStep, read_frame, write_frame};
 
 /// Commentaire créé (s'il y en a un) et liste à jour des commentaires de la page.
 #[derive(Debug, Serialize)]
@@ -50,6 +50,8 @@ struct Entry {
     full_save: bool,
     /// Polices TrueType intégrées pour le texte ajouté dans les pages (une fois chacune).
     fonts: eng::pagetext::FontCache,
+    /// Pages numérisées étudiées, pas encore écrites, et la génération du document qu'elles décrivent.
+    scans: (u32, Vec<eng::scans::ScanFix>),
 }
 
 /// Copie complète du document en mémoire, avec ses signets en attente.
@@ -211,7 +213,7 @@ pub fn main(lib_dir: PathBuf) {
                     let (path, password, generation) = (e.path.clone(), e.password.clone(), e.generation + 1);
                     let fresh = eng::open_typed(pdfium, &path, password.as_deref()).map_err(|e| e.to_string())?;
                     let fingerprint = eng::fingerprint(&path).map_err(|e| e.to_string())?;
-                    let entry = Entry { doc: fresh, mtime: eng::file_mtime(&path), path, password, generation, fingerprint, outline: None, form_scripts: None, undo: Vec::new(), redo: Vec::new(), full_save: false, fonts: Default::default() };
+                    let entry = Entry { doc: fresh, mtime: eng::file_mtime(&path), path, password, generation, fingerprint, outline: None, form_scripts: None, undo: Vec::new(), redo: Vec::new(), full_save: false, fonts: Default::default(), scans: Default::default() };
                     let info = info_of(doc, &entry);
                     docs.insert(doc, entry);
                     Ok(info)
@@ -226,7 +228,7 @@ pub fn main(lib_dir: PathBuf) {
                     // Copie de récupération : empreinte du fichier d'origine s'il existe encore.
                     let fingerprint = eng::fingerprint(&shown).or_else(|_| eng::fingerprint(&path)).map_err(|e| eng::OpenError::Other(e.to_string()))?;
                     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-                    let entry = Entry { doc, mtime: eng::file_mtime(&shown), path: shown, password: password.clone(), generation: generation.max(1), fingerprint, outline: None, form_scripts: None, undo: Vec::new(), redo: Vec::new(), full_save: false, fonts: Default::default() };
+                    let entry = Entry { doc, mtime: eng::file_mtime(&shown), path: shown, password: password.clone(), generation: generation.max(1), fingerprint, outline: None, form_scripts: None, undo: Vec::new(), redo: Vec::new(), full_save: false, fonts: Default::default(), scans: Default::default() };
                     let info = info_of(doc_id, &entry);
                     docs.insert(doc_id, entry);
                     Ok((OpenResult { info, size }, thumbnail))
@@ -278,6 +280,9 @@ pub fn main(lib_dir: PathBuf) {
             }
             Request::Ocr { doc, op } => {
                 out.reply(id, ocr(&mut docs, doc, op));
+            }
+            Request::Scan { doc, op } => {
+                out.reply(id, scan(pdfium, &mut docs, doc, op));
             }
             Request::Redact { doc, areas, fill } => {
                 out.reply(id, redact(pdfium, &mut docs, doc, areas, fill));
@@ -704,7 +709,7 @@ fn save(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, target
     let doc = eng::open_typed(pdfium, &target, password.as_deref()).map_err(|e| e.to_string())?;
     let bytes = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
     let fingerprint = eng::fingerprint(&target).map_err(|e| e.to_string())?;
-    let entry = Entry { doc, path: target.clone(), password, mtime: eng::file_mtime(&target), generation, fingerprint: fingerprint.clone(), outline: None, form_scripts: None, undo: Vec::new(), redo: Vec::new(), full_save: false, fonts: Default::default() };
+    let entry = Entry { doc, path: target.clone(), password, mtime: eng::file_mtime(&target), generation, fingerprint: fingerprint.clone(), outline: None, form_scripts: None, undo: Vec::new(), redo: Vec::new(), full_save: false, fonts: Default::default(), scans: Default::default() };
     docs.insert(id, entry);
     Ok(SaveResult { path: target.display().to_string(), bytes, generation, fingerprint, old_fingerprint })
 }
@@ -878,6 +883,66 @@ fn redact(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, area
     push_undo(e, before);
     e.generation += 1;
     Ok(RedactResult { report, info: info_of(id, e), can_undo: !e.undo.is_empty(), can_redo: !e.redo.is_empty() })
+}
+
+/// Page étudiée (`report`) ; à la fin, document à jour s'il a changé.
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScanResult {
+    report: Option<eng::scans::ScanReport>,
+    info: Option<DocInfo>,
+    can_undo: bool,
+    can_redo: bool,
+}
+
+/// Redresser et nettoyer un scan : les pages sont étudiées une à une, puis écrites ensemble dans une
+/// copie en clair, relue ensuite. Le document ouvert ne change qu'une fois tout réussi.
+fn scan(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, op: ScanOp) -> Result<ScanResult, String> {
+    let e = docs.get_mut(&id).ok_or("document fermé")?;
+    if !eng::permissions(&e.doc).modify {
+        return Err("modify_forbidden".into());
+    }
+    if eng::is_encrypted(&e.doc) {
+        return Err("encrypted".into());
+    }
+    let mut r = ScanResult::default();
+    match op {
+        ScanOp::Page { page, first, options } => {
+            if first {
+                e.scans = (e.generation, Vec::new());
+            }
+            let p = e.doc.pages().get(page).map_err(|err| format!("{err:?}"))?;
+            let fix = eng::scans::study(&p, page, &options).map_err(|err| err.to_string())?;
+            r.report = Some(fix.report);
+            if fix.report.changed() {
+                e.scans.1.push(fix);
+            }
+        }
+        ScanOp::Finish => {
+            let (generation, fixes) = std::mem::take(&mut e.scans);
+            if generation != e.generation {
+                return Err("document_changed".into());
+            }
+            if !fixes.is_empty() {
+                let before = page_state(e);
+                let bytes = match &before {
+                    Some(s) => std::borrow::Cow::Borrowed(&s.bytes),
+                    None => std::borrow::Cow::Owned(e.doc.save_to_bytes().map_err(|err| format!("{err:?}"))?),
+                };
+                let out = eng::scans::apply(pdfium, &bytes, fixes).map_err(|err| err.to_string())?;
+                drop(bytes);
+                e.doc = pdfium.load_pdf_from_byte_vec(out, None).map_err(|err| format!("{err:?}"))?;
+                e.fonts.clear();
+                e.full_save = true;
+                push_undo(e, before);
+                e.generation += 1;
+                r.info = Some(info_of(id, e));
+            }
+        }
+        ScanOp::Cancel => e.scans.1.clear(),
+    }
+    (r.can_undo, r.can_redo) = (!e.undo.is_empty(), !e.redo.is_empty());
+    Ok(r)
 }
 
 /// Lien ajouté, modifié ou supprimé : document à jour.
@@ -1494,6 +1559,7 @@ fn write_and_reopen(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id:
         redo: Vec::new(),
         full_save: false,
         fonts: Default::default(),
+        scans: Default::default(),
     };
     let info = info_of(id, &entry);
     docs.insert(id, entry);

@@ -638,13 +638,14 @@ pub fn purge(plain: &[u8]) -> Result<Vec<u8>> {
         Direct(ObjectId),
         Indirect(ObjectId),
     }
-    let mut users: Vec<(Res, HashSet<Vec<u8>>)> = Vec::new();
-    let names_in = |content: &[u8]| -> Option<HashSet<Vec<u8>>> {
+    let mut users: Vec<(Res, Used)> = Vec::new();
+    let names_in = |content: &[u8]| -> Option<Used> {
         let ops = lopdf::content::Content::decode(content).ok()?;
         let mut set = HashSet::new();
         for op in ops.operations {
+            let cat = category(&op.operator);
             for o in op.operands {
-                collect_names(&o, &mut set);
+                collect_names(&o, cat, &mut set);
             }
         }
         Some(set)
@@ -678,15 +679,15 @@ pub fn purge(plain: &[u8]) -> Result<Vec<u8>> {
         }
     }
     // Dictionnaires partagés : union des noms de tous leurs utilisateurs.
-    let mut shared: HashMap<ObjectId, HashSet<Vec<u8>>> = HashMap::new();
-    let mut direct: Vec<(ObjectId, HashSet<Vec<u8>>)> = Vec::new();
+    let mut shared: HashMap<ObjectId, Used> = HashMap::new();
+    let mut direct: Vec<(ObjectId, Used)> = Vec::new();
     for (res, set) in users {
         match res {
             Res::Indirect(r) => shared.entry(r).or_default().extend(set),
             Res::Direct(owner) => direct.push((owner, set)),
         }
     }
-    let sort = |doc: &Document, mut res: Dictionary, used: &HashSet<Vec<u8>>| {
+    let sort = |doc: &Document, mut res: Dictionary, used: &Used| {
         // Catégorie rangée à part (référence) : copiée, pour être triée aussi.
         for cat in CATEGORIES {
             if let Ok(Object::Reference(r)) = res.get(cat)
@@ -830,13 +831,30 @@ fn drop_orphan_fields(doc: &mut Document, pages: &[ObjectId]) {
     }
 }
 
-fn collect_names(o: &Object, set: &mut HashSet<Vec<u8>>) {
+/// Noms qu'un contenu emploie, avec la catégorie de ressources où chacun est cherché (vide : inconnue,
+/// donc toutes). Une image inutile ne reste pas parce qu'un réglage graphique porte le même nom.
+type Used = HashSet<(&'static [u8], Vec<u8>)>;
+
+fn category(operator: &str) -> &'static [u8] {
+    match operator {
+        "Do" => b"XObject",
+        "Tf" => b"Font",
+        "gs" => b"ExtGState",
+        "scn" | "SCN" => b"Pattern",
+        "sh" => b"Shading",
+        "BMC" | "BDC" | "MP" | "DP" => b"Properties",
+        "cs" | "CS" => b"ColorSpace",
+        _ => b"",
+    }
+}
+
+fn collect_names(o: &Object, cat: &'static [u8], set: &mut Used) {
     match o {
         Object::Name(n) => {
-            set.insert(n.clone());
+            set.insert((cat, n.clone()));
         }
-        Object::Array(a) => a.iter().for_each(|x| collect_names(x, set)),
-        Object::Dictionary(d) => d.iter().for_each(|(_, x)| collect_names(x, set)),
+        Object::Array(a) => a.iter().for_each(|x| collect_names(x, cat, set)),
+        Object::Dictionary(d) => d.iter().for_each(|(_, x)| collect_names(x, cat, set)),
         _ => {}
     }
 }
@@ -844,10 +862,10 @@ fn collect_names(o: &Object, set: &mut HashSet<Vec<u8>>) {
 const CATEGORIES: [&[u8]; 6] = [b"XObject", b"Font", b"ExtGState", b"Pattern", b"Shading", b"Properties"];
 
 /// Retire des catégories de ressources nommées les entrées que le contenu n'emploie pas.
-fn prune_resources(res: &mut Dictionary, used: &HashSet<Vec<u8>>) {
+fn prune_resources(res: &mut Dictionary, used: &Used) {
     for cat in CATEGORIES {
         if let Ok(Object::Dictionary(d)) = res.get_mut(cat) {
-            let gone: Vec<Vec<u8>> = d.iter().map(|(k, _)| k.clone()).filter(|k| !used.contains(k)).collect();
+            let gone: Vec<Vec<u8>> = d.iter().map(|(k, _)| k.clone()).filter(|k| !used.contains(&(cat, k.clone())) && !used.contains(&(b"", k.clone()))).collect();
             for k in gone {
                 d.remove(&k);
             }

@@ -8,10 +8,11 @@ fn page(inherited: bool, by_ref: bool) -> Vec<u8> {
     let mut d = Document::with_version("1.5");
     let pages = d.new_object_id();
     let img = d.add_object(Stream::new(dictionary! {"Type"=>"XObject","Subtype"=>"Image","Width"=>4,"Height"=>1,"ColorSpace"=>"DeviceRGB","BitsPerComponent"=>8}, b"SECRETPIXELS".to_vec()));
-    let c = d.add_object(Stream::new(dictionary! {}, b"q 100 0 0 100 100 600 cm /Im Do Q".to_vec()));
+    let c = d.add_object(Stream::new(dictionary! {}, b"q /Im gs 100 0 0 100 100 600 cm /Im Do Q".to_vec()));
     let mut x = Object::Dictionary(dictionary! {"Im"=>img});
     if by_ref { x = Object::Reference(d.add_object(x)); }
-    let res = dictionary! {"XObject"=>x};
+    // Un réglage graphique du même nom, encore employé, ne la retient pas.
+    let res = dictionary! {"XObject"=>x,"ExtGState"=>dictionary!{"Im"=>dictionary!{"ca"=>1}}};
     let mut pg = dictionary! {"Type"=>"Page","Parent"=>pages,"MediaBox"=>vec![0.into(),0.into(),600.into(),800.into()],"Contents"=>c};
     let mut tree = dictionary! {"Type"=>"Pages","Count"=>1};
     if inherited { tree.set("Resources", res); } else { pg.set("Resources", res); }

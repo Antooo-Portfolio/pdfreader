@@ -33,6 +33,7 @@ mod redact;
 mod redactleak;
 mod replace;
 mod rotation;
+mod scans;
 mod security;
 mod sign;
 mod signatures;
