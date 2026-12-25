@@ -185,8 +185,8 @@ pub enum Request {
     Clean { doc: u32, options: eng::clean::CleanOptions, target: Option<PathBuf> },
     /// Texte des pages (toutes si `pages` est vide) écrit dans un fichier texte UTF-8.
     ExportText { doc: u32, pages: Vec<i32>, target: PathBuf },
-    /// Étape d'un export vers Word (un seul à la fois).
-    ExportWord { doc: u32, step: WordStep },
+    /// Étape d'un export vers Word ou Excel (un seul à la fois).
+    ExportOffice { doc: u32, step: OfficeStep },
     /// Exporte une page en image. `unique` : si le fichier existe, « nom (2).ext »…
     ExportImage { doc: u32, page: i32, options: eng::export::ImageOptions, target: PathBuf, unique: bool },
     /// Tests de bout en bout seulement (PDFREADER_E2E) : arrêt brutal ou blocage du moteur.
@@ -244,7 +244,7 @@ impl Request {
             | Compress { doc, .. }
             | Clean { doc, .. }
             | ExportText { doc, .. }
-            | ExportWord { doc, .. }
+            | ExportOffice { doc, .. }
             | Tile { doc, .. } => Some(*doc),
             TestCrash { doc } | TestHang { doc } => *doc,
             CancelPrint | FindInFile { .. } | Combine { .. } | Create { .. } | Certs { .. } => None,
@@ -285,7 +285,7 @@ impl Request {
             | Compress { .. }
             | Clean { .. }
             | ExportText { .. }
-            | ExportWord { .. }
+            | ExportOffice { .. }
             | Combine { .. }
             | Create { .. } => 600,
             _ => 30,
@@ -310,12 +310,13 @@ pub struct Created {
     pub missing: usize,
 }
 
-/// Export vers Word, page par page : l'interface suit l'avancement et peut arrêter entre deux pages.
+/// Export vers Word ou Excel, page par page : l'interface suit l'avancement et peut arrêter entre deux pages.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
-pub enum WordStep {
+pub enum OfficeStep {
     /// Prépare une copie du document ; refuse tout de suite un fichier de sortie déjà ouvert ailleurs.
-    Start { target: PathBuf },
+    /// `sheets` : classeur Excel, rangé ainsi ; absent, document Word.
+    Start { target: PathBuf, sheets: Option<pdfreader_engine::xlsx::SheetOptions> },
     Page { page: i32 },
     /// Écrit le fichier et rend le bilan.
     Finish,

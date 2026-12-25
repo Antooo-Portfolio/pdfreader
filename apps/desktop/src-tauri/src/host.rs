@@ -14,7 +14,7 @@ use pdfreader_engine as eng;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::protocol::{AnnotOp, Answer, CertOp, Created, DocInfo, DocOp, Envelope, NewContent, OpenResult, OcrOp, PageOp, PageTextOp, Request, SaveResult, SignRequest, StampOp, TextEditOp, WordStep, read_frame, write_frame};
+use crate::protocol::{AnnotOp, Answer, CertOp, Created, DocInfo, DocOp, Envelope, NewContent, OpenResult, OcrOp, PageOp, PageTextOp, Request, SaveResult, SignRequest, StampOp, TextEditOp, OfficeStep, read_frame, write_frame};
 
 /// Commentaire créé (s'il y en a un) et liste à jour des commentaires de la page.
 #[derive(Debug, Serialize)]
@@ -87,12 +87,13 @@ struct ActivePrint {
 
 /// Export vers Word en cours : copie du document (champs fondus dans les pages, calques masqués retirés)
 /// et ce qui en a déjà été lu.
-struct WordJob {
+struct OfficeJob {
     doc: u32,
     copy: PdfDocument<'static>,
     export: eng::word::Export,
     title: String,
     target: PathBuf,
+    sheets: Option<eng::xlsx::SheetOptions>,
 }
 
 /// Sortie vers l'application. Une écriture qui échoue veut dire que l'application est partie :
@@ -152,7 +153,7 @@ pub fn main(lib_dir: PathBuf) {
     };
     let mut docs: HashMap<u32, Entry> = HashMap::new();
     let mut printing: Option<ActivePrint> = None;
-    let mut word: Option<WordJob> = None;
+    let mut export: Option<OfficeJob> = None;
     let mut finding: Option<(PathBuf, PdfDocument)> = None;
 
     loop {
@@ -366,8 +367,8 @@ pub fn main(lib_dir: PathBuf) {
                 });
                 out.reply(id, r);
             }
-            Request::ExportWord { doc, step } => {
-                out.reply(id, word_step(pdfium, &docs, &mut word, doc, step));
+            Request::ExportOffice { doc, step } => {
+                out.reply(id, office_step(pdfium, &docs, &mut export, doc, step));
             }
             Request::Protect { doc, protection, target } => {
                 out.reply(id, protect_doc(pdfium, &mut docs, doc, protection, target));
@@ -469,7 +470,7 @@ pub fn main(lib_dir: PathBuf) {
             }
             Request::Close { doc } => {
                 docs.remove(&doc);
-                word = word.filter(|j| j.doc != doc);
+                export = export.filter(|j| j.doc != doc);
                 if printing.as_ref().is_some_and(|p| p.doc == doc) {
                     printing.as_mut().unwrap().cancelled = true;
                 }
@@ -594,12 +595,12 @@ fn start_print(docs: &HashMap<u32, Entry>, doc: u32, opts: eng::print_win::Print
     Ok((job, perms.print_high_quality))
 }
 
-/// Une étape de l'export vers Word ; le bilan à la fin, rien avant.
-fn word_step(pdfium: &'static Pdfium, docs: &HashMap<u32, Entry>, word: &mut Option<WordJob>, doc: u32, step: WordStep) -> Result<Option<eng::word::Report>, String> {
+/// Une étape de l'export vers Word ou Excel ; le bilan à la fin, rien avant.
+fn office_step(pdfium: &'static Pdfium, docs: &HashMap<u32, Entry>, current: &mut Option<OfficeJob>, doc: u32, step: OfficeStep) -> Result<Option<eng::word::Report>, String> {
     let locked = |m: String| if m.contains("os error 32") || m.contains("os error 5") { "file_locked".to_string() } else { m };
     match step {
-        WordStep::Start { target } => {
-            *word = None;
+        OfficeStep::Start { target, sheets } => {
+            *current = None;
             let e = get(docs, doc)?;
             // Le contenu exporté est une copie : refusé si l'auteur interdit la copie.
             if !eng::permissions(&e.doc).copy {
@@ -616,21 +617,25 @@ fn word_step(pdfium: &'static Pdfium, docs: &HashMap<u32, Entry>, word: &mut Opt
             let plain = eng::word::visible(pdfium, plain).map_err(|e| e.to_string())?;
             let copy = pdfium.load_pdf_from_byte_vec(plain, None).map_err(|e| format!("{e:?}"))?;
             let title = e.path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            *word = Some(WordJob { doc, copy, export: eng::word::Export::new(), title, target });
+            *current = Some(OfficeJob { doc, copy, export: eng::word::Export::new(), title, target, sheets });
             Ok(None)
         }
-        WordStep::Page { page } => {
+        OfficeStep::Page { page } => {
             // Absent si le moteur a redémarré entre-temps.
-            let job = word.as_mut().filter(|j| j.doc == doc).ok_or("export_lost")?;
+            let job = current.as_mut().filter(|j| j.doc == doc).ok_or("export_lost")?;
             eng::word::flatten(&job.copy, page).and_then(|_| job.export.page(&job.copy, page)).map_err(|e| e.to_string())?;
             Ok(None)
         }
-        WordStep::Finish => {
-            let job = word.take().filter(|j| j.doc == doc).ok_or("export_lost")?;
-            job.export.finish(&job.title, &job.target).map(Some).map_err(|e| locked(format!("{e:#}")))
+        OfficeStep::Finish => {
+            let job = current.take().filter(|j| j.doc == doc).ok_or("export_lost")?;
+            let made = match &job.sheets {
+                Some(o) => job.export.finish_sheets(&job.title, &job.target, o),
+                None => job.export.finish(&job.title, &job.target),
+            };
+            made.map(Some).map_err(|e| locked(format!("{e:#}")))
         }
-        WordStep::Cancel => {
-            *word = None;
+        OfficeStep::Cancel => {
+            *current = None;
             Ok(None)
         }
     }

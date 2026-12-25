@@ -13,7 +13,7 @@ use pdfreader_engine::word::{Export, Report, flatten, visible};
 
 /// Pages de 600 × 800 avec ces contenus. F1 : Helvetica ; F2 : Helvetica gras ; F3 : hébreu (les lettres
 /// a à z valent alef et la suite) ; Im : image grise.
-fn pdf(contents: &[&str]) -> Vec<u8> {
+pub fn pdf(contents: &[&str]) -> Vec<u8> {
     let mut d = Document::with_version("1.5");
     let pages = d.new_object_id();
     let mut font = |name: &str| d.add_object(dictionary! {"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>name,"Encoding"=>"WinAnsiEncoding"});
@@ -39,12 +39,12 @@ fn pdf(contents: &[&str]) -> Vec<u8> {
     bytes
 }
 
-fn at(font: &str, size: f32, x: f32, y: f32, text: &str) -> String {
+pub fn at(font: &str, size: f32, x: f32, y: f32, text: &str) -> String {
     format!("BT /{font} {size} Tf {x} {y} Td ({text}) Tj ET\n")
 }
 
 /// Fichiers contenus dans un .docx, d'après sa table finale.
-fn unzip(z: &[u8]) -> BTreeMap<String, Vec<u8>> {
+pub fn unzip(z: &[u8]) -> BTreeMap<String, Vec<u8>> {
     let u16_at = |i: usize| usize::from(u16::from_le_bytes([z[i], z[i + 1]]));
     let u32_at = |i: usize| u32::from_le_bytes(z[i..i + 4].try_into().unwrap()) as usize;
     let end = (0..z.len() - 21).rev().find(|i| z[*i..].starts_with(b"PK\x05\x06")).expect("fin d'archive");
@@ -73,7 +73,7 @@ fn unzip(z: &[u8]) -> BTreeMap<String, Vec<u8>> {
 }
 
 /// Chaque balise ouverte est fermée, dans l'ordre ; pas de « & » isolé.
-fn well_formed(name: &str, xml: &str) {
+pub fn well_formed(name: &str, xml: &str) {
     let mut open: Vec<&str> = Vec::new();
     let mut rest = xml;
     while let Some(i) = rest.find('<') {
@@ -157,7 +157,7 @@ fn export(pdfium: &Pdfium, bytes: Vec<u8>, name: &str) -> Doc {
     Doc { report, files, body }
 }
 
-fn fixture(name: &str) -> Vec<u8> {
+pub fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data").join(name)).unwrap()
 }
 

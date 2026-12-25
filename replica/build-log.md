@@ -1849,3 +1849,33 @@ en place ensuite.
 Publiée le 2026-12-25 (Release v0.19.0) : quatre fichiers identiques en ligne, flux de mise à jour correct, y
 compris à l'ancienne adresse, site à jour en français et en anglais. Vraie mise à jour 0.18.0 → 0.19.0 faite depuis
 l'application : installée, puis relancée.
+
+## Phase 2 — exporter vers Excel (2026-12-25)
+
+Branche locale `phase2-excel`. Bouton « Exporter vers Excel » (barre d'outils, et pages choisies dans « Organiser les
+pages »). La lecture des pages est celle de l'export vers Word ; `xlsx.rs` écrit le classeur, sans Excel ni bibliothèque.
+
+- **Feuilles** : une par tableau (par défaut), une par page, ou une seule. Sans tableau trouvé, une par page, et un message.
+- **Tableaux** : cases réunies, bordures, fonds, polices, largeurs. Un tableau coupé par un saut de page n'en fait qu'un,
+  sans ses titres répétés. Sans filets entre les rangées, une colonne de nombres dit où chacune commence.
+- **Nombres et dates** : vraies valeurs, avec un format qui les montre comme dans le PDF (`1 249,00 €`, `(6) %`). Virgule ou
+  point décimal déduit du document, ou choisi. Dans le doute, le texte reste : `00087`, téléphone, date ambiguë.
+  Un texte qui commence par `=` n'est jamais une formule.
+- **Pages sans texte** : aucun fichier écrit, « Reconnaître le texte » proposé.
+- **Limites** : images et formules non reprises ; un graphique peut être pris pour un tableau ; un libellé sur plusieurs
+  lignes, dans un tableau sans filets, peut donner plusieurs rangées.
+
+Les étapes, la fenêtre et les noms de l'export vers Word servent maintenant aux deux (`OfficeStep`,
+`ExportOfficeDialog`). PDF d'essai : `tests/data/tableaux.pdf`.
+
+Tests : `xlsx::tests` (nombres, dates, habitudes du document, rangées), `tests/xlsx.rs` (classeur relu case par case) ;
+scénario `--stage excel`. Une quinzaine de classeurs, dont ceux de rapports à tableaux complexes, ouverts dans Excel 16
+sans réparation ni « #### », et relus avec openpyxl.
+Vérification complète verte au troisième passage (une remarque de style, puis le défaut ci-dessous) : 166 tests, scénario de
+39 parties trois fois ; captures de la fenêtre et des messages relues.
+
+**Défaut d'impression vu une fois, non expliqué** : pendant un contrôle complet, une page verte est sortie noire dans
+« Microsoft Print to PDF », en impression « en image » (celle des documents dont l'auteur interdit la haute qualité). Le
+test repassé une quarantaine de fois, puis 210 impressions ciblées sous charge, ne l'ont pas reproduit. Précautions
+prises : l'image n'est libérée qu'une fois lue par Windows, et un refus de l'imprimante est signalé au lieu d'être
+ignoré. Le test dit maintenant de quel mode il s'agit.

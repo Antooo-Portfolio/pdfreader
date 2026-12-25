@@ -103,6 +103,7 @@ export const tauriEngine: EngineClient = {
   pickSavePath: (defaultPath) => save({ defaultPath, filters: [{ name: t("Document PDF"), extensions: ["pdf"] }] }),
   pickTextPath: (defaultPath) => save({ defaultPath, filters: [{ name: t("Texte"), extensions: ["txt"] }] }),
   pickWordPath: (defaultPath) => save({ defaultPath, filters: [{ name: t("Document Word"), extensions: ["docx"] }] }),
+  pickExcelPath: (defaultPath) => save({ defaultPath, filters: [{ name: t("Classeur Excel"), extensions: ["xlsx"] }] }),
   async pickFolder() {
     const r = await open({ multiple: false, directory: true });
     return Array.isArray(r) ? (r[0] ?? null) : r;
@@ -127,8 +128,8 @@ export const tauriEngine: EngineClient = {
   editLink: (doc, op) => invoke("doc_edit_link", { doc, op }),
   clean: (doc, options, path) => invoke("doc_clean", { doc, options, path }),
   exportText: (doc, pages, path) => invoke("doc_export_text", { doc, pages, path }),
-  exportWord: (doc, step) => invoke("doc_export_word", { doc, step }),
-  openWord: (path) => invoke("open_word", { path }),
+  exportOffice: (doc, step) => invoke("doc_export_office", { doc, step }),
+  openExported: (path) => invoke("open_exported", { path }),
   textEdit: (doc, page, op) => invoke("doc_text_edit", { doc, page, op }),
   extractPages: (doc, pages, path) => invoke<number>("doc_extract_pages", { doc, pages, path }),
   splitPages: (doc, perFile, folder) => invoke<string[]>("doc_split_pages", { doc, perFile, folder }),

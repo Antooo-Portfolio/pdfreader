@@ -1,5 +1,5 @@
 import type { AppActions } from "./App";
-import { type Annot, type DocInfo, type EngineClient, type EngineRestart, isOpenError, type PageOp, type WordReport } from "./engine";
+import { type Annot, type DocInfo, type EngineClient, type EngineRestart, isOpenError, type PageOp, type OfficeReport } from "./engine";
 import { parseRange, subset } from "./prefs";
 import { bestGrid, bookletPages } from "./printLayout";
 import { matcher } from "./SearchPanel";
@@ -90,6 +90,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2paragraph = await runPhase2Paragraph(engine, actions, path);
     steps.phase2reading = await runPhase2Reading(engine, actions, path);
     steps.phase2word = await runPhase2Word(engine, actions, path);
+    steps.phase2excel = await runPhase2Excel(engine, actions, path);
     steps.phase2links = await runPhase2Links(engine, actions, path);
     steps.phase2pageimages = await runPhase2PageImages(engine, actions, path);
     steps.phase2forms = await runPhase2Forms(engine, actions, path);
@@ -138,6 +139,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2replace as { ok: boolean }).ok &&
       (steps.phase2paragraph as { ok: boolean }).ok &&
       (steps.phase2word as { ok: boolean }).ok &&
+      (steps.phase2excel as { ok: boolean }).ok &&
       (steps.phase2crop as { ok: boolean }).ok &&
       (steps.phase2labels as { ok: boolean }).ok &&
       (steps.phase2print as { ok: boolean }).ok &&
@@ -2061,16 +2063,16 @@ async function runPhase2Word(engine: EngineClient, actions: AppActions, path: st
   const dir = dirOf(path);
   const visible = <T extends Element>(sel: string) => Array.from(document.querySelectorAll<T>(sel)).filter((el) => !el.closest("[hidden]") && !el.closest(".hidden"));
   const toasts = () => document.querySelector('[aria-label="Notifications"]')?.textContent ?? "";
-  const dialog = () => document.querySelector<HTMLElement>("[data-export-word]")?.closest<HTMLElement>('[role="dialog"]') ?? null;
+  const dialog = () => document.querySelector<HTMLElement>("[data-export-office=word]")?.closest<HTMLElement>('[role="dialog"]') ?? null;
   const button = (name: string) => Array.from(dialog()?.querySelectorAll<HTMLButtonElement>("button") ?? []).find((b) => b.textContent?.trim() === name);
-  const { exportWord, pickWordPath } = engine;
+  const { exportOffice, pickWordPath } = engine;
   let target = "";
   let calls: string[] = [];
-  let report: WordReport | null = null;
+  let report: OfficeReport | null = null;
   let onStep: (kind: string) => void = () => {};
   engine.pickWordPath = async () => target;
-  engine.exportWord = async (doc, step) => {
-    const out = await exportWord(doc, step);
+  engine.exportOffice = async (doc, step) => {
+    const out = await exportOffice(doc, step);
     calls.push(step.kind);
     if (out) report = out;
     onStep(step.kind);
@@ -2094,7 +2096,7 @@ async function runPhase2Word(engine: EngineClient, actions: AppActions, path: st
     r.choices = dialog()?.querySelectorAll('input[type="radio"]').length;
     (await waitFor(() => button("Exporter…"), 3000)).click();
     const said = await until(async () => (toasts().includes("Document Word enregistré : « balise.docx »") ? true : null), 15000);
-    const first = report as WordReport | null;
+    const first = report as OfficeReport | null;
     r.tagged = { calls, report: first, said };
     checks.exported = !!said && !dialog() && calls.join() === "start,page,finish" && first?.pages === 1 && first.tables === 1 && first.chars > 300 && first.bytes > 2000 && r.choices === 3;
     checks.open = toasts().includes("Ouvrir");
@@ -2111,7 +2113,7 @@ async function runPhase2Word(engine: EngineClient, actions: AppActions, path: st
     const stopped = await until(async () => (toasts().includes("aucun fichier n'a été écrit") ? true : null), 15000);
     onStep = () => {};
     // Un fichier jamais écrit ne s'ouvre pas.
-    const unknown = await engine.openWord(target).then(() => "ouvert", (e) => String(e));
+    const unknown = await engine.openExported(target).then(() => "ouvert", (e) => String(e));
     r.stopped = { calls, stopped, unknown };
     checks.stopped = !!stopped && calls.at(-1) === "cancel" && !calls.includes("finish") && calls.length < 11 && unknown.includes("inconnu");
 
@@ -2124,7 +2126,7 @@ async function runPhase2Word(engine: EngineClient, actions: AppActions, path: st
     setNativeValue(await waitFor(() => dialog()?.querySelector<HTMLInputElement>('input[aria-label="Pages à exporter"]'), 3000), "2-4");
     (await waitFor(() => Array.from(dialog()?.querySelectorAll<HTMLButtonElement>("button") ?? []).find((b) => b.textContent?.trim() === "Exporter…" && !b.disabled), 3000)).click();
     await until(async () => (report ? true : null), 15000);
-    const some = report as WordReport | null;
+    const some = report as OfficeReport | null;
     r.some = { calls, report: some };
     checks.some = some?.pages === 3 && some.chars > 3000;
     await until(async () => (dialog() ? null : true), 4000);
@@ -2136,7 +2138,7 @@ async function runPhase2Word(engine: EngineClient, actions: AppActions, path: st
     (await waitFor(() => button("Exporter…"), 3000)).click();
     const image = await until(async () => (toasts().includes("ses pages sont des images") ? true : null), 20000);
     r.scan = { report, image };
-    checks.scan = !!image && (report as WordReport | null)?.scanned === 1;
+    checks.scan = !!image && (report as OfficeReport | null)?.scanned === 1;
     await actions.closeDoc(scan.id);
 
     step = "copie interdite";
@@ -2144,15 +2146,124 @@ async function runPhase2Word(engine: EngineClient, actions: AppActions, path: st
     if (!locked) throw new Error("document protégé non ouvert");
     await waitFor(() => (actions.activeId() === locked.id ? true : null), 4000);
     const off = await until(async () => (visible<HTMLButtonElement>('button[aria-label="Export vers Word désactivé par l\'auteur"]')[0]?.disabled ? true : null), 4000);
-    const refused = await exportWord(locked.id, { kind: "start", target: dir + "fuite.docx" }).then(() => "accepté", (e) => String(e));
-    const wrong = await exportWord(locked.id, { kind: "start", target: dir + "fuite.exe" }).then(() => "accepté", (e) => String(e));
+    const refused = await exportOffice(locked.id, { kind: "start", target: dir + "fuite.docx" }).then(() => "accepté", (e) => String(e));
+    const wrong = await exportOffice(locked.id, { kind: "start", target: dir + "fuite.exe" }).then(() => "accepté", (e) => String(e));
     await actions.closeDoc(locked.id);
     r.refused = { off, refused, wrong };
     checks.refused = !!off && refused.includes("copy_forbidden") && wrong.includes("fichier Word attendu");
   } catch (err) {
     r.error = `${step} : ${String(err)}`;
   } finally {
-    Object.assign(engine, { exportWord, pickWordPath });
+    Object.assign(engine, { exportOffice, pickWordPath });
+  }
+  r.checks = checks;
+  r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length === 6;
+  return r;
+}
+
+/** Phase 2, « Exporter vers Excel » : une feuille par tableau, tout sur une feuille avec les nombres
+ *  laissés en texte, document sans tableau, page numérisée, refus. */
+async function runPhase2Excel(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  const visible = <T extends Element>(sel: string) => Array.from(document.querySelectorAll<T>(sel)).filter((el) => !el.closest("[hidden]") && !el.closest(".hidden"));
+  const toasts = () => document.querySelector('[aria-label="Notifications"]')?.textContent ?? "";
+  const dialog = () => document.querySelector<HTMLElement>("[data-export-office=excel]")?.closest<HTMLElement>('[role="dialog"]') ?? null;
+  const radio = (label: string) => Array.from(dialog()?.querySelectorAll<HTMLElement>("label") ?? []).find((l) => l.textContent?.includes(label))?.querySelector<HTMLInputElement>('input[type="radio"]') ?? null;
+  const { exportOffice, pickExcelPath } = engine;
+  let target = "";
+  let asked = "";
+  let report: OfficeReport | null = null;
+  let sheets: unknown = null;
+  engine.pickExcelPath = async (p) => {
+    asked = p;
+    return target;
+  };
+  engine.exportOffice = async (doc, step) => {
+    if (step.kind === "start") sheets = step.sheets;
+    const out = await exportOffice(doc, step);
+    if (out) report = out;
+    return out;
+  };
+  /** Ouvre la fenêtre d'export du document affiché. */
+  const show = async (name: string) => {
+    (await waitFor(() => visible<HTMLButtonElement>('button[aria-label="Exporter vers Excel"]').find((b) => !b.disabled), 6000)).click();
+    await waitFor(dialog, 4000);
+    target = dir + name;
+    report = null;
+    await sleep(100 + pauseMs);
+  };
+  const open = async (name: string) => {
+    const doc = await actions.openPath(dir + name);
+    if (!doc) throw new Error(name + " introuvable");
+    await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
+    return doc;
+  };
+  const go = async (said: string) => {
+    (await waitFor(() => Array.from(dialog()?.querySelectorAll<HTMLButtonElement>("button") ?? []).find((b) => b.textContent?.trim() === "Exporter…" && !b.disabled), 3000)).click();
+    const ok = await until(async () => (toasts().includes(said) && !dialog() ? true : null), 20000);
+    await sleep(pauseMs);
+    return !!ok;
+  };
+  let step = "une feuille par tableau";
+  try {
+    const doc = await open("tableaux.pdf");
+    await show("tableaux.xlsx");
+    const said = await go("Classeur Excel enregistré : « tableaux.xlsx » (tableaux : 2, feuilles : 2).");
+    const first = report as OfficeReport | null;
+    r.tables = { said, asked, sheets, report: first };
+    checks.tables = said && asked.endsWith("tableaux.xlsx") && first?.pages === 3 && first.tables === 2 && first.numbers === 169 && first.byTable && first.bytes > 3000;
+    checks.open = toasts().includes("Ouvrir");
+
+    step = "tout sur une feuille, en texte";
+    await show("tout.xlsx");
+    (await waitFor(() => radio("Une seule pour tout"), 3000)).click();
+    const list = await waitFor(() => dialog()?.querySelector<HTMLSelectElement>("select"), 3000);
+    list.value = "text";
+    list.dispatchEvent(new Event("change", { bubbles: true }));
+    await sleep(100 + pauseMs);
+    const whole = await go("« tout.xlsx » (tableaux : 2, feuilles : 1).");
+    const all = report as OfficeReport | null;
+    r.whole = { whole, sheets, report: all };
+    checks.whole = whole && all?.numbers === 0 && all.sheets === 1 && all.chars > (first?.chars ?? 0);
+
+    step = "refus d'un autre type de fichier";
+    const bad = { layout: "table", numbers: "auto", dayFirst: true, tableName: "T", pageName: "P" } as const;
+    const wrong = await exportOffice(doc.id, { kind: "start", target: dir + "fuite.docx", sheets: bad }).then(() => "accepté", (e) => String(e));
+    await actions.closeDoc(doc.id);
+    await sleep(200);
+
+    step = "sans tableau";
+    const text = await open("paragraphes.pdf");
+    await show("paragraphes.xlsx");
+    checks.noTable = (await go("Aucun tableau trouvé : « paragraphes.xlsx »")) && (report as OfficeReport | null)?.byTable === false;
+    await actions.closeDoc(text.id);
+    await sleep(200);
+
+    step = "page numérisée";
+    const scan = await open("06-scan-sans-texte.pdf");
+    await show("scan.xlsx");
+    const none = await go("Aucun texte à exporter");
+    const unknown = await engine.openExported(target).then(() => "ouvert", (e) => String(e));
+    r.scan = { none, unknown };
+    checks.scan = none && !report && unknown.includes("inconnu");
+    await actions.closeDoc(scan.id);
+    await sleep(200);
+
+    step = "copie interdite";
+    const locked = await actions.openPath(dir + "09-chiffre-aes256.pdf", "test1234");
+    if (!locked) throw new Error("document protégé non ouvert");
+    await waitFor(() => (actions.activeId() === locked.id ? true : null), 4000);
+    const off = await until(async () => (visible<HTMLButtonElement>('button[aria-label="Export vers Excel désactivé par l\'auteur"]')[0]?.disabled ? true : null), 4000);
+    const refused = await exportOffice(locked.id, { kind: "start", target: dir + "fuite.xlsx", sheets: bad }).then(() => "accepté", (e) => String(e));
+    await actions.closeDoc(locked.id);
+    r.refused = { off, refused, wrong };
+    checks.refused = !!off && refused.includes("copy_forbidden") && wrong.includes("classeur Excel attendu");
+  } catch (err) {
+    r.error = `${step} : ${String(err)}`;
+  } finally {
+    Object.assign(engine, { exportOffice, pickExcelPath });
   }
   r.checks = checks;
   r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length === 6;
@@ -2193,6 +2304,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.word = await runPhase2Word(engine, actions, path, await engine.e2ePause());
       r.ok = (r.word as { ok: boolean }).ok;
+    } else if (stage === "excel") {
+      // Seulement l'export vers Excel.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.excel = await runPhase2Excel(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.excel as { ok: boolean }).ok;
     } else if (stage === "rogner") {
       // Seulement le rognage des pages.
       const path = first?.path;
