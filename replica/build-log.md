@@ -1913,3 +1913,14 @@ Vérification complète verte : 173 tests, scénario de 40 parties trois fois ; 
 
 **Plantage trouvé par le test d'une page très dense, corrigé avant toute publication** : deux tris « à peu près à la même
 hauteur » se contredisaient, ce que Rust refuse par un arrêt. Ils passent maintenant par `by_rows`.
+
+## Version 0.20.0 — préparation (2026-12-25)
+
+Branche `release-0.20.0` : version, notes, site (fr, en). Contenu : export vers Excel, export vers PowerPoint,
+améliorations de l'export vers Word. À fusionner dans `main` seulement après la publication de la Release (le site
+cite les nouveautés).
+
+Vérifié sur les setups construits : signature de mise à jour valide, latest.json correct, aucun nom dans
+l'exécutable, mise à niveau 0.19.0 → 0.20.0 (données et lecteur par défaut inchangés), scénario complet trois
+fois sur la version installée et une fois sur le programme du setup hors ligne. La 0.19.0 officielle est remise
+en place ensuite.
