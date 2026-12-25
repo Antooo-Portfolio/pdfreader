@@ -95,6 +95,8 @@ pub(crate) struct Para {
     pub base: f32,
     pub pitch: f32,
     pub lines: usize,
+    /// Ligne de base et texte de chaque ligne, s'il y en a plusieurs.
+    pub rows: Vec<(f32, String)>,
     pub tabs: Vec<(f32, Stop)>,
     pub marker: Option<Marker>,
     /// Trait sous le paragraphe : distance au texte, épaisseur, couleur.
@@ -194,6 +196,10 @@ pub struct Report {
     /// Pages faites d'une image, sans texte reconnu.
     pub scanned: usize,
     pub bytes: u64,
+    /// Classeur : feuilles, nombres et dates reconnus, et s'il a bien une feuille par tableau.
+    pub sheets: usize,
+    pub numbers: usize,
+    pub by_table: bool,
 }
 
 /// Export en cours : les pages lues une à une, puis le fichier.
@@ -1670,6 +1676,7 @@ impl Export {
                 base,
                 pitch: if b.rows.len() > 1 { b.leading } else { 0.0 },
                 lines: b.rows.len(),
+                rows: if b.rows.len() > 1 && !rtl { b.rows.iter().map(|r| (ph - r.y, letters(&objs, std::slice::from_ref(r)).iter().map(|l| l.c).collect())).collect() } else { Vec::new() },
                 tabs: Vec::new(),
                 marker: None,
                 rule: None,
@@ -1682,7 +1689,7 @@ impl Export {
                     p.marker = Some(Marker { runs: merged(m), x });
                     p.ink.x0 = x;
                 } else {
-                    out.push(Para { runs: merged(m), align: Align::Left, left: x, right, indent: 0.0, base: y, pitch: 0.0, lines: 1, tabs: Vec::new(), marker: None, rule: None, rtl: false, end: x + 5.0, ink: R { x0: x, y0: y - 5.0, x1: x + 5.0, y1: y } });
+                    out.push(Para { runs: merged(m), align: Align::Left, left: x, right, indent: 0.0, base: y, pitch: 0.0, lines: 1, rows: Vec::new(), tabs: Vec::new(), marker: None, rule: None, rtl: false, end: x + 5.0, ink: R { x0: x, y0: y - 5.0, x1: x + 5.0, y1: y } });
                 }
             } else if let Some(k) = text.iter().position(|t| space(t.0)).filter(|k| bullet(&plain.chars().take(*k).collect::<String>()) && text[k + 1..].iter().any(|t| t.0.is_alphabetic())) {
                 // Puce et texte dans le même morceau.
@@ -1788,6 +1795,10 @@ impl Export {
             let ends_here = |x: &Para| x.lines > 1 && x.tabs.is_empty() && (x.base + x.pitch * (x.lines - 1) as f32 - base).abs() < first.size * 0.15 && ink.x0 > x.end && ink.x0 - x.end < first.size * 4.0;
             if p.lines == 1 && p.tabs.is_empty() && p.marker.is_none() && let Some(x) = out.last_mut().filter(|x| ends_here(x)) {
                 x.runs.last_mut().unwrap().text.push(' ');
+                if let Some(l) = x.rows.last_mut() {
+                    l.1.push(' ');
+                    l.1.extend(p.runs.iter().map(|r| r.text.as_str()));
+                }
                 x.runs.append(&mut p.runs);
                 (x.end, x.ink) = (ink.x1, union(&x.ink, &ink));
                 continue;
@@ -1821,7 +1832,7 @@ impl Export {
             out.push(p);
         }
         if let Some((m, x, y)) = marker {
-            out.push(Para { runs: merged(m), align: Align::Left, left: x, right, indent: 0.0, base: y, pitch: 0.0, lines: 1, tabs: Vec::new(), marker: None, rule: None, rtl: false, end: x + 5.0, ink: R { x0: x, y0: y - 5.0, x1: x + 5.0, y1: y } });
+            out.push(Para { runs: merged(m), align: Align::Left, left: x, right, indent: 0.0, base: y, pitch: 0.0, lines: 1, rows: Vec::new(), tabs: Vec::new(), marker: None, rule: None, rtl: false, end: x + 5.0, ink: R { x0: x, y0: y - 5.0, x1: x + 5.0, y1: y } });
         }
         agree(&mut out, (left, right));
         out.into_iter().map(Item::Para).collect()

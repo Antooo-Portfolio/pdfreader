@@ -19,8 +19,8 @@ use crate::paragraph::Align;
 use crate::word::{Band, Border, Cell, Export, Item, Marker, Page, Para, Picture, Run, Stop, Stroke, Style, Table, Target};
 
 const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture""#;
-const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
-const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+pub(crate) const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
+pub(crate) const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 /// Place laissée en bas de page : une police un peu plus haute n'y fait pas naître une page de plus.
 const SLACK: f32 = 30.0;
 
@@ -34,7 +34,7 @@ fn emu(v: f32) -> i64 {
     (f64::from(v) * 12700.0).round() as i64
 }
 
-fn escape(s: &str) -> String {
+pub(crate) fn escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -55,14 +55,14 @@ fn hashed(b: &[u8]) -> String {
     Sha256::digest(b).iter().take(10).map(|b| format!("{b:02x}")).collect()
 }
 
-fn hex(c: [u8; 3]) -> String {
+pub(crate) fn hex(c: [u8; 3]) -> String {
     format!("{:02X}{:02X}{:02X}", c[0], c[1], c[2])
 }
 
 /* ---------------------------------------------------------------- archive */
 
 /// Archive ZIP minimale (sans dates, pour que deux exports identiques le soient octet par octet).
-fn zipped(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
+pub(crate) fn zipped(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     let mut index = Vec::new();
     for (name, data) in files {
@@ -211,7 +211,7 @@ fn heights(faces: &[Face], runs: &[Run]) -> (f32, f32, bool) {
     (out.0, out.1, low > out.1 * 0.97)
 }
 
-fn plain(runs: &[Run]) -> String {
+pub(crate) fn plain(runs: &[Run]) -> String {
     runs.iter().map(|r| r.text.as_str()).collect()
 }
 
@@ -840,9 +840,9 @@ fn lists(pages: &[Page], map: &mut HashMap<(u32, u32, u32), Role>) -> Vec<List> 
 /* ---------------------------------------------------------------- en-têtes et pieds de page */
 
 #[derive(Default, Clone)]
-struct Edge {
-    items: Vec<Item>,
-    pictures: Vec<Picture>,
+pub(crate) struct Edge {
+    pub items: Vec<Item>,
+    pub pictures: Vec<Picture>,
 }
 
 fn digits_apart(s: &str) -> (String, Vec<String>) {
@@ -868,7 +868,7 @@ fn digits_apart(s: &str) -> (String, Vec<String>) {
 
 /// Sort des pages les textes et images répétés en haut et en bas. Rend, page par page, l'en-tête, le
 /// pied, et le numéro de page qu'ils portent.
-fn edges(pages: &mut [Page]) -> Vec<([Edge; 2], Option<String>)> {
+pub(crate) fn edges(pages: &mut [Page]) -> Vec<([Edge; 2], Option<String>)> {
     let n = pages.len();
     let mut out: Vec<([Edge; 2], Option<String>)> = vec![Default::default(); n];
     if n < 2 {

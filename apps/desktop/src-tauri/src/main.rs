@@ -10,7 +10,7 @@ mod protocol;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use engine::{AnnotOp, CertOp, DocInfo, Engine, NewContent, OcrOp, PageOp, PageTextOp, RedactArea, Request, SaveResult, SignRequest, StampOp, TextEditOp, WordStep};
+use engine::{AnnotOp, CertOp, DocInfo, Engine, NewContent, OcrOp, PageOp, PageTextOp, RedactArea, Request, SaveResult, SignRequest, StampOp, TextEditOp, OfficeStep};
 use pdfreader_engine::OpenError;
 use serde_json::Value;
 use tauri::http::Response;
@@ -843,33 +843,34 @@ async fn doc_export_text(doc: u32, pages: Vec<i32>, path: String, engine: State<
     engine.ask(Request::ExportText { doc, pages, target: PathBuf::from(path) }).await
 }
 
-/// Fichiers Word écrits depuis l'ouverture de l'application : les seuls que « Ouvrir » accepte.
+/// Fichiers Word et Excel écrits depuis l'ouverture de l'application : les seuls que « Ouvrir » accepte.
 #[derive(Default)]
-struct WordFiles {
+struct OfficeFiles {
     current: Mutex<Option<String>>,
     written: Mutex<std::collections::HashSet<String>>,
 }
 
-/// Étape d'un export vers Word ; à la fin, le bilan.
+/// Étape d'un export vers Word ou Excel ; à la fin, le bilan.
 #[tauri::command]
-async fn doc_export_word(doc: u32, step: WordStep, engine: State<'_, Engine>, files: State<'_, WordFiles>) -> Result<Value, String> {
-    if let WordStep::Start { target } = &step {
-        if !target.extension().is_some_and(|e| e.eq_ignore_ascii_case("docx")) {
-            return Err("fichier Word attendu".into());
+async fn doc_export_office(doc: u32, step: OfficeStep, engine: State<'_, Engine>, files: State<'_, OfficeFiles>) -> Result<Value, String> {
+    if let OfficeStep::Start { target, sheets } = &step {
+        let (wanted, refused) = if sheets.is_some() { ("xlsx", "classeur Excel attendu") } else { ("docx", "fichier Word attendu") };
+        if !target.extension().is_some_and(|e| e.eq_ignore_ascii_case(wanted)) {
+            return Err(refused.into());
         }
         *files.current.lock().unwrap() = Some(target.display().to_string());
     }
-    let last = matches!(step, WordStep::Finish);
-    let v = engine.ask(Request::ExportWord { doc, step }).await?;
+    let last = matches!(step, OfficeStep::Finish);
+    let v = engine.ask(Request::ExportOffice { doc, step }).await?;
     if last && let Some(t) = files.current.lock().unwrap().take() {
         files.written.lock().unwrap().insert(t);
     }
     Ok(v)
 }
 
-/// Ouvre un fichier Word que l'application vient d'écrire, dans le programme choisi par Windows.
+/// Ouvre un fichier Word ou Excel que l'application vient d'écrire, dans le programme choisi par Windows.
 #[tauri::command]
-fn open_word(path: String, files: State<'_, WordFiles>) -> Result<(), String> {
+fn open_exported(path: String, files: State<'_, OfficeFiles>) -> Result<(), String> {
     if !files.written.lock().unwrap().contains(&path) {
         return Err("fichier inconnu".into());
     }
@@ -1377,7 +1378,7 @@ fn main() {
             app.manage(db);
             app.manage(DataDir(dir));
             app.manage(PendingUpdate::default());
-            app.manage(WordFiles::default());
+            app.manage(OfficeFiles::default());
             app.manage(ClipboardImage::default());
             app.manage(folder::FolderSearch::new(pdfium_dir(&handle)));
             app.manage(TestClipboard::default());
@@ -1453,8 +1454,8 @@ fn main() {
             doc_compare_look,
             doc_clean,
             doc_export_text,
-            doc_export_word,
-            open_word,
+            doc_export_office,
+            open_exported,
             doc_text_edit,
             doc_extract_pages,
             doc_split_pages,

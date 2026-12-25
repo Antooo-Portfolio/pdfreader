@@ -15,7 +15,7 @@ use pdfium_render::prelude::*;
 use windows::Win32::Foundation::COLORREF;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateDCW, CreatePen, DEVMODE_DUPLEX, DEVMODEW, DIB_RGB_COLORS, DM_COPIES, DM_DUPLEX, DM_IN_BUFFER, DM_ORIENTATION, DM_OUT_BUFFER,
-    DeleteDC, DeleteObject, GetDeviceCaps, GetStockObject, HDC, HOLLOW_BRUSH, HORZRES, IntersectClipRect, LOGPIXELSX, LOGPIXELSY, LineTo, MoveToEx, PHYSICALHEIGHT, PHYSICALOFFSETX,
+    DeleteDC, DeleteObject, GdiFlush, GetDeviceCaps, GetStockObject, HDC, HOLLOW_BRUSH, HORZRES, IntersectClipRect, LOGPIXELSX, LOGPIXELSY, LineTo, MoveToEx, PHYSICALHEIGHT, PHYSICALOFFSETX,
     PHYSICALOFFSETY, PHYSICALWIDTH, PS_SOLID, Rectangle, ResetDCW, RestoreDC, SRCCOPY, SaveDC, SelectObject, StretchDIBits, VERTRES,
 };
 use windows::Win32::Graphics::Printing::{ClosePrinter, DocumentPropertiesW, EnumPrintersW, GetDefaultPrinterW, OpenPrinterW, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_HANDLE, PRINTER_INFO_4W};
@@ -553,8 +553,13 @@ fn draw(b: &dyn PdfiumLibraryBindings, hdc: HDC, copy: &FlatPage, (x, y, w, h): 
             },
             ..Default::default()
         };
-        StretchDIBits(hdc, x, y, w, h, 0, 0, bw, bh, Some(b.FPDFBitmap_GetBuffer(bmp) as *const _), &bmi, DIB_RGB_COLORS, SRCCOPY);
+        let sent = StretchDIBits(hdc, x, y, w, h, 0, 0, bw, bh, Some(b.FPDFBitmap_GetBuffer(bmp) as *const _), &bmi, DIB_RGB_COLORS, SRCCOPY);
+        // L'image n'est libérée qu'une fois lue.
+        let _ = GdiFlush();
         b.FPDFBitmap_Destroy(bmp);
+        if sent == 0 {
+            bail!("image refusée par l'imprimante");
+        }
     }
     Ok(())
 }

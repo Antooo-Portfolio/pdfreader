@@ -39,6 +39,7 @@ mod stamps;
 mod structure;
 mod textedit;
 mod word;
+mod xlsx;
 
 /// Un fichier de test oublié ici ne serait jamais lancé, sans que rien ne le dise.
 #[test]

@@ -260,7 +260,7 @@ fn several_pages_per_sheet_booklet_and_poster() {
         assert_eq!(s.len(), 2);
         assert!(s[0].h > s[0].w);
         let seen: String = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75), (0.5, 0.5)].iter().map(|(x, y)| at(&s[0], *x, *y)).collect();
-        assert_eq!(seen, "rvbn.", "ordre des cases, blanc entre elles");
+        assert_eq!(seen, "rvbn.", "ordre des cases, blanc entre elles (vectoriel : {vector})");
         assert_eq!((at(&s[1], 0.25, 0.25), at(&s[1], 0.75, 0.25)), ('r', '.'));
     }
 
