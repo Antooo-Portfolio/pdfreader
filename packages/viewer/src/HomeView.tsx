@@ -1,6 +1,6 @@
 import { t, Button, Checkbox, Dialog, GridList, GridListItem, IconButton, isModalOpen, Kbd, EmptyState, Menu, MenuItem, MenuTrigger, Select, ToolButton, ToolGroup, SearchField, Spinner, locale, useToast } from "@pdfreader/ui";
 import { clsx } from "clsx";
-import { ArrowDown, ArrowUp, ChevronDown, ClipboardPaste, Columns2, Combine, File, FileImage, FilePlus2, FileText, FolderOpen, Image as ImageIcon, LayoutGrid, List, Star, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, ClipboardPaste, Columns2, Combine, File, FileImage, FilePlus2, FileText, FolderOpen, FolderSearch, Image as ImageIcon, LayoutGrid, List, Star, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Tab, TabList, Tabs } from "react-aria-components";
 import { BlankPdfDialog, ClipboardPdfDialog } from "./CreatePdfDialog";
@@ -20,7 +20,7 @@ type View = "list" | "grid";
 type Filter = "recent" | "starred";
 
 /** S01 Accueil : fichiers récents et favoris, recherche, liste ou vignettes. */
-export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick, onCompare }: { engine: EngineClient; isActive: boolean; refreshKey: number; onOpenPath: (path: string) => void; onPick: () => void; onCompare: () => void }) {
+export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick, onCompare, onSearchFolder }: { engine: EngineClient; isActive: boolean; refreshKey: number; onOpenPath: (path: string) => void; onPick: () => void; onCompare: () => void; onSearchFolder: () => void }) {
   const [recents, setRecents] = useState<RecentFile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("recent");
@@ -143,6 +143,9 @@ export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick, onC
             </Button>
             <Button icon={<Columns2 size={16} />} onPress={onCompare}>
               {t("Comparer deux fichiers…")}
+            </Button>
+            <Button icon={<FolderSearch size={16} />} onPress={onSearchFolder}>
+              {t("Rechercher dans un dossier")}
             </Button>
             <Button variant="primary" icon={<FolderOpen size={16} />} onPress={onPick}>
               {t("Ouvrir un fichier")}

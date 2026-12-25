@@ -21,7 +21,7 @@ async function waitFor<T>(fn: () => T | null | undefined, timeout = 10000): Prom
 /** Scénario de bout en bout de la tranche M1, piloté dans la vraie WebView (variable
  *  PDFREADER_E2E). Mêmes fonctions que les boutons : seul le geste de souris est simulé. */
 export async function runE2E(engine: EngineClient, actions: AppActions, first: DocInfo | null, path: string | null) {
-  const steps: Record<string, unknown> = {};
+  const steps: Record<string, unknown> = { focus: watchFocus() };
   const t0 = performance.now();
   try {
     if (!first || !path) throw new Error("aucun fichier passé en argument");
@@ -103,6 +103,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2print = await runPhase2Print(engine, actions, path);
     steps.phase2customstamps = await runPhase2CustomStamps(engine, actions, path);
     steps.phase2create = await runPhase2Create(engine, actions, path);
+    steps.phase2folder = await runPhase2Folder(engine, actions, path);
     steps.ok =
       m1 &&
       (steps.m2 as { ok: boolean }).ok &&
@@ -141,7 +142,8 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2labels as { ok: boolean }).ok &&
       (steps.phase2print as { ok: boolean }).ok &&
       (steps.phase2customstamps as { ok: boolean }).ok &&
-      (steps.phase2create as { ok: boolean }).ok;
+      (steps.phase2create as { ok: boolean }).ok &&
+      (steps.phase2folder as { ok: boolean }).ok;
   } catch (e) {
     steps.error = String(e);
     steps.ok = false;
@@ -361,6 +363,25 @@ async function runAnnotations(actions: AppActions, doc: DocInfo, path: string, p
   return { report: r, doc: reopened };
 }
 
+/** Focus de la fenêtre pendant le scénario (rapport) : quand une autre fenêtre le prend, les champs ne
+ *  reçoivent plus leurs événements de focus. */
+function watchFocus(): string[] {
+  const log = [document.hasFocus() ? "présent" : "absent"];
+  const t0 = performance.now();
+  const note = (what: string) => () => void (log.length < 60 && log.push(`${what} à ${Math.round((performance.now() - t0) / 1000)} s`));
+  window.addEventListener("blur", note("perdu"));
+  window.addEventListener("focus", note("repris"));
+  return log;
+}
+
+/** Quitte un champ, qui valide alors sa valeur. Si une autre fenêtre a pris le focus pendant le
+ *  scénario, le navigateur n'envoie pas l'événement : il est envoyé ici. */
+function leave(el: HTMLElement) {
+  const told = document.hasFocus() && document.activeElement === el;
+  el.blur();
+  if (!told) el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+}
+
 function setNativeValue(el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement, value: string) {
   const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value);
@@ -398,7 +419,7 @@ async function runFill(actions: AppActions, formPath: string, pauseMs = 0) {
     // Entrée valide le champ (la perte du focus aussi, mais elle n'arrive pas si la fenêtre de
     // test n'a pas le focus de Windows).
     nom.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    nom.blur();
+    leave(nom);
     const accept = await waitFor(() => document.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="J\'accepte"]'));
     // Chaque saisie est attendue avant la suivante, comme le ferait un utilisateur.
     const fieldIs = (test: (f: Awaited<ReturnType<typeof a.fields>>) => boolean) => until(async () => test(await a.fields(0)) || null, 3000);
@@ -1140,7 +1161,7 @@ async function runM3FormCalc(actions: AppActions, path: string) {
       el.focus();
       setNativeValue(el, v);
       el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-      el.blur();
+      leave(el);
     };
     const waitValue = (name: string, v: string) => until(async () => ((await value(name)) === v ? true : null), 6000);
 
@@ -2139,7 +2160,7 @@ async function runPhase2Word(engine: EngineClient, actions: AppActions, path: st
 }
 
 export async function runStage(stage: string, engine: EngineClient, actions: AppActions, first: DocInfo | null) {
-  const r: Record<string, unknown> = { stage };
+  const r: Record<string, unknown> = { stage, focus: watchFocus() };
   try {
     if (stage === "annotations") {
       // Seulement les commentaires, pour répéter vite cette partie (check.py --stage).
@@ -2202,6 +2223,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.create = await runPhase2Create(engine, actions, path, await engine.e2ePause());
       r.ok = (r.create as { ok: boolean }).ok;
+    } else if (stage === "dossier") {
+      // Seulement la recherche dans un dossier.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.folder = await runPhase2Folder(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.folder as { ok: boolean }).ok;
     } else if (stage === "crash") {
       if (!first) throw new Error("aucun fichier passé en argument");
       const a = await waitFor(() => actions.doc());
@@ -3664,7 +3691,7 @@ async function runPhase2CustomStamps(engine: EngineClient, actions: AppActions, 
     const size = await waitFor(() => field("Taille du texte"), 3000);
     size.focus();
     setNativeValue(size, "36");
-    size.blur();
+    leave(size);
     await save();
     const large = await place(300, 330);
     r.large = large && [large.contents, ...large.rect.map(Math.round)];
@@ -3733,6 +3760,121 @@ async function runPhase2CustomStamps(engine: EngineClient, actions: AppActions, 
   return r;
 }
 
+/** Phase 2, « Rechercher dans un dossier » : résultats de plusieurs fichiers et sous-dossiers, fichiers
+ *  protégé, numérisé, abîmé ou qui fait tomber son processus, ouverture au bon résultat, options, arrêt. */
+async function runPhase2Folder(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path) + "dossier";
+  const visible = <E extends HTMLElement>(css: string, root: ParentNode = document) => Array.from(root.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]") && !e.closest(".hidden"));
+  const button = (label: string) => visible<HTMLButtonElement>("button").find((b) => b.textContent?.trim() === label && !b.disabled);
+  const click = async (label: string) => (await waitFor(() => button(label), 6000)).click();
+  const view = () => visible("[data-folder-search]")[0] ?? null;
+  const status = () => view()?.querySelector("[data-folder-status]")?.textContent ?? "";
+  const files = () => visible<HTMLElement>("[data-found-file]").map((e) => e.dataset.foundFile ?? "");
+  const type = async (text: string) => {
+    const input = await waitFor(() => view()?.querySelector<HTMLInputElement>("input[type=search]"), 4000);
+    setNativeValue(input, text);
+    await sleep(60);
+  };
+  const finished = () => waitFor(() => (/parcourus?$/.test(status()) && !button("Arrêter") ? status() : null), 40000);
+  const check = async (label: string) => {
+    const box = await waitFor(() => Array.from(view()?.querySelectorAll<HTMLInputElement>("input[type=checkbox]") ?? []).find((i) => i.closest("label")?.textContent?.includes(label)), 3000);
+    box.click();
+    await sleep(60);
+  };
+  const { pickFolder } = engine;
+  let step = "accueil";
+  try {
+    for (let id = actions.activeId(); id; id = actions.activeId()) {
+      await actions.closeDoc(id);
+      await sleep(200);
+    }
+    await click("Rechercher dans un dossier");
+    await waitFor(view, 4000);
+    engine.pickFolder = async () => dir;
+    checks.asksFolder = !button("Rechercher") && !!button("Choisir un dossier…");
+    await sleep(pauseMs);
+    await click("Choisir un dossier…");
+    await type("contrat");
+
+    step = "recherche";
+    await click("Rechercher");
+    r.status = await finished();
+    r.files = files();
+    checks.found = ["rapport.pdf", "volume.pdf", "contrat.pdf"].every((f) => files().includes(f)) && files().length === 3 && files()[2] === "contrat.pdf";
+    checks.read = status().endsWith("7 fichiers parcourus");
+    checks.more = !!view()?.textContent?.includes("plus de 200 résultats");
+    await sleep(pauseMs);
+
+    step = "fichiers écartés";
+    (await waitFor(() => view()?.querySelector<HTMLElement>("[data-skipped-toggle]"), 3000)).click();
+    const skipped = await waitFor(() => {
+      const list = visible<HTMLElement>("[data-skipped]");
+      return list.length ? list.map((e) => `${e.dataset.skipped} ${e.querySelector("span.truncate")?.textContent}`) : null;
+    }, 3000);
+    r.skipped = skipped;
+    checks.skipped = ["unreadable abime.pdf", "unreadable arrete-le-moteur.pdf", "protected protege.pdf", "noText scan.pdf"].every((s) => skipped.includes(s)) && skipped.length === 4;
+    view()?.querySelector("[data-skipped-toggle]")?.scrollIntoView();
+    await sleep(pauseMs);
+
+    step = "ouverture au résultat";
+    const group = visible<HTMLElement>("[data-found-file]").find((e) => e.dataset.foundFile === "rapport.pdf");
+    group?.querySelector<HTMLElement>("[data-show-all]")?.click();
+    await sleep(100);
+    const hits = Array.from(group?.querySelectorAll<HTMLElement>('[data-hit="folder"]') ?? []);
+    const wanted = hits[hits.length - 1];
+    const page = Number(/^Page (\d+)/.exec(wanted?.textContent ?? "")?.[1]);
+    wanted?.click();
+    const bar = await waitFor(() => /(\d+) sur (\d+)$/.exec(visible('[role="search"]')[0]?.textContent?.trim() ?? ""), 8000);
+    await waitFor(() => (actions.doc()?.view().page === page ? true : null), 4000).catch(() => null);
+    r.opened = { hits: hits.length, page, view: actions.doc()?.view().page, bar: bar[0] };
+    // Le dernier résultat du fichier : le dernier aussi dans la barre de recherche du document.
+    checks.opened = actions.openDocs().some((d) => d.id === actions.activeId() && d.path.endsWith("rapport.pdf")) && actions.doc()?.view().page === page && Number(bar[1]) === hits.length && Number(bar[2]) === hits.length;
+    await sleep(pauseMs);
+
+    step = "depuis un document";
+    actions.doc()?.advancedSearch("locataire");
+    await sleep(700);
+    await sleep(pauseMs);
+    await click("Chercher dans tout le dossier…");
+    await waitFor(view, 4000);
+    r.again = await finished();
+    r.againFiles = files();
+    checks.fromDocument = view()?.querySelector("[data-folder]")?.textContent === dir && files().includes("contrat.pdf") && !status().startsWith("Aucun");
+
+    step = "options";
+    await type("CONTRAT");
+    await check("Respecter la casse");
+    await check("Chercher aussi dans les sous-dossiers");
+    await click("Rechercher");
+    r.flat = await finished();
+    checks.options = !files().includes("contrat.pdf");
+
+    step = "arrêt";
+    await type("introuvable");
+    await click("Rechercher");
+    await click("Arrêter");
+    r.stopped = await waitFor(() => (status().startsWith("Recherche arrêtée") ? status() : null), 4000);
+    checks.stopped = !!button("Rechercher");
+
+    step = "fermeture";
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", ctrlKey: true, bubbles: true, cancelable: true }));
+    checks.closed = await waitFor(() => (document.querySelector("[data-folder-search]") ? null : true), 4000).catch(() => false);
+    // Un fichier qui a fait tomber son processus n'a rien changé aux documents ouverts.
+    const left = actions.openDocs().find((d) => d.path.endsWith("rapport.pdf"));
+    r.left = actions.openDocs().map((d) => d.path.split(/[\\/]/).pop());
+    checks.engineAlive = !!left && (await engine.textLayer(left.id, 0)).length > 0;
+    if (left) await actions.closeDoc(left.id);
+    await sleep(200);
+  } catch (e) {
+    r.error = `${step} : ${String(e)}`;
+  } finally {
+    engine.pickFolder = pickFolder;
+  }
+  return { ...r, checks, ok: !r.error && Object.keys(checks).length === 11 && Object.values(checks).every(Boolean) };
+}
+
 /** Phase 2, « Créer un PDF » : menu de l'accueil (pages blanches), presse-papiers (texte corrigé,
  *  image, fichiers copiés, rien) appelé par le menu ou par Ctrl+V. Le presse-papiers de l'utilisateur
  *  n'est jamais lu : le contenu est fourni par `e2eClipboard`. */
@@ -3792,7 +3934,7 @@ async function runPhase2Create(engine: EngineClient, actions: AppActions, path: 
     const count = await waitFor(() => Array.from(dialog()?.querySelectorAll<HTMLInputElement>("input") ?? []).find((i) => i.labels?.[0]?.textContent === "Nombre de pages"), 3000);
     count.focus();
     setNativeValue(count, "3");
-    count.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    leave(count);
     await sleep(100);
     const blank = await create("vierge.pdf");
     r.blank = [blank.pages.length, size(blank)];
@@ -3971,7 +4113,7 @@ async function runPhase2Labels(engine: EngineClient, actions: AppActions, path: 
     const el = await waitFor(() => field(label), 3000);
     el.focus();
     setNativeValue(el, v);
-    el.blur();
+    leave(el);
     await sleep(60);
   };
   let step = "documents";
@@ -4045,7 +4187,7 @@ async function runPhase2Labels(engine: EngineClient, actions: AppActions, path: 
     const el = box()!;
     el.focus();
     setNativeValue(el, "zz");
-    el.blur();
+    leave(el);
     await sleep(150);
     checks.unknown = box()?.value === "ii" && d.currentPage() === 2;
     d.openPanel("thumbnails");
@@ -4089,7 +4231,7 @@ async function runPhase2Crop(engine: EngineClient, actions: AppActions, path: st
     const el = await waitFor(() => field(label), 3000);
     el.focus();
     setNativeValue(el, v);
-    el.blur();
+    leave(el);
     await sleep(60);
   };
   const near = (a: number | undefined, b: number, tol = 1.5) => a !== undefined && Math.abs(a - b) <= tol;

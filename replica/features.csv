@@ -16,7 +16,7 @@ Ouvrir un PDF protégé par mot de passe,lecture,must,yes,yes,"M2 : testé de bo
 Respect des permissions (impression / copie interdites),lecture,must,yes,yes,"M2 : copie bloquée, commentaires désactivés, impression refusée si interdite, impression en image à 150 ppp si seule la basse qualité est permise"
 Rechercher dans le document (Ctrl+F),recherche,must,yes,yes,"M2 : S05 : Ctrl+F, Entrée / Maj+Entrée / F3, casse, mot entier, résultats surlignés, recherche par lots de 10 pages (1000 pages sans bloquer le rendu), message pour un document sans texte"
 Recherche avancée (casse / mot entier / commentaires / signets),recherche,should,yes,yes,"M3 : panneau Recherche avancée (Ctrl+Maj+F) ; liste de tous les résultats avec leur contexte, saut à la page, casse et mots entiers, commentaires (texte et auteur) et signets ; 5 000 résultats au plus"
-Recherche dans plusieurs PDF d'un dossier,recherche,could,yes,no,
+Recherche dans plusieurs PDF d'un dossier,recherche,could,yes,yes,Texte des pages ; sous-dossiers en option ; ouverture au mot trouvé (pas les commentaires ni les signets des fichiers fermés)
 Sélectionner et copier du texte,lecture,must,yes,yes,"M2 : souris et clavier (Maj+flèches, Ctrl+Maj+flèches, Maj+Début / Fin, Ctrl+A), copie bloquée si interdite"
 Panneau Vignettes,navigation,must,yes,yes,"M2 : S06 : vignettes virtualisées, page courante suivie, clavier (flèches, Pg préc./suiv., Début / Fin) ; menu contextuel d'organisation avec les outils de pages (phase 2)"
 Panneau Signets (lecture),navigation,must,yes,yes,"M2 : S07 : arbre, tout déplier / replier, aller à la page et à la position, signets web confirmés ; vide « Aucun signet »"

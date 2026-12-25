@@ -1,7 +1,7 @@
 /** Recherche avancée (Ctrl+Maj+F) : liste de tous les résultats avec leur contexte, et recherche
  *  dans les commentaires et les signets. */
-import { Checkbox, IconButton, PanelHeader, SearchField, Spinner, t } from "@pdfreader/ui";
-import { Bookmark as BookmarkIcon, MessageSquare, X } from "lucide-react";
+import { Button, Checkbox, IconButton, PanelHeader, SearchField, Spinner, t } from "@pdfreader/ui";
+import { Bookmark as BookmarkIcon, FolderSearch, MessageSquare, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { KIND_LABELS } from "./annot";
 import type { Annot, Bookmark, EngineClient, LinkAction, SnippetHit } from "./engine";
@@ -58,6 +58,7 @@ export function SearchPanel({
   onJump,
   onLink,
   onSelectComment,
+  onSearchFolder,
   onClose,
 }: {
   engine: EngineClient;
@@ -71,6 +72,8 @@ export function SearchPanel({
   onJump: (page: number, top: number | null) => void;
   onLink: (a: LinkAction) => void;
   onSelectComment: (a: Annot) => void;
+  /** Même mot, dans tous les PDF du dossier. */
+  onSearchFolder: (query: string) => void;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState(initialQuery);
@@ -172,6 +175,9 @@ export function SearchPanel({
             {t("Signets")}
           </Checkbox>
         </div>
+        <Button variant="ghost" size="sm" icon={<FolderSearch size={16} />} onPress={() => onSearchFolder(query.trim())} className="self-start">
+          {t("Chercher dans tout le dossier…")}
+        </Button>
       </form>
       <p role="status" aria-live="polite" className="flex items-center gap-2 px-3 py-1.5 text-sm text-muted">
         {res.searching && <Spinner label="" />}

@@ -432,6 +432,28 @@ export interface SnippetHit {
   after: string;
 }
 
+/** Recherche dans un dossier : ce que l'on cherche, et comment. */
+export interface Wanted {
+  query: string;
+  matchCase: boolean;
+  wholeWord: boolean;
+}
+
+export interface FoundFile {
+  path: string;
+  name: string;
+  /** Sous-dossier, depuis le dossier choisi (vide : le dossier lui-même). */
+  folder: string;
+}
+
+/** PDF d'un dossier : `online`, laissés dans le nuage ; `denied`, dossiers refusés par Windows. */
+export interface FolderList {
+  files: FoundFile[];
+  online: number;
+  denied: number;
+  truncated: boolean;
+}
+
 /** Propriétés du document (S15). Dates PDF brutes. */
 export interface DocProperties {
   title: string;
@@ -569,6 +591,13 @@ export interface EngineClient {
   attachmentPdfPath(doc: number, index: number): Promise<string>;
   /** Recherche avec extraits, pages from..from+count ; `already` : résultats déjà trouvés. */
   searchSnippets(doc: number, from: number, count: number, query: string, matchCase: boolean, wholeWord: boolean, already: number): Promise<{ hits: SnippetHit[]; truncated: boolean }>;
+  /** Recherche dans un dossier : liste ses PDF et donne le numéro de cette recherche ; la précédente
+   *  s'arrête. Erreur `folder_unreadable`. */
+  folderSearchStart(folder: string, deep: boolean): Promise<{ search: number; list: FolderList }>;
+  /** Cherche dans quelques pages d'un de ces fichiers, avec le processus `worker` (0 à 3). Erreurs :
+   *  `encrypted`, `unreadable`, `engine_failed` (ce fichier seulement), `stopped`, `engine_unavailable`. */
+  folderSearchFile(search: number, worker: number, path: string, from: number, count: number, wanted: Wanted): Promise<{ pages: number; hits: SnippetHit[]; truncated: boolean; hasText: boolean }>;
+  folderSearchStop(search: number): Promise<void>;
   /** Cherche dans les pages from..from+count (lots courts : le rendu passe entre deux lots). */
   search(doc: number, from: number, count: number, query: string, matchCase: boolean, wholeWord: boolean): Promise<SearchBatch>;
   setViewState(fingerprint: string, state: ViewState): Promise<void>;

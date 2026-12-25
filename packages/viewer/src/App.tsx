@@ -1,5 +1,5 @@
 import { t, Button, Dialog, DocumentTabs, IconButton, isModalOpen, Menu, MenuItem, MenuSection, MenuTrigger, Spinner, useToast, TextField, msg, getLanguage, type Language, setLanguage, systemLanguage } from "@pdfreader/ui";
-import { Columns2, Home, Info, Palette, Settings } from "lucide-react";
+import { Columns2, FolderSearch, Home, Info, Palette, Settings } from "lucide-react";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { AboutDialog, UpdateConsentDialog, UpdateDialog, type UpdateInfo } from "./AboutDialog";
 import { CompareDialog } from "./CompareDialog";
@@ -7,7 +7,8 @@ import { type Comparison, CompareView } from "./CompareView";
 import { DEFAULT_STYLES, type Tool, type ToolStyle, type ToolStyles } from "./annot";
 import { type DocActions, DocumentView, type Immersive } from "./DocumentView";
 import { runE2E, runStage } from "./e2e";
-import { type DocInfo, type EngineClient, isOpenError, type RecoveryItem, type Theme } from "./engine";
+import { type DocInfo, type EngineClient, isOpenError, type RecoveryItem, type SnippetHit, type Theme, type Wanted } from "./engine";
+import { type FolderSeed, FolderSearchView } from "./FolderSearchView";
 import { HomeView } from "./HomeView";
 import { DEFAULT_PREFS, DEFAULT_PRINT, parsePrefs, parsePrintSettings, type Prefs, type PrintSettings } from "./prefs";
 import { PreferencesDialog } from "./PreferencesDialog";
@@ -37,6 +38,12 @@ function applyTheme(engine: EngineClient, theme: Theme) {
   const dark = theme === "dark" || (theme !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
   void engine.setWindowTheme(theme === "system" ? null : dark ? "dark" : "light").catch(() => undefined);
 }
+
+/** Identifiant de l'onglet « Rechercher dans un dossier ». */
+const FOLDER_TAB = "folder-search";
+
+/** Dossier d'un fichier ; à la racine d'un disque, la barre reste (« C: » seul est autre chose). */
+const folderOf = (path: string) => path.replace(/[\\/][^\\/]*$/, "").replace(/^[a-z]:$/i, "$&\\");
 
 const compareTitle = (c: Comparison) => t("{old} et {new}", { old: c.old.name, new: c.new.name });
 
@@ -109,6 +116,14 @@ export function App({ engine }: { engine: EngineClient }) {
   const [comparisons, setComparisons] = useState<Comparison[]>([]);
   const comparisonsRef = useRef(comparisons);
   comparisonsRef.current = comparisons;
+  /** Onglet « Rechercher dans un dossier », et ce qui y est demandé. */
+  const [folderSearch, setFolderSearch] = useState<FolderSeed | null>(null);
+  const folderSearchRef = useRef(folderSearch);
+  folderSearchRef.current = folderSearch;
+  const openFolderSearch = useCallback((folder: string | null = null, query: string | null = null) => {
+    setFolderSearch((s) => ({ folder, query, signal: (s?.signal ?? 0) + 1 }));
+    setActive(FOLDER_TAB);
+  }, []);
   /** Boîte « Comparer » ouverte ; chemin du document affiché, s'il y en a un. */
   const [comparing, setComparing] = useState<{ current: string | null } | null>(null);
   const activeRef = useRef(active);
@@ -118,8 +133,8 @@ export function App({ engine }: { engine: EngineClient }) {
   const activeComparison = comparisons.find((c) => c.key === active) ?? null;
 
   useEffect(() => {
-    engine.setTitle(activeDoc ? `${activeDoc.dirty ? "• " : ""}${activeDoc.info.name} — PDFReader` : activeComparison ? `${compareTitle(activeComparison)} — PDFReader` : "PDFReader");
-  }, [engine, activeDoc, activeComparison]);
+    engine.setTitle(activeDoc ? `${activeDoc.dirty ? "• " : ""}${activeDoc.info.name} — PDFReader` : activeComparison ? `${compareTitle(activeComparison)} — PDFReader` : active === FOLDER_TAB ? `${t("Rechercher dans un dossier")} — PDFReader` : "PDFReader");
+  }, [engine, activeDoc, activeComparison, active]);
 
   // ------------------------------------------------------------ thème
   const loadPreferences = useCallback(
@@ -254,6 +269,18 @@ export function App({ engine }: { engine: EngineClient }) {
     [engine, toast],
   );
 
+  /** Fichier trouvé dans un dossier : ouvert, au résultat choisi. */
+  const openFound = useCallback(
+    async (path: string, hit: SnippetHit | null, wanted: Wanted) => {
+      const info = await openPath(path);
+      if (!info || !hit) return;
+      // Le document s'inscrit après son premier affichage.
+      for (let i = 0; i < 100 && !docActions.current.has(info.id); i++) await new Promise((r) => setTimeout(r, 20));
+      docActions.current.get(info.id)?.findHit(wanted, Math.min(hit.page, info.pageCount - 1), hit.rects[0] ?? null);
+    },
+    [openPath],
+  );
+
   const pick = useCallback(async () => {
     for (const p of await engine.pickFiles()) await openPath(p);
   }, [engine, openPath]);
@@ -360,6 +387,11 @@ export function App({ engine }: { engine: EngineClient }) {
 
   const closeComparison = useCallback(
     (key: string) => {
+      if (key === FOLDER_TAB) {
+        setFolderSearch(null);
+        setActive((a) => (a === key ? "home" : a));
+        return;
+      }
       const c = comparisonsRef.current.find((x) => x.key === key);
       if (!c) return;
       engine.close(c.old.id);
@@ -612,6 +644,10 @@ export function App({ engine }: { engine: EngineClient }) {
         // Remplace l'impression du navigateur intégré.
         e.preventDefault();
         openPrint();
+      } else if (e.ctrlKey && e.shiftKey && !id && e.key.toLowerCase() === "f") {
+        // Dans un document, le même raccourci ouvre la recherche avancée.
+        e.preventDefault();
+        openFolderSearch();
       } else if (e.ctrlKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPrefsOpen(true);
@@ -630,7 +666,7 @@ export function App({ engine }: { engine: EngineClient }) {
         else closeComparison(activeRef.current);
       } else if (e.ctrlKey && e.key === "Tab") {
         e.preventDefault();
-        const order = ["home", ...docsRef.current.map((d) => String(d.info.id)), ...comparisonsRef.current.map((c) => c.key)];
+        const order = ["home", ...docsRef.current.map((d) => String(d.info.id)), ...comparisonsRef.current.map((c) => c.key), ...(folderSearchRef.current ? [FOLDER_TAB] : [])];
         const i = order.indexOf(activeRef.current);
         setActive(order[(i + (e.shiftKey ? -1 : 1) + order.length) % order.length] ?? "home");
       } else if (!typing && !e.ctrlKey && !e.altKey && !e.metaKey && prefsRef.current.singleKeys) {
@@ -642,7 +678,7 @@ export function App({ engine }: { engine: EngineClient }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [pick, save, saveAs, closeDoc, closeComparison, openPrint]);
+  }, [pick, save, saveAs, closeDoc, closeComparison, openPrint, openFolderSearch]);
 
   return (
     <div className="flex h-screen flex-col bg-bg text-fg">
@@ -655,6 +691,7 @@ export function App({ engine }: { engine: EngineClient }) {
             { id: "home", title: t("Accueil"), icon: <Home size={14} aria-hidden /> },
             ...docs.map((d) => ({ id: String(d.info.id), title: d.info.name, modified: d.dirty })),
             ...comparisons.map((c) => ({ id: c.key, title: compareTitle(c), icon: <Columns2 size={14} aria-hidden className="shrink-0" /> })),
+            ...(folderSearch ? [{ id: FOLDER_TAB, title: t("Rechercher dans un dossier"), icon: <FolderSearch size={14} aria-hidden className="shrink-0" /> }] : []),
           ]}
         />
         {opening && (
@@ -688,7 +725,8 @@ export function App({ engine }: { engine: EngineClient }) {
         </div>
       </div>
 
-      <HomeView engine={engine} isActive={active === "home"} refreshKey={homeRefresh} onOpenPath={(p) => void openPath(p)} onPick={() => void pick()} onCompare={() => setComparing({ current: null })} />
+      <HomeView engine={engine} isActive={active === "home"} refreshKey={homeRefresh} onOpenPath={(p) => void openPath(p)} onPick={() => void pick()} onCompare={() => setComparing({ current: null })} onSearchFolder={() => openFolderSearch()} />
+      {folderSearch && <FolderSearchView engine={engine} isActive={active === FOLDER_TAB} seed={folderSearch} onOpen={openFound} />}
 
       {docs.map((d) => (
         <DocumentView
@@ -726,6 +764,7 @@ export function App({ engine }: { engine: EngineClient }) {
           onProperties={() => setPropertiesFor(d.info.id)}
           protectedView={prefs.protectedView}
           onOpenPath={(p) => void openPath(p)}
+          onSearchFolder={(q) => openFolderSearch(folderOf(d.info.path), q)}
           openFiles={openFiles}
           onCompare={() => setComparing({ current: d.info.path })}
           hiddenTools={prefs.hiddenTools}

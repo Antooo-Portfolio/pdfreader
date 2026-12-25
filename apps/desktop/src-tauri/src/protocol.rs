@@ -169,6 +169,9 @@ pub enum Request {
     /// Combine des fichiers PDF et des images (une page par image), dans l'ordre, en un nouveau
     /// fichier ; renvoie le nombre de pages.
     Combine { sources: Vec<PathBuf>, target: PathBuf, image_page: eng::images::ImagePageOptions },
+    /// Cherche dans quelques pages d'un fichier fermé (recherche dans un dossier). Le fichier reste
+    /// ouvert jusqu'à sa dernière page.
+    FindInFile { path: PathBuf, from: i32, count: i32, query: String, match_case: bool, whole_word: bool },
     /// Crée un fichier : pages blanches, texte mis en pages, ou image (son contenu voyage dans les
     /// données binaires de la trame).
     Create { content: NewContent, target: PathBuf },
@@ -244,7 +247,7 @@ impl Request {
             | ExportWord { doc, .. }
             | Tile { doc, .. } => Some(*doc),
             TestCrash { doc } | TestHang { doc } => *doc,
-            CancelPrint | Combine { .. } | Create { .. } | Certs { .. } => None,
+            CancelPrint | FindInFile { .. } | Combine { .. } | Create { .. } | Certs { .. } => None,
         }
     }
 

@@ -1807,3 +1807,30 @@ Tests : `create.rs`. Celui du presse-papiers lit le vrai presse-papiers de Windo
 `e2e_clipboard`.
 Vérification complète verte : 153 tests, scénario de 37 parties trois fois ; captures du menu, des boîtes et de la page de
 texte relues.
+
+## Phase 2 — rechercher dans tous les PDF d'un dossier (2026-12-25)
+
+Branche locale `phase2-dossier`. Un onglet « Rechercher dans un dossier » : bouton de l'accueil, Ctrl+Maj+F hors d'un
+document, ou « Chercher dans tout le dossier… » dans la recherche avancée d'un document (dossier et mot repris).
+
+- **Résultats** par fichier, avec l'extrait et la page, affichés au fur et à mesure. Un clic ouvre le document au mot
+  choisi, surligné ; F3 passe aux suivants. L'onglet garde ses résultats.
+- **Options** : sous-dossiers, casse, mots entiers. Le dernier dossier est retenu sur ce poste (absent de l'export des
+  préférences).
+- **Processus à part** (`folder.rs`) : quatre au plus, priorité réduite, 2 Go chacun au plus, arrêtés à la fin. Un fichier
+  qui fait tomber le sien est noté « illisible » ; les documents ouverts n'y perdent rien.
+- **Rien n'est passé sous silence** : fichiers protégés, numérisés sans texte ou abîmés sont listés ; ceux qui sont restés
+  dans OneDrive sont comptés, pas téléchargés ; dossiers refusés par Windows signalés.
+- **Limites** : texte des pages seulement ; 200 résultats par fichier, 5 000 en tout, 5 000 fichiers ; un fichier modifié
+  dans l'application est lu tel qu'il est enregistré.
+- Au passage : la barre Ctrl+F n'affiche plus « Aucun résultat » avant d'avoir cherché.
+
+Tests : `folder::tests` (liste, ordre, sous-dossiers), `engine_host_finds_in_closed_files` (lots, plafond, erreurs) ;
+scénario `--stage dossier`, avec un fichier qui arrête volontairement son processus.
+Vérification complète verte : 155 tests, scénario de 38 parties trois fois ; captures de l'onglet et de l'ouverture au
+résultat relues.
+
+**Scénario instable, expliqué** : un passage avait échoué dans « rogner », « numéros », « tampons » et « créer ». Cause
+reproduite : si une autre fenêtre prend le focus pendant le scénario, le navigateur n'envoie plus l'événement de sortie
+d'un champ, et sa valeur n'est pas validée. Le scénario l'envoie désormais lui-même (`leave`) et note dans le rapport
+l'état du focus. Revérifié sans focus : rogner, numéros, créer ; « tampons » ne l'a pas été.

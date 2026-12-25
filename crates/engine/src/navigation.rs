@@ -73,6 +73,8 @@ pub struct SnippetBatch {
     pub hits: Vec<SearchHit>,
     /// Le plafond de résultats est atteint : la recherche s'arrête là.
     pub truncated: bool,
+    /// Ces pages ont du texte (sinon : pages numérisées, où rien ne peut être trouvé).
+    pub has_text: bool,
 }
 
 const CONTEXT_CHARS: i32 = 48;
@@ -103,7 +105,7 @@ fn squash(s: &str) -> String {
 /// de résultats déjà trouvés (plafond global).
 pub fn search_snippets(doc: &PdfDocument, from: i32, count: i32, query: &str, match_case: bool, whole_word: bool, already: usize) -> Result<SnippetBatch> {
     let b = raw_bindings();
-    let mut out = SnippetBatch { hits: Vec::new(), truncated: false };
+    let mut out = SnippetBatch { hits: Vec::new(), truncated: false, has_text: false };
     let q = query.trim();
     if q.is_empty() {
         return Ok(out);
@@ -120,6 +122,7 @@ pub fn search_snippets(doc: &PdfDocument, from: i32, count: i32, query: &str, ma
             continue;
         }
         let chars = unsafe { b.FPDFText_CountChars(tp) };
+        out.has_text |= chars > 0;
         let sh = unsafe { b.FPDFText_FindStart(tp, wide.as_ptr() as FPDF_WIDESTRING, flags, 0) };
         if !sh.is_null() {
             while unsafe { b.FPDFText_FindNext(sh) } != 0 {
