@@ -102,6 +102,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2labels = await runPhase2Labels(engine, actions, path);
     steps.phase2print = await runPhase2Print(engine, actions, path);
     steps.phase2customstamps = await runPhase2CustomStamps(engine, actions, path);
+    steps.phase2create = await runPhase2Create(engine, actions, path);
     steps.ok =
       m1 &&
       (steps.m2 as { ok: boolean }).ok &&
@@ -139,7 +140,8 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2crop as { ok: boolean }).ok &&
       (steps.phase2labels as { ok: boolean }).ok &&
       (steps.phase2print as { ok: boolean }).ok &&
-      (steps.phase2customstamps as { ok: boolean }).ok;
+      (steps.phase2customstamps as { ok: boolean }).ok &&
+      (steps.phase2create as { ok: boolean }).ok;
   } catch (e) {
     steps.error = String(e);
     steps.ok = false;
@@ -2194,6 +2196,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.custom = await runPhase2CustomStamps(engine, actions, path, await engine.e2ePause());
       r.ok = (r.custom as { ok: boolean }).ok;
+    } else if (stage === "creer") {
+      // Seulement la création d'un PDF (pages blanches, presse-papiers).
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.create = await runPhase2Create(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.create as { ok: boolean }).ok;
     } else if (stage === "crash") {
       if (!first) throw new Error("aucun fichier passé en argument");
       const a = await waitFor(() => actions.doc());
@@ -3722,6 +3730,129 @@ async function runPhase2CustomStamps(engine: EngineClient, actions: AppActions, 
   }
   r.checks = checks;
   r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 12;
+  return r;
+}
+
+/** Phase 2, « Créer un PDF » : menu de l'accueil (pages blanches), presse-papiers (texte corrigé,
+ *  image, fichiers copiés, rien) appelé par le menu ou par Ctrl+V. Le presse-papiers de l'utilisateur
+ *  n'est jamais lu : le contenu est fourni par `e2eClipboard`. */
+async function runPhase2Create(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  const visible = <E extends HTMLElement>(css: string, root: ParentNode = document) => Array.from(root.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]") && !e.closest(".hidden"));
+  const dialog = () => visible('[role="dialog"]').find((d) => d.querySelector("[data-modal-open]")) ?? null;
+  const button = (label: string, root: ParentNode | null = document) => (root ? visible<HTMLButtonElement>("button", root).find((b) => b.textContent?.trim() === label && !b.disabled) : undefined);
+  const click = async (label: string, root: () => ParentNode | null = () => document) => (await waitFor(() => button(label, root()), 6000)).click();
+  const menu = async (label: string) => {
+    await click("Créer un PDF");
+    const item = await waitFor(() => visible('[role="menuitem"]').find((m) => m.textContent?.startsWith(label)), 4000);
+    await sleep(pauseMs);
+    item.click();
+  };
+  const choose = async (label: string, value: string) => {
+    const select = await waitFor(() => Array.from(dialog()?.querySelectorAll("select") ?? []).find((s) => Array.from(s.options).some((o) => o.value === value)), 3000);
+    setNativeValue(select, value);
+    await sleep(60);
+    r[label] = select.value;
+  };
+  // Une boîte se ferme avec une animation : on attend qu'elle ait disparu.
+  const gone = () => waitFor(() => (dialog() ? null : true), 6000);
+  const paste = () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "v", ctrlKey: true, bubbles: true, cancelable: true }));
+  const message = (part: string) => waitFor(() => document.querySelector('[aria-label="Notifications"]')?.textContent?.includes(part), 6000).then(() => true, () => false);
+  const home = async () => {
+    const id = actions.activeId();
+    if (id) await actions.closeDoc(id);
+    await waitFor(() => button("Créer un PDF"), 4000);
+    await sleep(200);
+  };
+  /** Valide la boîte ; le fichier est écrit sous `name`, puis ouvert. */
+  const create = async (name: string) => {
+    const target = dir + name;
+    engine.pickSavePath = async (suggested) => {
+      r[`suggested ${name}`] = suggested;
+      return target;
+    };
+    await sleep(pauseMs);
+    await click("Créer le PDF…", dialog);
+    await gone();
+    return waitFor(() => actions.openDocs().find((d) => d.path.toLowerCase() === target.toLowerCase() && d.id === actions.activeId()), 8000);
+  };
+  const words = async (doc: number, page: number) => (await engine.textLayer(doc, page)).flat().map((w) => w.t.trim());
+  const size = (d: { pages: [number, number][] }, i = 0) => d.pages[i]?.map(Math.round).join("x");
+  const pick = engine.pickSavePath;
+  let step = "accueil";
+  try {
+    while (actions.activeId()) await home();
+
+    step = "pages blanches";
+    await menu("Pages blanches…");
+    await waitFor(() => dialog()?.querySelector("[data-create-pdf]"), 4000);
+    await choose("orientation", "landscape");
+    const count = await waitFor(() => Array.from(dialog()?.querySelectorAll<HTMLInputElement>("input") ?? []).find((i) => i.labels?.[0]?.textContent === "Nombre de pages"), 3000);
+    count.focus();
+    setNativeValue(count, "3");
+    count.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    await sleep(100);
+    const blank = await create("vierge.pdf");
+    r.blank = [blank.pages.length, size(blank)];
+    checks.blank = blank.pages.length === 3 && size(blank, 2) === "842x595";
+    await home();
+
+    step = "rien à coller";
+    await engine.e2eClipboard({ files: [], text: null, image: null });
+    await menu("Depuis le presse-papiers…");
+    checks.nothing = (await message("ne contient ni texte, ni image, ni fichier")) && !dialog();
+
+    step = "texte et image";
+    const src = await engine.open(dir + "07-tailles-mixtes-rotation.pdf");
+    const png = await engine.exportImage(src.id, 1, { format: "png", dpi: 96, quality: 85, annotations: true }, dir + "colle.png", false);
+    engine.close(src.id);
+    await engine.e2eClipboard({ files: [], text: "Nom\tPrix\nCafé\t1,50 €", image: png.path });
+    paste();
+    const area = await waitFor(() => dialog()?.querySelector("textarea"), 4000);
+    checks.both = area.value === "Nom\tPrix\nCafé\t1,50 €" && dialog()?.querySelectorAll('input[type="radio"]').length === 2;
+    setNativeValue(area, `${area.value}\nÇa marche ✓ — Αθήνα\n${Array.from({ length: 120 }, (_, i) => `Ligne ${i + 1}`).join("\n")}`);
+    await choose("police", "serif");
+    const text = await create("texte-colle.pdf");
+    const w = await words(text.id, 0);
+    const last = await words(text.id, text.pages.length - 1);
+    r.text = { pages: text.pages.length, size: size(text), first: w.slice(0, 9), last: last.slice(-2) };
+    checks.text = text.pages.length === 3 && size(text) === "595x842" && w.slice(0, 8).join(" ") === "Nom Prix Café 1,50 € Ça marche ✓" && last.slice(-2).join(" ") === "Ligne 120";
+    await home();
+
+    step = "image";
+    paste();
+    await waitFor(() => dialog()?.querySelector("textarea"), 4000);
+    const radio = dialog()?.querySelector<HTMLInputElement>('input[type="radio"][value="image"]');
+    radio?.click();
+    const shown = await waitFor(() => dialog()?.querySelector("img"), 3000);
+    checks.preview = shown.src.startsWith("data:image/png;base64,");
+    await choose("page", "image");
+    const picture = await create("image-collee.pdf");
+    r.picture = [png.width, png.height, size(picture)];
+    checks.picture = picture.pages.length === 1 && size(picture) === `${Math.round(png.width * 0.75)}x${Math.round(png.height * 0.75)}`;
+    await home();
+
+    step = "fichiers copiés";
+    await engine.e2eClipboard({ files: [dir + "01-texte-10p.pdf", png.path, dir + "notes.txt"], text: null, image: null });
+    paste();
+    await waitFor(() => dialog()?.querySelector("ol"), 4000);
+    checks.files = dialog()?.querySelectorAll("ol li").length === 2 && !!button("Combiner…", dialog());
+    await sleep(pauseMs);
+    await click("Annuler", dialog);
+    await gone();
+    await engine.e2eClipboard({ files: [dir + "notes.txt"], text: null, image: null });
+    paste();
+    checks.refused = (await message("aucun n'est un PDF ou une image")) && !dialog();
+  } catch (e) {
+    r.error = `${step} : ${String(e)}`;
+  } finally {
+    engine.pickSavePath = pick;
+    await engine.e2eClipboard({ files: [], text: null, image: null });
+  }
+  r.checks = checks;
+  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 8;
   return r;
 }
 

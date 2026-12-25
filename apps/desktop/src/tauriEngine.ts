@@ -130,6 +130,10 @@ export const tauriEngine: EngineClient = {
   extractPages: (doc, pages, path) => invoke<number>("doc_extract_pages", { doc, pages, path }),
   splitPages: (doc, perFile, folder) => invoke<string[]>("doc_split_pages", { doc, perFile, folder }),
   combine: (paths, path, imagePage) => invoke<number>("pdf_combine", { paths, path, imagePage }),
+  createPdf: (content, path) => invoke("pdf_create", { content, path }),
+  readClipboard: () => invoke("clipboard_read"),
+  releaseClipboard: () => invoke("clipboard_release"),
+  e2eClipboard: (content) => invoke("e2e_clipboard", { content }),
   async onExternalFiles(cb) {
     const off1 = await listen<string[]>("open-files", (e) => cb(e.payload));
     const off2 = await getCurrentWebview().onDragDropEvent((e) => {

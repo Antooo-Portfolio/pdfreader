@@ -9,7 +9,7 @@ mod protocol;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use engine::{AnnotOp, CertOp, DocInfo, Engine, OcrOp, PageOp, PageTextOp, RedactArea, Request, SaveResult, SignRequest, StampOp, TextEditOp, WordStep};
+use engine::{AnnotOp, CertOp, DocInfo, Engine, NewContent, OcrOp, PageOp, PageTextOp, RedactArea, Request, SaveResult, SignRequest, StampOp, TextEditOp, WordStep};
 use pdfreader_engine::OpenError;
 use serde_json::Value;
 use tauri::http::Response;
@@ -892,6 +892,69 @@ async fn pdf_combine(paths: Vec<String>, path: String, image_page: pdfreader_eng
     engine.ask(Request::Combine { sources: paths.into_iter().map(PathBuf::from).collect(), target, image_page }).await
 }
 
+/// Image du presse-papiers montrée dans la boîte de création, gardée jusqu'à la création du PDF.
+#[derive(Default)]
+struct ClipboardImage(Mutex<Option<Vec<u8>>>);
+
+/// Ce que les tests de bout en bout mettent à la place du presse-papiers (jamais celui de
+/// l'utilisateur) : fichiers, texte, chemin d'une image PNG.
+#[derive(Default, Clone, serde::Deserialize)]
+struct FakeClipboard {
+    files: Vec<String>,
+    text: Option<String>,
+    image: Option<PathBuf>,
+}
+
+#[derive(Default)]
+struct TestClipboard(Mutex<FakeClipboard>);
+
+#[tauri::command]
+fn e2e_clipboard(content: FakeClipboard, test: State<'_, TestClipboard>) -> Result<(), String> {
+    if !e2e_enabled() {
+        return Err("refusé".into());
+    }
+    *test.0.lock().unwrap() = content;
+    Ok(())
+}
+
+/// Contenu du presse-papiers, lu quand l'utilisateur demande d'en faire un PDF. L'image reste ici ;
+/// l'interface n'en reçoit qu'un aperçu.
+#[tauri::command]
+async fn clipboard_read(kept: State<'_, ClipboardImage>, test: State<'_, TestClipboard>) -> Result<Value, String> {
+    use base64::Engine as _;
+    let (files, text, image) = if e2e_enabled() {
+        let f = test.0.lock().unwrap().clone();
+        let image = f.image.and_then(|p| std::fs::read(p).ok()).and_then(|b| pdfreader_engine::clipboard::picture(b).ok());
+        (f.files, f.text, image)
+    } else {
+        let c = tauri::async_runtime::spawn_blocking(pdfreader_engine::clipboard::read).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        (c.files.iter().map(|p| p.display().to_string()).collect(), c.text, c.image)
+    };
+    let shown = image.as_ref().map(|i| {
+        let preview = format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(&i.preview));
+        serde_json::json!({ "width": i.width, "height": i.height, "preview": preview })
+    });
+    *kept.0.lock().unwrap() = image.map(|i| i.png);
+    Ok(serde_json::json!({ "files": files, "text": text, "image": shown }))
+}
+
+/// La boîte de création est fermée : l'image du presse-papiers n'est plus gardée.
+#[tauri::command]
+fn clipboard_release(kept: State<'_, ClipboardImage>) {
+    *kept.0.lock().unwrap() = None;
+}
+
+/// Crée un PDF : pages blanches, texte, ou image du presse-papiers.
+#[tauri::command]
+async fn pdf_create(content: NewContent, path: String, engine: State<'_, Engine>, kept: State<'_, ClipboardImage>) -> Result<Value, String> {
+    let target = pdf_target(&path)?;
+    let data = match content {
+        NewContent::Image { .. } => kept.0.lock().unwrap().clone().ok_or("image_unreadable: presse-papiers")?,
+        _ => Vec::new(),
+    };
+    engine.call(Request::Create { content, target }, data).await.map(|(v, _)| v).map_err(engine::Fail::message)
+}
+
 /// Bords vides autour du contenu d'une page, pour proposer un rognage.
 #[tauri::command]
 async fn doc_page_edges(doc: u32, page: i32, engine: State<'_, Engine>) -> Result<Value, String> {
@@ -1276,6 +1339,8 @@ fn main() {
             app.manage(DataDir(dir));
             app.manage(PendingUpdate::default());
             app.manage(WordFiles::default());
+            app.manage(ClipboardImage::default());
+            app.manage(TestClipboard::default());
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("pdfpage", |ctx, request, responder| {
@@ -1354,6 +1419,10 @@ fn main() {
             doc_extract_pages,
             doc_split_pages,
             pdf_combine,
+            pdf_create,
+            clipboard_read,
+            clipboard_release,
+            e2e_clipboard,
             doc_export_image,
             doc_protect,
             doc_sign,

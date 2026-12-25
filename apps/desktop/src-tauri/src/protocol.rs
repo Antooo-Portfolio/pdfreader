@@ -169,6 +169,9 @@ pub enum Request {
     /// Combine des fichiers PDF et des images (une page par image), dans l'ordre, en un nouveau
     /// fichier ; renvoie le nombre de pages.
     Combine { sources: Vec<PathBuf>, target: PathBuf, image_page: eng::images::ImagePageOptions },
+    /// Crée un fichier : pages blanches, texte mis en pages, ou image (son contenu voyage dans les
+    /// données binaires de la trame).
+    Create { content: NewContent, target: PathBuf },
     /// Protège le document par mot de passe (AES-256), ou retire la protection (`protection`
     /// absente), puis l'enregistre sur place ou sous `target` et le rouvre.
     Protect { doc: u32, protection: Option<eng::security::Protection>, target: Option<PathBuf> },
@@ -241,7 +244,7 @@ impl Request {
             | ExportWord { doc, .. }
             | Tile { doc, .. } => Some(*doc),
             TestCrash { doc } | TestHang { doc } => *doc,
-            CancelPrint | Combine { .. } | Certs { .. } => None,
+            CancelPrint | Combine { .. } | Create { .. } | Certs { .. } => None,
         }
     }
 
@@ -280,11 +283,28 @@ impl Request {
             | Clean { .. }
             | ExportText { .. }
             | ExportWord { .. }
-            | Combine { .. } => 600,
+            | Combine { .. }
+            | Create { .. } => 600,
             _ => 30,
         };
         std::time::Duration::from_secs(secs)
     }
+}
+
+/// Contenu d'un PDF créé de toutes pièces.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum NewContent {
+    Blank { count: i32, width: f32, height: f32 },
+    Text { text: String, page: eng::create::TextPageOptions },
+    Image { page: eng::images::ImagePageOptions },
+}
+
+/// Fichier créé : nombre de pages, caractères qu'aucune police n'a su écrire.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Created {
+    pub pages: usize,
+    pub missing: usize,
 }
 
 /// Export vers Word, page par page : l'interface suit l'avancement et peut arrêter entre deux pages.
