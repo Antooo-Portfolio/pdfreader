@@ -1983,3 +1983,11 @@ Limites : le texte d'un calque masqué reste trouvé par la recherche et sélect
 Fichier d'essai fabriqué (`tests/data/plan.pdf`, calques dans un flux d'objets) ; pas essayé sur un vrai plan d'AutoCAD ou de
 Revit, ni sur papier. Scénario `--stage calques`.
 Vérification complète verte : 186 tests, scénario de 42 parties trois fois ; captures relues.
+
+## Correction — saisie perdue après « Annuler » (2026-12-26)
+
+Outil « Modifier le texte » : « Annuler », puis un clic aussitôt sur un autre paragraphe. La zone de saisie s'ouvrait sur
+l'ancienne page et disparaissait, avec ce qui était tapé, quand la page se rafraîchissait. Trouvé en préparant la 0.21.0
+(deux scénarios sur trois en échec sur la version installée) ; le défaut existait avant. Les cadres ne sont plus cliquables
+tant que l'annulation est en cours (`undoing`), et l'ancienne liste est vidée avant l'affichage.
+Preuve : rafraîchissement retardé exprès de 0 à 400 ms, 5 échecs sur 12 avant, aucun sur 12 après.
