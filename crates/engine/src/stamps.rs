@@ -25,7 +25,7 @@ use crate::content::{Matrix, cm, mul, num, scan};
 use crate::pagetext::{Family, FontCache, TextStyle};
 use crate::surgery::{Parts, dict_at, resources};
 
-const MARK: &str = "PDFReaderStamp";
+pub(crate) const MARK: &str = "PDFReaderStamp";
 /// Noms des ressources ajoutées aux pages : groupes du filigrane et du fond, leurs opacités.
 const WATERMARK: &str = "PRStampWm";
 const BACKGROUND: &str = "PRStampBg";

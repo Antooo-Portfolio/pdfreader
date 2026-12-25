@@ -85,6 +85,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2textedit = await runPhase2TextEdit(engine, actions, path);
     steps.phase2stamps = await runPhase2Stamps(engine, actions, path, await engine.e2ePause());
     steps.phase2ocr = await runPhase2Ocr(engine, actions, path);
+    steps.phase2scan = await runPhase2Scan(engine, actions, path);
     steps.phase2redact = await runPhase2Redact(engine, actions, path);
     steps.phase2clean = await runPhase2Clean(engine, actions, path);
     steps.phase2paragraph = await runPhase2Paragraph(engine, actions, path);
@@ -127,6 +128,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2textedit as { ok: boolean }).ok &&
       (steps.phase2stamps as { ok: boolean }).ok &&
       (steps.phase2ocr as { ok: boolean }).ok &&
+      (steps.phase2scan as { ok: boolean }).ok &&
       (steps.phase2redact as { ok: boolean }).ok &&
       (steps.phase2clean as { ok: boolean }).ok &&
       (steps.phase2reading as { ok: boolean }).ok &&
@@ -2413,6 +2415,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.powerpoint = await runPhase2PowerPoint(engine, actions, path, await engine.e2ePause());
       r.ok = (r.powerpoint as { ok: boolean }).ok;
+    } else if (stage === "scan") {
+      // Seulement le redressement et le nettoyage d'un scan.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.scan = await runPhase2Scan(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.scan as { ok: boolean }).ok;
     } else if (stage === "rogner") {
       // Seulement le rognage des pages.
       const path = first?.path;
@@ -2815,6 +2823,143 @@ async function runPhase2Ocr(engine: EngineClient, actions: AppActions, path: str
   }
   r.checks = checks;
   r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 5;
+  return r;
+}
+
+/** Phase 2, « Redresser et nettoyer un scan » : proposé par le bandeau « numérisé » ; une page penchée,
+ *  jaunie et bordée de noir devient droite et blanche, une page à l'envers est remise debout, la page
+ *  de texte ne change pas ; annulé depuis la notification ; un seul réglage sur une seule page ;
+ *  enregistré, relu, puis refait sans rien trouver à corriger ; refusé sur un document protégé. */
+async function runPhase2Scan(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  const visible = <T extends Element>(sel: string) => Array.from(document.querySelectorAll<T>(sel)).filter((el) => !el.closest("[hidden]") && !el.closest(".hidden"));
+  const toasts = () => document.querySelector('[aria-label="Notifications"]')?.textContent ?? "";
+  const dialog = () => document.querySelector<HTMLElement>("[data-scan]")?.closest<HTMLElement>('[role="dialog"]') ?? null;
+  const button = (text: string) => Array.from(dialog()?.querySelectorAll<HTMLButtonElement>("button") ?? []).find((b) => b.textContent?.trim() === text);
+  const input = (text: string) => Array.from(dialog()?.querySelectorAll<HTMLLabelElement>("label") ?? []).find((l) => l.textContent?.trim().startsWith(text))?.querySelector("input") ?? null;
+  const openIt = async (name: string, password?: string) => {
+    const doc = await actions.openPath(dir + name, password);
+    if (!doc) throw new Error(name + " introuvable");
+    await waitFor(() => (actions.activeId() === doc.id ? true : null), 5000);
+    return doc;
+  };
+  const gen = (id: number) => actions.openDocs().find((d) => d.id === id)?.generation ?? 0;
+  /** Couleur moyenne d'un petit carré de la page (parts de sa largeur et de sa hauteur). */
+  const color = async (id: number, page: number, x: number, y: number) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.src = engine.tileUrl(id, gen(id), page, 0, 0.3, 0, 0);
+    await img.decode();
+    const c = document.createElement("canvas");
+    [c.width, c.height] = [img.naturalWidth, img.naturalHeight];
+    const g = c.getContext("2d")!;
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(Math.floor(x * c.width), Math.floor(y * c.height), 4, 4).data;
+    return [0, 1, 2].map((k) => Math.round(Array.from({ length: 16 }, (_, i) => d[i * 4 + k] ?? 0).reduce((a, b) => a + b, 0) / 16));
+  };
+  const white = (c: number[]) => c.every((v) => v >= 252);
+  const show = async () => {
+    (await waitFor(() => visible<HTMLButtonElement>('button[aria-label="Redresser et nettoyer un scan"]').find((b) => !b.disabled), 6000)).click();
+    await waitFor(dialog, 4000);
+    await sleep(100 + pauseMs);
+  };
+  /** Lance, puis attend le message et la fermeture de la fenêtre. */
+  const go = async (said: string) => {
+    (await waitFor(() => (button("Améliorer")?.disabled === false ? button("Améliorer") : null), 3000))!.click();
+    const ok = await until(async () => (toasts().includes(said) && !dialog() ? true : null), 40000);
+    await sleep(pauseMs);
+    return !!ok;
+  };
+  let step = "bandeau";
+  try {
+    const flat = await openIt("06-scan-sans-texte.pdf");
+    await waitFor(() => visible("[data-scanned-banner]")[0], 6000);
+    (await waitFor(() => visible<HTMLButtonElement>("button").find((b) => b.textContent?.trim() === "Redresser et nettoyer"), 3000)).click();
+    await waitFor(dialog, 4000);
+    // Aucune amélioration cochée : rien à lancer.
+    const boxes = ["Redresser les pages", "Remettre à l'endroit", "Blanchir le papier", "Effacer les poussières"];
+    const canTurn = (await engine.ocr(flat.id, { kind: "languages" })).languages.length > 0;
+    await sleep(200);
+    const all = boxes.map((b) => input(b)?.checked);
+    boxes.forEach((b) => input(b)?.checked && input(b)?.click());
+    await sleep(100);
+    const off = button("Améliorer")?.disabled;
+    button("Annuler")?.click();
+    await waitFor(() => (!dialog() ? true : null), 4000);
+    r.banner = { all, off, canTurn };
+    checks.banner = all[0] === true && all[1] === canTurn && all[2] === true && all[3] === true && off === true;
+    await actions.closeDoc(flat.id);
+    await sleep(200);
+
+    step = "tout le document";
+    const doc = await openIt("scans.pdf");
+    const before = [await color(doc.id, 0, 0.5, 0.8), await color(doc.id, 0, 0.977, 0.3)];
+    const size = actions.openDocs().find((d) => d.id === doc.id)?.pages[1];
+    const g0 = gen(doc.id);
+    await sleep(pauseMs);
+    await show();
+    const said = await go(`2 pages améliorées (redressées : 1, ${canTurn ? "remises à l'endroit : 1, " : ""}blanchies : 2, nettoyées : 1). Une page non numérisée est restée telle quelle.`);
+    const message = toasts();
+    const undo = Array.from(document.querySelectorAll<HTMLButtonElement>('[aria-label="Notifications"] button')).find((b) => b.textContent?.trim() === "Annuler" && /pages améliorées/.test(b.parentElement?.textContent ?? ""));
+    const after = [await color(doc.id, 0, 0.5, 0.8), await color(doc.id, 0, 0.977, 0.3), await color(doc.id, 1, 0.5, 0.95)];
+    const text = (await engine.textLayer(doc.id, 2)).flat().length;
+    r.all = { said, message: message.slice(0, 160), before, after, text, size };
+    checks.all = said && gen(doc.id) > g0 && before[0]![2]! < 215 && before[1]![0]! < 60 && after.every(white) && text > 20;
+
+    step = "annuler";
+    const g1 = gen(doc.id);
+    if (!undo) throw new Error("« Annuler » absent de la notification");
+    undo.click();
+    await waitFor(() => (gen(doc.id) > g1 ? true : null), 8000);
+    const back = await color(doc.id, 0, 0.5, 0.8);
+    r.undo = { back };
+    checks.undo = back.every((v, i) => Math.abs(v - before[0]![i]!) <= 1);
+    await sleep(pauseMs);
+
+    step = "une page, un seul réglage";
+    await show();
+    boxes.slice(1).forEach((b) => input(b)?.checked && input(b)?.click());
+    input("Page affichée")?.click();
+    await sleep(100 + pauseMs);
+    const one = await go("1 page améliorée (redressées : 1).");
+    const kept = await color(doc.id, 0, 0.5, 0.8);
+    r.one = { one, kept };
+    checks.one = one && !white(kept) && kept.every((v, i) => Math.abs(v - before[0]![i]!) <= 6);
+
+    step = "enregistrer, relire";
+    await show();
+    const rest = await go(`2 pages améliorées (${canTurn ? "remises à l'endroit : 1, " : ""}blanchies : 2, nettoyées : 1).`);
+    const saved = await actions.save(doc.id);
+    await actions.closeDoc(doc.id);
+    await sleep(200);
+    const again = await openIt("scans.pdf");
+    const reread = [await color(again.id, 0, 0.5, 0.8), await color(again.id, 1, 0.5, 0.95)];
+    await show();
+    const nothing = await go("Rien à corriger : le scan est déjà droit et net.");
+    r.saved = { rest, saved, reread, nothing, dirty: actions.openDocs().find((d) => d.id === again.id)?.generation };
+    checks.saved = rest && saved && reread.every(white) && nothing;
+    await actions.closeDoc(again.id);
+    await sleep(200);
+
+    step = "document protégé";
+    const locked = await openIt("09-chiffre-aes256.pdf", "test1234");
+    await show();
+    (await waitFor(() => (button("Améliorer")?.disabled === false ? button("Améliorer") : null), 3000))!.click();
+    const refused = await until(async () => (toasts().includes("Ce document est protégé par un mot de passe. Retirez la protection") ? true : null), 6000);
+    const free = await until(async () => (button("Améliorer")?.disabled === false ? true : null), 2000);
+    await sleep(pauseMs);
+    button("Annuler")?.click();
+    await waitFor(() => (!dialog() ? true : null), 4000);
+    await actions.closeDoc(locked.id);
+    r.refused = { refused, free };
+    checks.refused = !!refused && !!free;
+  } catch (err) {
+    r.error = `${step} : ${String(err)}`;
+  }
+  r.checks = checks;
+  r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length === 6;
   return r;
 }
 

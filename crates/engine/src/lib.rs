@@ -256,6 +256,8 @@ pub mod xlsx;
 pub mod structure;
 pub mod frame;
 pub mod ocr;
+mod paper;
+pub mod scans;
 pub mod redact;
 pub mod replace;
 pub mod clean;

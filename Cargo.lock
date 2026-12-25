@@ -2963,6 +2963,7 @@ name = "pdfreader-engine"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "fax",
  "flate2",
  "getrandom 0.4.3",
  "image",

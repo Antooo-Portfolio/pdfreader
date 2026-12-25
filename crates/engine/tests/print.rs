@@ -49,10 +49,11 @@ fn opts(out: &Path, pages: Vec<i32>, comments: bool) -> PrintOptions {
     }
 }
 
-/// Le spouleur écrit le fichier après coup : on attend qu'il soit complet (taille stable).
+/// Le spouleur écrit le fichier après coup : on attend qu'il soit complet (taille stable), 45 s au plus : il est lent
+/// quand les autres tests occupent tout l'ordinateur.
 fn wait_file(p: &Path) {
     let mut last = 0;
-    for _ in 0..150 {
+    for _ in 0..450 {
         std::thread::sleep(std::time::Duration::from_millis(100));
         let len = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
         if len > 0 && len == last && std::fs::File::options().write(true).open(p).is_ok() {

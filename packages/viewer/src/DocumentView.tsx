@@ -29,6 +29,7 @@ import {
   TextCursorInput,
   Shrink,
   Droplets,
+  ScanLine,
   ScanText,
   Link2,
   ImagePlus,
@@ -86,6 +87,7 @@ import { CompressDialog } from "./CompressDialog";
 import { CleanDialog } from "./CleanDialog";
 import { StampsDialog } from "./StampsDialog";
 import { OcrDialog } from "./OcrDialog";
+import { ScanDialog } from "./ScanDialog";
 import { RedactConfirmDialog, RedactSearchDialog } from "./RedactTools";
 import { LinkDialog } from "./LinkDialog";
 import { ExportImageDialog } from "./ExportImageDialog";
@@ -870,6 +872,7 @@ export function DocumentView({
   const [cleaning, setCleaning] = useState(false);
   const [stamping, setStamping] = useState(false);
   const [ocring, setOcring] = useState(false);
+  const [scanning, setScanning] = useState(false);
   /** Document numérisé (aucun texte sur ses premières pages) : bandeau qui propose l'OCR. */
   const [scanned, setScanned] = useState(false);
   const [scannedClosed, setScannedClosed] = useState(false);
@@ -2725,6 +2728,18 @@ export function DocumentView({
             isDisabled={!canEditContent}
           />
           <IconButton
+            label={
+              canEditContent
+                ? t("Redresser et nettoyer un scan")
+                : protectedOn
+                  ? t("Vue protégée : activez la modification pour nettoyer un scan")
+                  : t("Modification du contenu désactivée par l'auteur")
+            }
+            icon={<ScanLine size={18} />}
+            onPress={() => setScanning(true)}
+            isDisabled={!canEditContent}
+          />
+          <IconButton
             label={protectedOn ? t("Vue protégée : activez la modification pour compresser le document") : t("Réduire la taille du fichier")}
             icon={<Shrink size={18} />}
             onPress={() => setCompressing(true)}
@@ -3219,9 +3234,14 @@ export function DocumentView({
           onDismiss={() => setScannedClosed(true)}
           actions={
             canEditContent ? (
-              <Button size="sm" variant="ghost" onPress={() => setOcring(true)}>
-                {t("Reconnaître le texte")}
-              </Button>
+              <>
+                <Button size="sm" variant="ghost" onPress={() => setScanning(true)}>
+                  {t("Redresser et nettoyer")}
+                </Button>
+                <Button size="sm" variant="ghost" onPress={() => setOcring(true)}>
+                  {t("Reconnaître le texte")}
+                </Button>
+              </>
             ) : undefined
           }
         >
@@ -3590,6 +3610,20 @@ export function DocumentView({
             toast({ tone: words > 0 ? "success" : "info", message, action: undoAction(r.canUndo) });
           }}
           onClose={() => setOcring(false)}
+        />
+      )}
+      {scanning && (
+        <ScanDialog
+          engine={engine}
+          info={info}
+          currentPage={page}
+          onDone={(r, message) => {
+            if (r.info) onPagesChanged(r.info);
+            setPageHistory({ canUndo: r.canUndo, canRedo: r.canRedo });
+            setTextUndo(r.canUndo);
+            toast({ tone: r.info ? "success" : "info", message, action: undoAction(!!r.info && r.canUndo) });
+          }}
+          onClose={() => setScanning(false)}
         />
       )}
       {stamping && (

@@ -1928,3 +1928,36 @@ en place ensuite.
 Publiée le 2026-12-25 (Release v0.20.0) : quatre fichiers identiques en ligne, flux de mise à jour correct, y
 compris à l'ancienne adresse, site à jour en français et en anglais. Vraie mise à jour 0.19.0 → 0.20.0 faite depuis
 l'application : installée, puis relancée.
+
+## Phase 2 — redresser et nettoyer un scan (2026-12-25)
+
+Boîte « Redresser et nettoyer un scan », ouverte par la barre d'outils ou par le bandeau « numérisé ». `paper.rs`
+travaille sur les seuls pixels (inclinaison, papier, taches) ; `scans.rs` fait le lien avec le PDF.
+
+- **Redresser** : inclinaison lue sur le bord des lettres (à défaut, sur les longs traits), mesurée à quelques millièmes
+  de degré près. L'image est redessinée droite : une image tournée par le lecteur s'affiche floue. Le texte de l'OCR et
+  les commentaires suivent ; le filigrane de PDFReader ne bouge pas.
+- **Remettre debout** : l'OCR de Windows lit la page dans les deux sens possibles ; réponse indécise, page laissée.
+- **Blanchir** : couleur du papier relevée par carreaux, ombres comprises, et prolongée sous l'encre. Photos, cases de
+  couleur et surlignages gardés ; une photo pleine page ou une couverture foncée n'est pas touchée.
+- **Nettoyer** : points isolés et bandes noires des bords ; points de suite, trames et bandeaux à texte blanc gardés.
+- **Toutes les façons de ranger un scan** : une image, des bandes, un pochoir sur un fond, une image tournée, une palette.
+  Noir et blanc réécrit sans perte (groupe 4, bibliothèque `fax`, déjà présente par `tiff`), le reste en JPEG.
+- Les pages sont étudiées une à une, puis écrites d'un coup : un échec ne change rien. Annulable en une fois.
+- **Limites** : page courbe (livre épais) non dépliée ; image de plus de 75 millions de pixels tournée sans être
+  redessinée ; document protégé par mot de passe refusé ; une poussière collée au texte reste.
+
+Corrigé au passage, **aussi pour le caviardage** : la purge gardait une ancienne image dans le fichier quand un réglage
+graphique de la page portait le même nom qu'elle. Les noms sont maintenant rangés par genre (`Used`), et le test
+`redactleak` couvre ce cas.
+
+Trouvé par les essais : PDFium oublie la couleur d'une image à palette ou d'un pochoir quand on lui demande ses pixels
+(l'encre bleue devenait noire) ; ces pages passent par le rendu.
+
+Tests : `tests/scans.rs` (angles, vieux scan, sortes d'images, couleurs, texte et commentaires qui suivent, pages
+couchées, pages laissées telles quelles, second passage sans effet) ; une trentaine de pages fabriquées comparées à
+l'œil, avant et après. Ces pages sont des simulations : pas encore d'essai sur la sortie d'un vrai scanner.
+Scénario `--stage scan`.
+Vérification complète verte : 181 tests, scénario de 41 parties trois fois ; captures de la fenêtre et des messages relues.
+L'attente du test d'impression passe de 15 à 45 s au plus : « Microsoft Print to PDF » avait dépassé la limite une fois,
+ordinateur très occupé (trois passages seuls réussis).

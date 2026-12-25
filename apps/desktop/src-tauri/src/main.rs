@@ -10,7 +10,7 @@ mod protocol;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use engine::{AnnotOp, CertOp, DocInfo, Engine, NewContent, OcrOp, PageOp, PageTextOp, RedactArea, Request, SaveResult, SignRequest, StampOp, TextEditOp, OfficeStep};
+use engine::{AnnotOp, CertOp, DocInfo, Engine, NewContent, OcrOp, ScanOp, PageOp, PageTextOp, RedactArea, Request, SaveResult, SignRequest, StampOp, TextEditOp, OfficeStep};
 use pdfreader_engine::OpenError;
 use serde_json::Value;
 use tauri::http::Response;
@@ -713,6 +713,12 @@ async fn doc_redact(doc: u32, areas: Vec<RedactArea>, fill: [u8; 3], engine: Sta
 #[tauri::command]
 async fn doc_ocr(doc: u32, op: OcrOp, engine: State<'_, Engine>) -> Result<Value, String> {
     engine.ask(Request::Ocr { doc, op }).await
+}
+
+/// Redresser et nettoyer un scan : une page, fin de série, abandon.
+#[tauri::command]
+async fn doc_scan(doc: u32, op: ScanOp, engine: State<'_, Engine>) -> Result<Value, String> {
+    engine.ask(Request::Scan { doc, op }).await
 }
 
 /// Filigrane, en-têtes et pieds de page : réglage en place, application, retrait (annulables).
@@ -1448,6 +1454,7 @@ fn main() {
             doc_page_text,
             doc_stamps,
             doc_ocr,
+            doc_scan,
             doc_redact,
             doc_edit_link,
             doc_edit_document,

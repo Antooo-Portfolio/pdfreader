@@ -20,7 +20,7 @@ use tauri::http::Response;
 use tauri::{AppHandle, Emitter, Manager, UriSchemeResponder};
 use tokio::sync::oneshot;
 
-pub use crate::protocol::{AnnotOp, CertOp, DocInfo, NewContent, OcrOp, OpenResult, PageOp, PageTextOp, RedactArea, Request, SaveResult, SignRequest, StampOp, TextEditOp, OfficeStep};
+pub use crate::protocol::{AnnotOp, CertOp, DocInfo, NewContent, OcrOp, ScanOp, OpenResult, PageOp, PageTextOp, RedactArea, Request, SaveResult, SignRequest, StampOp, TextEditOp, OfficeStep};
 use crate::protocol::{Answer, Envelope, read_frame, write_frame};
 
 /// Pourquoi une demande n'a pas abouti.

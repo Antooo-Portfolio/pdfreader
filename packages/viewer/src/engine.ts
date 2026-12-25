@@ -674,6 +674,8 @@ export interface EngineClient {
   stamps(doc: number, op: StampOp): Promise<StampsResult>;
   /** Reconnaître le texte (OCR, moteur de Windows) : langues, une page, fin de série, retrait. */
   ocr(doc: number, op: OcrOp): Promise<OcrResult>;
+  /** Redresser et nettoyer un scan : une page étudiée, puis écriture de toutes, ou abandon. */
+  scan(doc: number, op: ScanOp): Promise<ScanResult>;
   /** Images du contenu d'une page : liste (`op` nul), ou modification (annulable avec les pages ; la
    *  génération du document change). */
   pageImages(doc: number, page: number, op: ImageOp | null): Promise<PageImagesResult>;
@@ -1029,6 +1031,39 @@ export interface OcrResult {
   words: number;
   /** Page laissée telle quelle : elle avait déjà du texte. */
   skipped: boolean;
+  info: DocInfo | null;
+  canUndo: boolean;
+  canRedo: boolean;
+}
+
+/** Redresser et nettoyer un scan. Les pages sont étudiées une à une (`first` : début d'une série) sans
+ *  que le document change ; « finish » les écrit d'un coup (annulable), « cancel » les oublie. */
+export interface ScanOptions {
+  /** Redresser les pages un peu penchées. */
+  straighten: boolean;
+  /** Remettre debout les pages couchées ou à l'envers (demande une langue d'OCR dans Windows). */
+  upright: boolean;
+  /** Blanchir le papier et renforcer l'encre. */
+  whiten: boolean;
+  /** Effacer les poussières et les bords noirs. */
+  clean: boolean;
+}
+export type ScanOp = { kind: "page"; page: number; first: boolean; options: ScanOptions } | { kind: "finish" } | { kind: "cancel" };
+export interface ScanReport {
+  /** Fausse : la page n'est pas numérisée, elle reste telle quelle. */
+  scanned: boolean;
+  /** Degrés dont la page penchait. */
+  angle: number;
+  /** Quarts de tour donnés, dans le sens des aiguilles d'une montre. */
+  quarters: number;
+  whitened: boolean;
+  specks: number;
+  edges: number;
+}
+export interface ScanResult {
+  /** Page étudiée. */
+  report: ScanReport | null;
+  /** Document à jour, s'il a changé. */
   info: DocInfo | null;
   canUndo: boolean;
   canRedo: boolean;
