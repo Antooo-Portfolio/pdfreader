@@ -10,7 +10,7 @@ Navigation (page suivante / précédente / aller à / première / dernière),lec
 Vue précédente / suivante (historique de navigation),lecture,should,yes,yes,"M3 : Alt+← / Alt+→ et boutons de la barre ; sauts inscrits (liens, signets, numéro de page, vignettes, commentaires, Début / Fin), 100 positions"
 Pivoter l'affichage,lecture,must,yes,yes,"M2 : rotation de la vue par 90° (menu Affichage, Ctrl+Maj+flèches), sélection et surlignage justes sur une page tournée (test e2e : écart < 1 pt)"
 Plein écran et mode lecture,lecture,should,yes,yes,"M3 : mode lecture Ctrl+H (barres et onglets masqués, barre flottante), plein écran Ctrl+L / F11 (une page ajustée, fond noir, clic pour avancer, clic droit pour reculer), Échap pour sortir ; réglages du document inchangés"
-Défilement automatique,lecture,could,yes,no,
+Défilement automatique,lecture,could,yes,yes,"Phase 2 : Ctrl+Maj+H ou menu « Affichage des pages » : le document avance seul, neuf vitesses (flèches haut et bas, ou touches 1 à 9), sens inverse (-), pause (espace), arrêt (Échap ou fin du document) ; toutes les dispositions, y compris page par page et plein écran ; attend pendant une sélection à la souris ou une boîte ouverte ; écran gardé allumé ; vitesse retenue"
 Thème clair / sombre,lecture,must,yes,yes,"M2 : menu Apparence (Comme Windows / Clair / Sombre / Contraste élevé), mémorisé, barre de titre comprise"
 Ouvrir un PDF protégé par mot de passe,lecture,must,yes,yes,"M2 : testé de bout en bout (AES-256 : mot de passe demandé, mauvais mot de passe refusé, ouverture)"
 Respect des permissions (impression / copie interdites),lecture,must,yes,yes,"M2 : copie bloquée, commentaires désactivés, impression refusée si interdite, impression en image à 150 ppp si seule la basse qualité est permise"

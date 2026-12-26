@@ -2050,3 +2050,14 @@ Limites : pas de TWAIN sans WIA ; chargeur pas encore essayé avec de vraies feu
 fait pas). Scanner simulé pour les tests ; scénario `--stage numeriser`.
 Vérification complète verte : 192 tests, scénario de 44 parties trois fois ; captures relues. Au passage, scénario « Calques » :
 il cliquait parfois avant que le panneau soit à jour (échec reproduit à l’identique en forçant le cas, puis supprimé).
+
+## Phase 2 — défilement automatique (2026-12-26)
+
+Ctrl+Maj+H, ou menu « Affichage des pages » : le document avance seul. Petite barre : vitesse de 1 à 9, sens, pause, arrêt ;
+au clavier, flèches haut et bas, chiffres, « - », espace, Échap. Tout est dans `AutoScroll.tsx`.
+
+- Molette, lien, zoom ou saut de page : le défilement repart du nouvel endroit. Il attend tant que le bouton de la souris est
+  enfoncé sur la page, ou qu'une boîte est ouverte ; il s'arrête en fin de document ou en changeant d'onglet.
+- Page par page : attente en bas de page, le temps qu'il aurait fallu pour faire défiler un écran, puis page suivante.
+- Écran gardé allumé pendant le défilement ; vitesse retenue. Scénario `--stage defilement`.
+Vérification complète verte : 192 tests, scénario de 45 parties trois fois ; captures relues.

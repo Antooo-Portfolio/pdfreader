@@ -1514,6 +1514,14 @@ EN = {
     "Tourner la page {page}": "Rotate page {page}",
     "Retirer la page {page}": "Remove page {page}",
     "Scanner": "Scanner",
+    "Arrêter le défilement": "Stop scrolling",
+    "Défilement automatique": "Automatic scrolling",
+    "Défiler vers le bas": "Scroll down",
+    "Défiler vers le haut": "Scroll up",
+    "En pause": "Paused",
+    "Moins vite": "Slower",
+    "Plus vite": "Faster",
+    "Vitesse {speed}": "Speed {speed}",
 }
 
 

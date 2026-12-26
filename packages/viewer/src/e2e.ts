@@ -108,6 +108,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2print = await runPhase2Print(engine, actions, path);
     steps.phase2customstamps = await runPhase2CustomStamps(engine, actions, path);
     steps.phase2create = await runPhase2Create(engine, actions, path);
+    steps.phase2autoscroll = await runPhase2AutoScroll(engine, actions, path);
     steps.phase2scanner = await runPhase2Scanner(engine, actions, path);
     steps.phase2folder = await runPhase2Folder(engine, actions, path);
     steps.ok =
@@ -154,6 +155,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2print as { ok: boolean }).ok &&
       (steps.phase2customstamps as { ok: boolean }).ok &&
       (steps.phase2create as { ok: boolean }).ok &&
+      (steps.phase2autoscroll as { ok: boolean }).ok &&
       (steps.phase2scanner as { ok: boolean }).ok &&
       (steps.phase2folder as { ok: boolean }).ok;
   } catch (e) {
@@ -2475,6 +2477,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.scanner = await runPhase2Scanner(engine, actions, path, await engine.e2ePause());
       r.ok = (r.scanner as { ok: boolean }).ok;
+    } else if (stage === "defilement") {
+      // Seulement le défilement automatique.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.autoscroll = await runPhase2AutoScroll(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.autoscroll as { ok: boolean }).ok;
     } else if (stage === "dossier") {
       // Seulement la recherche dans un dossier.
       const path = first?.path;
@@ -4586,6 +4594,111 @@ async function runPhase2Create(engine: EngineClient, actions: AppActions, path: 
   }
   r.checks = checks;
   r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 8;
+  return r;
+}
+
+/** Défilement automatique : vitesse, pause, sens, molette, fin du document, page par page. */
+async function runPhase2AutoScroll(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const visible = <E extends HTMLElement>(css: string, root: ParentNode = document) => Array.from(root.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]") && !e.closest(".hidden"));
+  const bar = () => visible("[data-autoscroll]")[0] ?? null;
+  const area = () => visible('[role="document"]')[0]!;
+  const key = (k: string, more: KeyboardEventInit = {}) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...more }));
+  const press = async (label: string) => (await waitFor(() => visible<HTMLButtonElement>("button", bar() ?? document).find((b) => b.getAttribute("aria-label") === label && !b.disabled), 4000)).click();
+  const says = (text: string) => waitFor(() => bar()?.querySelector('[role="status"]')?.textContent === text, 3000).then(() => true, () => false);
+  /** Pixels par seconde, mesurés. */
+  const pace = async (ms = 700) => {
+    const [y, t0] = [area().scrollTop, performance.now()];
+    await sleep(ms);
+    return Math.round(((area().scrollTop - y) * 1000) / (performance.now() - t0));
+  };
+  const near = (v: number, want: number) => Math.abs(v - want) <= Math.abs(want) * 0.35 + 4;
+  let step = "démarrer";
+  try {
+    for (let id = actions.activeId(); id; id = actions.activeId()) {
+      await actions.closeDoc(id);
+      await sleep(200);
+    }
+    const doc = await actions.openPath(dirOf(path) + "01-texte-10p.pdf");
+    if (!doc) throw new Error("01-texte-10p.pdf introuvable");
+    const view = await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null), 5000);
+    view.jumpTo(1);
+    await sleep(500);
+    await engine.setPreference("autoScrollSpeed", 5);
+    key("H", { ctrlKey: true, shiftKey: true });
+    checks.starts = await says("Vitesse 5");
+    r.usual = await pace();
+    await sleep(pauseMs);
+
+    step = "vitesse";
+    key("8");
+    checks.speed = (await says("Vitesse 8")) && near(r.usual as number, 60);
+    r.fast = await pace();
+    key("ArrowUp");
+    checks.slower = (await says("Vitesse 7")) && near(r.fast as number, 220);
+    await press("Plus vite");
+    checks.faster = await says("Vitesse 8");
+
+    step = "pause";
+    await press("Pause");
+    await says("En pause");
+    r.paused = await pace(300);
+    await sleep(pauseMs);
+    checks.paused = r.paused === 0;
+    await press("Reprendre");
+
+    step = "autre endroit";
+    // Aller ailleurs n'arrête pas le défilement : il repart de là.
+    view.jumpTo(5);
+    await sleep(300);
+    const from = view.view().page;
+    r.elsewhere = [from, await pace()];
+    checks.elsewhere = from === 5 && near((r.elsewhere as number[])[1]!, 220);
+
+    step = "remonter";
+    await press("Défiler vers le haut");
+    await sleep(100);
+    r.up = await pace();
+    checks.up = near(r.up as number, -220);
+    await sleep(pauseMs);
+
+    step = "arrêter";
+    key("Escape");
+    await waitFor(() => (bar() ? null : true), 3000);
+    checks.stops = (await pace(300)) === 0;
+    checks.remembered = (await engine.preferences()).autoScrollSpeed === 8;
+
+    step = "fin du document";
+    view.jumpTo(10);
+    await sleep(400);
+    key("H", { ctrlKey: true, shiftKey: true });
+    await says("Vitesse 8");
+    key("9");
+    checks.ends = await waitFor(() => (bar() ? null : true), 15000).then(() => area().scrollTop >= area().scrollHeight - area().clientHeight - 2, () => false);
+
+    step = "page par page";
+    key("l", { ctrlKey: true });
+    await sleep(600);
+    view.jumpTo(1);
+    await sleep(400);
+    key("H", { ctrlKey: true, shiftKey: true });
+    await waitFor(bar, 3000);
+    key("9");
+    await sleep(pauseMs);
+    checks.pages = await waitFor(() => (view.view().page >= 3 ? true : null), 20000).then(() => true, () => false);
+    // Échap arrête le défilement avant de quitter le plein écran.
+    key("Escape");
+    await waitFor(() => (bar() ? null : true), 3000);
+    checks.fullscreen = !!visible("[data-immersive-bar]")[0];
+    key("Escape");
+    await waitFor(() => (visible("[data-immersive-bar]")[0] ? null : true), 3000);
+    await actions.closeDoc(doc.id);
+  } catch (e) {
+    r.error = `${step} : ${String(e)}`;
+  }
+  r.checks = checks;
+  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 12;
   return r;
 }
 
