@@ -2,7 +2,7 @@
  *  .pfx, ou créée ici), ce que montre le cadre, puis signer et enregistrer. */
 import { Banner, Button, Checkbox, Dialog, locale, RadioGroup, t, TextField, useToast } from "@pdfreader/ui";
 import { useEffect, useMemo, useState } from "react";
-import type { Box, CertSource, DocInfo, EngineClient, Identity, SavedSignature, SaveResult } from "./engine";
+import type { Box, CertifyLevel, CertSource, DocInfo, EngineClient, Identity, SavedSignature, SaveResult } from "./engine";
 
 export interface SignPlace {
   page: number;
@@ -22,6 +22,8 @@ export function signError(e: unknown): string {
   if (m.includes("expired")) return t("Ce certificat a expiré : il ne peut plus signer.");
   if (m.includes("usage")) return t("Ce certificat n'est pas prévu pour signer.");
   if (m.includes("breaks_signature")) return t("Ce document est déjà signé et vous avez modifié ses pages : l'enregistrer rendrait la signature précédente non valide. Rouvrez-le sans ces modifications pour le signer.");
+  if (m.includes("breaks_certification")) return t("Vous avez fait des modifications que l'auteur de ce document ne permet pas : les enregistrer rendrait sa certification non valide. Rouvrez-le sans ces modifications pour le signer.");
+  if (m.includes("already_signed")) return t("Ce document est déjà signé : seule la première signature peut le certifier.");
   if (m.includes("certified")) return t("L'auteur de ce document l'a certifié en interdisant toute modification, y compris une nouvelle signature.");
   if (m.includes("encrypted")) return t("Ce document est protégé par un mot de passe : retirez d'abord la protection (Protéger), puis signez-le.");
   if (m.includes("xfa")) return t("Ce formulaire (XFA) ne peut pas être signé ici.");
@@ -87,6 +89,10 @@ export function CertSignDialog({
   const [reason, setReason] = useState("");
   const [location, setLocation] = useState("");
   const [withDrawn, setWithDrawn] = useState(true);
+  /** Certifier : possible tant que personne n'a signé. */
+  const [certifying, setCertifying] = useState(false);
+  const [level, setLevel] = useState<CertifyLevel>(2);
+  const certify = certifying && info.signatureCount === 0 ? level : null;
   // Fichier .pfx
   const [path, setPath] = useState("");
   const [password, setPassword] = useState("");
@@ -119,12 +125,12 @@ export function CertSignDialog({
     if (!current) return [];
     const when = new Intl.DateTimeFormat(locale(), { dateStyle: "short", timeStyle: "short" }).format(now);
     return [
-      t("Signé numériquement par {name}", { name: current.name }),
+      certify ? t("Certifié par {name}", { name: current.name }) : t("Signé numériquement par {name}", { name: current.name }),
       t("Le {date}", { date: when }),
       ...(reason.trim() ? [t("Motif : {reason}", { reason: reason.trim() })] : []),
       ...(location.trim() ? [t("Lieu : {place}", { place: location.trim() })] : []),
     ];
-  }, [current, now, reason, location]);
+  }, [current, now, reason, location, certify]);
 
   const go = (v: typeof view) => {
     setError(null);
@@ -183,14 +189,14 @@ export function CertSignDialog({
       const source: CertSource = filed?.id.id === current.id ? filed.source : { kind: "store", id: current.id };
       const r = await engine.certSign(
         info.id,
-        { page: place.page, field: place.field?.index ?? null, rect: place.rect, source, reason, location, lines },
+        { page: place.page, field: place.field?.index ?? null, rect: place.rect, source, reason, location, lines, certify },
         withDrawn && !!drawn,
         lines.every((l) => STANDARD.test(l)) ? null : textImage(lines),
         target,
       );
       lastUsed = current.id;
       onDone(r.info, r.save);
-      toast({ tone: "success", message: t("« {name} » est signé et enregistré.", { name: r.info.name }) });
+      toast({ tone: "success", message: certify ? t("« {name} » est certifié et enregistré.", { name: r.info.name }) : t("« {name} » est signé et enregistré.", { name: r.info.name }) });
       onClose();
     });
   };
@@ -284,6 +290,29 @@ export function CertSignDialog({
               <Checkbox isSelected={withDrawn} onChange={setWithDrawn} isDisabled={busy}>
                 {t("Ajouter ma signature dessinée")}
               </Checkbox>
+            )}
+            {info.signatureCount === 0 && (
+              <section className="flex flex-col gap-2" data-certify>
+                <Checkbox isSelected={certifying} onChange={setCertifying} isDisabled={busy}>
+                  {t("Certifier le document, en tant qu'auteur")}
+                </Checkbox>
+                {certifying && (
+                  <div className="flex flex-col gap-2 pl-6">
+                    <RadioGroup
+                      label={t("Ce que les autres pourront faire ensuite")}
+                      value={String(level)}
+                      onChange={(v) => setLevel(Number(v) as CertifyLevel)}
+                      isDisabled={busy}
+                      options={[
+                        { id: "1", label: t("Rien, pas même signer") },
+                        { id: "2", label: t("Remplir les formulaires et signer") },
+                        { id: "3", label: t("Remplir les formulaires, signer et commenter") },
+                      ]}
+                    />
+                    <p className="text-sm text-muted">{t("Ce n'est pas un verrou : toute autre modification reste possible, mais elle rend la certification non valide, et cela se voit.")}</p>
+                  </div>
+                )}
+              </section>
             )}
             {current && (
               <section className="flex flex-col gap-1">

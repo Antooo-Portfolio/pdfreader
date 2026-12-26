@@ -233,11 +233,16 @@ export interface Identity {
 /** Changement fait après une signature. */
 export type SignatureChange = "signed" | "archive" | "filled" | "comments" | "bookmarks" | "fields" | "pages" | "content" | "signature" | "document" | "unknown";
 
+/** Ce que l'auteur qui certifie permet ensuite : 1 rien, 2 remplir et signer, 3 commenter aussi. */
+export type CertifyLevel = 1 | 2 | 3;
+
 /** Contrôle d'une signature numérique du fichier enregistré. Dates en millisecondes, pages à partir de 0. */
 export interface SignatureReport {
   field: string;
   page: number | null;
   purpose: "approval" | "certification" | "timestamp";
+  /** Certification : ce que l'auteur permet encore. */
+  allowed: CertifyLevel | null;
   verdict: "valid" | "changed" | "broken" | "damaged" | "unsupported";
   /** Nom inscrit par le logiciel du signataire (le certificat fait foi). */
   name: string;
@@ -280,6 +285,8 @@ export interface CertSignRequest {
   location: string;
   /** Texte montré dans le cadre. */
   lines: string[];
+  /** Certifier le document (première signature seulement). */
+  certify?: CertifyLevel | null;
 }
 
 export type FieldKind = "text" | "checkbox" | "radio" | "combo" | "list" | "button" | "signature" | "unknown";
@@ -613,7 +620,8 @@ export interface EngineClient {
   importPreferences(path?: string): Promise<number | null>;
   /** Thème de la barre de titre de la fenêtre (null : celui du système). */
   setWindowTheme(theme: "light" | "dark" | null): Promise<void>;
-  /** Rejette avec "file_changed", "file_locked", ou "breaks_signature" si le fichier doit être réécrit
+  /** Rejette avec "file_changed", "file_locked", "breaks_certification" si l'auteur
+   *  ne permet pas ces modifications, ou "breaks_signature" si le fichier doit être réécrit
    *  alors qu'il est signé (`force` : enregistrer quand même). */
   save(doc: number, path?: string, force?: boolean): Promise<SaveResult>;
   /** Identités numériques de Windows qui ont une clé privée. */

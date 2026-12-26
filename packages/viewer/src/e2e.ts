@@ -100,6 +100,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2detect = await runPhase2Detect(engine, actions, path);
     steps.phase2compare = await runPhase2Compare(actions, path);
     steps.phase2sign = await runPhase2Sign(engine, actions, path);
+    steps.phase2certify = await runPhase2Certify(engine, actions, path);
     steps.phase2verify = await runPhase2Verify(engine, actions, path);
     steps.phase2replace = await runPhase2Replace(engine, actions, path);
     steps.phase2crop = await runPhase2Crop(engine, actions, path);
@@ -140,6 +141,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2detect as { ok: boolean }).ok &&
       (steps.phase2compare as { ok: boolean }).ok &&
       (steps.phase2sign as { ok: boolean }).ok &&
+      (steps.phase2certify as { ok: boolean }).ok &&
       (steps.phase2verify as { ok: boolean }).ok &&
       (steps.phase2replace as { ok: boolean }).ok &&
       (steps.phase2paragraph as { ok: boolean }).ok &&
@@ -2429,6 +2431,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.layers = await runPhase2Layers(engine, actions, path, await engine.e2ePause());
       r.ok = (r.layers as { ok: boolean }).ok;
+    } else if (stage === "certifier") {
+      // Seulement la certification d'un document par son auteur.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.certify = await runPhase2Certify(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.certify as { ok: boolean }).ok;
     } else if (stage === "rogner") {
       // Seulement le rognage des pages.
       const path = first?.path;
@@ -3983,6 +3991,94 @@ async function runPhase2Sign(engine: EngineClient, actions: AppActions, path: st
   }
   r.checks = checks;
   r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 12;
+  return r;
+}
+
+/** Certifier un document : choix du niveau, panneau Signatures, avertissement avant d'enregistrer ce que
+ *  l'auteur ne permet pas, certification proposée à la première signature seulement. */
+async function runPhase2Certify(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  let step = "début";
+  try {
+    const visible = <E extends HTMLElement>(css: string) => Array.from(document.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]") && !e.closest(".hidden"));
+    const click = async (label: string, root = "body") =>
+      (await waitFor(() => visible<HTMLButtonElement>(`${root} button`).find((b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === label && !b.disabled && b.getAttribute("aria-disabled") !== "true"), 6000)).click();
+    const box = "[role='dialog']";
+    const input = (label: string) => visible<HTMLElement>("[data-certify] label").find((l) => l.textContent?.includes(label))?.querySelector<HTMLInputElement>("input") ?? null;
+    const preview = () => visible("[data-cert-preview]")[0]?.textContent ?? "";
+    const work = dir + "a-certifier.pdf";
+    await engine.combine([dir + "01-texte-10p.pdf"], work, { size: { kind: "a4" }, margin: 0 });
+    // Magasin de certificats en mémoire pendant le scénario : rien n'est ajouté à Windows.
+    await engine.createCertificate({ name: "Anne Autrice", organization: "", email: "", file: null });
+    const doc = await actions.openPath(work);
+    if (!doc) throw new Error("copie introuvable");
+    await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
+    const gen = () => actions.openDocs().find((d) => d.id === doc.id)?.generation ?? 0;
+    await waitFor(() => visible('[data-page-index="0"] img')[0], 8000);
+    for (const b of document.querySelectorAll<HTMLButtonElement>('[aria-label="Notifications"] button')) if (b.getAttribute("aria-label")) b.click();
+    const openDialog = async () => {
+      await click("Signer (cliquez sur la page)");
+      await click("Signer avec un certificat…");
+      await click("Placer sur cette page");
+      await waitFor(() => (preview() ? true : null), 8000);
+    };
+
+    step = "choisir le niveau";
+    await openDialog();
+    const before = preview();
+    checks.offered = before.includes("Signé numériquement par") && !visible("[data-certify] input[type='radio']").length;
+    (await waitFor(() => input("Certifier le document"), 3000)).click();
+    await waitFor(() => (visible("[data-certify] input[type='radio']").length === 3 ? true : null), 3000);
+    checks.level = !!input("Remplir les formulaires et signer")?.checked && preview().includes("Certifié par");
+    await sleep(100 + pauseMs);
+
+    step = "certifier";
+    let g = gen();
+    await click("Signer et remplacer", box);
+    await waitFor(() => (gen() > g && !visible("[data-cert-sign]").length ? true : null), 20000);
+    const [report] = await engine.signatures(doc.id);
+    r.report = report && { purpose: report.purpose, allowed: report.allowed, verdict: report.verdict };
+    checks.certified = report?.purpose === "certification" && report.allowed === 2 && report.verdict === "valid" && report.current;
+
+    step = "panneau";
+    if (!visible("[data-signatures]").length) await click("Signatures (1)");
+    const card = await waitFor(() => visible("[data-signature]")[0], 6000);
+    r.card = card.textContent?.slice(0, 200);
+    checks.panel = !!card.textContent?.includes("Certifié par son auteur. Il permet seulement de remplir les champs et de signer.");
+    await sleep(pauseMs);
+
+    step = "modification interdite";
+    await engine.addNote(doc.id, 0, 60, 300, "Remarque", [255, 225, 77]);
+    const again = await engine.certSign(doc.id, { page: 0, field: null, rect: [60, 60, 200, 60], source: { kind: "store", id: (await engine.certificates()).find((i) => i.name === "Anne Autrice")!.id }, reason: "", location: "", lines: [] }, false, null, null).then(() => "signé", String);
+    checks.signRefused = again.includes("breaks_certification");
+    checks.warned = !(await actions.save(doc.id)) && !!(await waitFor(() => visible("[role='alertdialog']").find((d) => d.textContent?.includes("ne permet pas ces modifications")), 4000).catch(() => null));
+    await sleep(100 + pauseMs);
+    await click("Annuler", "[role='alertdialog']");
+    await waitFor(() => (visible("[role='alertdialog']").length ? null : true), 3000);
+    checks.untouched = (await engine.signatures(doc.id))[0]?.verdict === "valid";
+
+    step = "enregistrer quand même";
+    g = gen();
+    await actions.save(doc.id);
+    await click("Enregistrer quand même", "[role='alertdialog']");
+    await waitFor(() => (gen() > g ? true : null), 8000);
+    const [after] = await engine.signatures(doc.id);
+    r.after = after && { verdict: after.verdict, breaking: after.breaking };
+    checks.told = after?.verdict === "changed" && after.breaking.join() === "comments";
+
+    step = "deuxième signature";
+    await openDialog();
+    checks.once = !visible("[data-certify]").length;
+    await click("Annuler", box);
+    await waitFor(() => (visible("[data-cert-sign]").length ? null : true), 3000);
+    await actions.closeDoc(doc.id);
+  } catch (e) {
+    r.error = `${step} : ${String(e)}`;
+  }
+  r.checks = checks;
+  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 9;
   return r;
 }
 

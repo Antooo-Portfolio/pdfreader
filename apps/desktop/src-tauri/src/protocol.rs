@@ -395,6 +395,9 @@ pub struct SignRequest {
     #[serde(default)]
     pub location: String,
     pub lines: Vec<String>,
+    /// Certifier (1 à 3) : voir `eng::sign::Request`.
+    #[serde(default)]
+    pub certify: Option<u8>,
 }
 
 /// Texte existant : lignes et paragraphes de la page, ou nouveau texte de l'un d'eux (vide : effacé).

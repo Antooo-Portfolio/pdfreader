@@ -30,6 +30,9 @@ pub struct Request<'a> {
     pub text_image: Option<&'a [u8]>,
     /// Signature dessinée (PNG).
     pub picture: Option<&'a [u8]>,
+    /// Certifier : ce que les autres pourront encore faire. 1 : rien ; 2 : remplir et signer ;
+    /// 3 : remplir, signer et commenter. Seulement pour la première signature du document.
+    pub certify: Option<u8>,
 }
 
 /// Le texte peut-il s'écrire avec la police standard ?
@@ -65,7 +68,8 @@ const MARK: &[u8] = b"PDFRDSIG";
 pub type SignFn<'a> = &'a dyn Fn(&[&[u8]]) -> Result<Vec<u8>>;
 
 /// Signe `base` ; `room` : place réservée à la signature, calculée par `signer` sur les octets couverts.
-/// Erreurs : « unreadable », « encrypted », « xfa », « certified », « signed_field », « not_a_signature ».
+/// Erreurs : « unreadable », « encrypted », « xfa », « certified », « signed_field », « not_a_signature »,
+/// « already_signed » (certification qui ne serait pas la première signature).
 pub fn sign(base: &[u8], req: &Request, room: usize, signer: SignFn) -> Result<Vec<u8>> {
     let mut doc = Document::load_mem(base).map_err(|e| anyhow::anyhow!("unreadable: {e}"))?;
     if doc.is_encrypted() {
@@ -73,6 +77,9 @@ pub fn sign(base: &[u8], req: &Request, room: usize, signer: SignFn) -> Result<V
     }
     if locked(&doc) {
         bail!("certified");
+    }
+    if req.certify.is_some() && crate::signatures::is_signed(&doc) {
+        bail!("already_signed");
     }
     let old_max = doc.max_id;
     let root = doc.trailer.get(b"Root").and_then(|r| r.as_reference()).map_err(|_| anyhow::anyhow!("unreadable: catalogue"))?;
@@ -126,7 +133,17 @@ pub fn sign(base: &[u8], req: &Request, room: usize, signer: SignFn) -> Result<V
             sig.set(key, text_string(v.trim()));
         }
     }
+    if let Some(level) = req.certify {
+        let params = dictionary! { "Type" => "TransformParams", "P" => i64::from(level.clamp(1, 3)), "V" => "1.2" };
+        sig.set("Reference", vec![Object::from(dictionary! { "Type" => "SigRef", "TransformMethod" => "DocMDP", "TransformParams" => params })]);
+    }
     let sig = doc.add_object(sig);
+    if req.certify.is_some() {
+        let mut perms = dict_at(&doc, doc.catalog()?.get(b"Perms").ok()).unwrap_or_default();
+        perms.set("DocMDP", Object::Reference(sig));
+        doc.catalog_mut()?.set("Perms", perms);
+        touched.insert(root);
+    }
     doc.get_dictionary_mut(field)?.set("V", Object::Reference(sig));
     let look = appearance(&mut doc, widget, req)?;
     let w = doc.get_dictionary_mut(widget)?;

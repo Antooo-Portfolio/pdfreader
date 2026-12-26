@@ -77,6 +77,8 @@ pub struct Report {
     /// Page (à partir de 0) où elle est placée.
     pub page: Option<usize>,
     pub purpose: Purpose,
+    /// Certification : ce que l'auteur permet. 1 : rien ; 2 : remplir et signer ; 3 : commenter aussi.
+    pub allowed: Option<i64>,
     pub verdict: Verdict,
     /// Nom inscrit par le logiciel du signataire : utile seulement sans certificat lisible.
     pub name: String,
@@ -146,6 +148,22 @@ fn signature_fields(doc: &Document) -> Vec<Field> {
         .filter(|id| inherited(doc, *id, b"FT").is_some_and(|t| t.as_name().is_ok_and(|t| t == b"Sig")))
         .map(|id| Field { id, name: full_name(doc, id), page: place.get(&id).copied(), value: inherited(doc, id, b"V").and_then(|v| v.as_dict().ok().cloned()).filter(|v| v.has(b"Contents") || v.has(b"ByteRange")) })
         .collect()
+}
+
+/// Le document porte-t-il déjà une signature ?
+pub(crate) fn is_signed(doc: &Document) -> bool {
+    signature_fields(doc).iter().any(|f| f.value.is_some())
+}
+
+/// `after` fait-il perdre à `before` la certification de son auteur ? Non si elle ne valait déjà plus,
+/// ou si l'un des deux ne se lit pas : ce n'est qu'un avertissement avant d'enregistrer.
+pub fn breaks_certification(before: &[u8], after: &[u8], password: Option<&str>) -> bool {
+    let valid = |bytes: &[u8]| {
+        let pages = load(bytes, password).ok()?.page_iter().count();
+        let list = check(bytes, password, pages).ok()?;
+        list.iter().find(|r| r.purpose == Purpose::Certification).map(|r| r.verdict == Verdict::Valid)
+    };
+    valid(before) == Some(true) && valid(after) == Some(false)
 }
 
 fn name_of<'a>(d: &'a Dictionary, key: &[u8]) -> &'a [u8] {
@@ -232,6 +250,7 @@ fn one(bytes: &[u8], password: Option<&str>, doc: &Document, f: &Field, certifie
         field: f.name.clone(),
         page: f.page,
         purpose: if name_of(sig, b"SubFilter") == b"ETSI.RFC3161" { Purpose::Timestamp } else { Purpose::Approval },
+        allowed: None,
         verdict: Verdict::Damaged,
         name: own(sig, doc, b"Name"),
         reason: own(sig, doc, b"Reason"),
@@ -299,6 +318,7 @@ fn one(bytes: &[u8], password: Option<&str>, doc: &Document, f: &Field, certifie
     let value = then.get_dictionary(id).ok().and_then(|d| d.get(b"V").and_then(|v| v.as_reference()).ok());
     if rule.is_some() && (certified.is_none() || certified == value) {
         r.purpose = Purpose::Certification;
+        r.allowed = rule.map(|p| if (1..=3).contains(&p) { p } else { 2 });
     }
     if r.current {
         return r;

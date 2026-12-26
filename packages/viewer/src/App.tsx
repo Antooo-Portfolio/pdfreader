@@ -86,7 +86,7 @@ export function App({ engine }: { engine: EngineClient }) {
   const [opening, setOpening] = useState<string | null>(null);
   const [password, setPassword] = useState<{ path: string; wrong: boolean; value: string } | null>(null);
   /** Enregistrement qui rendrait une signature numérique non valide, en attente d'accord. */
-  const [confirmBreak, setConfirmBreak] = useState<{ id: number; asPath?: string } | null>(null);
+  const [confirmBreak, setConfirmBreak] = useState<{ id: number; asPath?: string; certified: boolean } | null>(null);
   const [confirmClose, setConfirmClose] = useState<{ ids: number[]; quit: boolean } | null>(null);
   const [homeRefresh, setHomeRefresh] = useState(0);
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
@@ -329,8 +329,8 @@ export function App({ engine }: { engine: EngineClient }) {
         return true;
       } catch (e) {
         const msg = String(e);
-        if (msg.includes("breaks_signature")) {
-          setConfirmBreak({ id, asPath });
+        if (msg.includes("breaks_signature") || msg.includes("breaks_certification")) {
+          setConfirmBreak({ id, asPath, certified: msg.includes("breaks_certification") });
         } else if (msg.includes("file_changed")) {
           toast({ tone: "error", message: t("Le fichier a été modifié par un autre programme. Utilisez « Enregistrer sous » pour ne rien perdre."), action: { label: t("Enregistrer sous"), onAction: () => void saveAs(id) } });
         } else if (msg.includes("file_locked")) {
@@ -890,7 +890,7 @@ export function App({ engine }: { engine: EngineClient }) {
 
       {confirmBreak && (
         <Dialog
-          title={t("La signature ne sera plus valide")}
+          title={confirmBreak.certified ? t("La certification ne sera plus valide") : t("La signature ne sera plus valide")}
           role="alertdialog"
           isDismissable={false}
           isOpen
@@ -924,9 +924,13 @@ export function App({ engine }: { engine: EngineClient }) {
           )}
         >
           <p className="text-base">
-            {t("« {name} » porte une signature numérique. Vos modifications changent ses pages : une fois enregistrées, la signature sera signalée comme non valide. Enregistrez sous un autre nom pour garder l'original signé.", {
-              name: docs.find((d) => d.info.id === confirmBreak.id)?.info.name ?? "",
-            })}
+            {confirmBreak.certified
+              ? t("L'auteur de « {name} » l'a certifié et ne permet pas ces modifications : une fois enregistrées, sa certification sera signalée comme non valide. Enregistrez sous un autre nom pour garder l'original certifié.", {
+                  name: docs.find((d) => d.info.id === confirmBreak.id)?.info.name ?? "",
+                })
+              : t("« {name} » porte une signature numérique. Vos modifications changent ses pages : une fois enregistrées, la signature sera signalée comme non valide. Enregistrez sous un autre nom pour garder l'original signé.", {
+                  name: docs.find((d) => d.info.id === confirmBreak.id)?.info.name ?? "",
+                })}
           </p>
         </Dialog>
       )}
