@@ -12,7 +12,7 @@
 //! visible. Chaque page est étudiée seule ([`study`]), puis tout est écrit d'un coup ([`apply`]).
 
 use anyhow::{Context, Result, bail};
-use fax::{BitWriter, Bits, Color, VecWriter, encoder::Encoder};
+use fax::{Color, VecWriter, encoder::Encoder};
 use lopdf::{Dictionary, Document, Object, Stream};
 use pdfium_render::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -245,14 +245,13 @@ fn plainer(p: Pixels) -> Pixels {
 }
 
 /// Image en noir et blanc, compressée sans perte (télécopie, groupe 4).
-fn two_tone(p: &Pixels) -> Result<Stream> {
+pub(crate) fn two_tone(p: &Pixels) -> Result<Stream> {
     let width = u16::try_from(p.w).context("image trop large")?;
     let mut e = Encoder::new(VecWriter::new());
     for row in p.data.chunks_exact(p.w) {
         e.encode_line(row.iter().map(|v| if *v < 128 { Color::Black } else { Color::White }), width).map_err(|_| anyhow::anyhow!("compression de l'image"))?;
     }
-    let mut out = e.finish().map_err(|_| anyhow::anyhow!("compression de l'image"))?;
-    let _ = out.write(Bits { data: 0, len: 0 });
+    let out = e.finish().map_err(|_| anyhow::anyhow!("compression de l'image"))?;
     let mut s = xobject(p.w as u32, p.h as u32, "DeviceGray", out.finish());
     let mut parms = Dictionary::new();
     parms.set("K", Object::Integer(-1));

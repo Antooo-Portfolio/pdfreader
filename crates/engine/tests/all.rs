@@ -34,6 +34,7 @@ mod redact;
 mod redactleak;
 mod replace;
 mod rotation;
+mod scanner;
 mod scans;
 mod security;
 mod sign;

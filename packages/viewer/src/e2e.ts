@@ -108,6 +108,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2print = await runPhase2Print(engine, actions, path);
     steps.phase2customstamps = await runPhase2CustomStamps(engine, actions, path);
     steps.phase2create = await runPhase2Create(engine, actions, path);
+    steps.phase2scanner = await runPhase2Scanner(engine, actions, path);
     steps.phase2folder = await runPhase2Folder(engine, actions, path);
     steps.ok =
       m1 &&
@@ -153,6 +154,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2print as { ok: boolean }).ok &&
       (steps.phase2customstamps as { ok: boolean }).ok &&
       (steps.phase2create as { ok: boolean }).ok &&
+      (steps.phase2scanner as { ok: boolean }).ok &&
       (steps.phase2folder as { ok: boolean }).ok;
   } catch (e) {
     steps.error = String(e);
@@ -2467,6 +2469,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.create = await runPhase2Create(engine, actions, path, await engine.e2ePause());
       r.ok = (r.create as { ok: boolean }).ok;
+    } else if (stage === "numeriser") {
+      // Seulement la numérisation d'un papier (scanner simulé).
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.scanner = await runPhase2Scanner(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.scanner as { ok: boolean }).ok;
     } else if (stage === "dossier") {
       // Seulement la recherche dans un dossier.
       const path = first?.path;
@@ -4575,6 +4583,144 @@ async function runPhase2Create(engine: EngineClient, actions: AppActions, path: 
   }
   r.checks = checks;
   r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 8;
+  return r;
+}
+
+/** Numériser un papier, avec le scanner simulé de l'application (jamais celui de l'utilisateur). */
+async function runPhase2Scanner(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const target = dirOf(path) + "numerisation.pdf";
+  const visible = <E extends HTMLElement>(css: string, root: ParentNode = document) => Array.from(root.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]") && !e.closest(".hidden"));
+  const dialog = () => visible('[role="dialog"]').find((d) => d.querySelector("[data-scanner]")) ?? null;
+  const button = (label: string, root: ParentNode | null) => (root ? visible<HTMLButtonElement>("button", root).find((b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === label && !b.disabled && b.getAttribute("aria-disabled") !== "true") : undefined);
+  const click = async (label: string, root: () => ParentNode | null = dialog) => (await waitFor(() => button(label, root()), 6000)).click();
+  const select = (value: string) => Array.from(dialog()?.querySelectorAll("select") ?? []).find((s) => Array.from(s.options).some((o) => o.value === value));
+  const choose = async (value: string) => {
+    setNativeValue(await waitFor(() => select(value), 4000), value);
+    await sleep(80);
+  };
+  const thumbs = () => dialog()?.querySelectorAll("ol li").length ?? 0;
+  const says = (part: string) => waitFor(() => dialog()?.textContent?.includes(part), 8000).then(() => true, () => false);
+  const idle = () => waitFor(() => (button("Arrêter", dialog()) ? null : (button("Numériser", dialog()) ?? button("Numériser la suite", dialog()))), 12000);
+  const open = async () => {
+    await click("Créer un PDF", () => document);
+    (await waitFor(() => visible('[role="menuitem"]').find((m) => m.textContent?.startsWith("Depuis un scanner…")), 4000)).click();
+  };
+  const pick = engine.pickSavePath;
+  const { scanners } = engine;
+  let step = "accueil";
+  try {
+    for (let id = actions.activeId(); id; id = actions.activeId()) {
+      await actions.closeDoc(id);
+      await sleep(200);
+    }
+
+    step = "aucun scanner";
+    engine.scanners = async () => [];
+    await open();
+    checks.none = await says("Aucun scanner trouvé");
+    await sleep(pauseMs);
+    engine.scanners = scanners;
+    await click("Rechercher à nouveau");
+
+    step = "vitre";
+    await choose("150");
+    checks.choices = !!select("flatbed") && !!select("mono") && !!select("full") && !button("Créer le PDF…", dialog());
+    await sleep(pauseMs);
+    await click("Numériser");
+    await waitFor(() => thumbs() === 1, 8000);
+    checks.glass = dialog()?.querySelector<HTMLImageElement>("ol img")?.src.startsWith("data:image/jpeg") ?? false;
+    await idle();
+
+    step = "chargeur recto verso";
+    await choose("feeder");
+    await choose("mono");
+    (await waitFor(() => dialog()?.querySelector<HTMLInputElement>('input[type="checkbox"]'), 3000)).click();
+    await sleep(80);
+    await click("Numériser la suite");
+    await sleep(Math.min(pauseMs, 900));
+    await waitFor(() => thumbs() === 5, 8000);
+    checks.duplex = true;
+    await idle();
+
+    step = "papier coincé";
+    await choose("gray");
+    await click("Numériser la suite");
+    checks.jam = (await says("Le papier est coincé")) && (await says("Les 2 pages déjà prises sont gardées.")) && thumbs() === 7;
+    await sleep(pauseMs);
+    await idle();
+
+    step = "arrêt";
+    await choose("color");
+    await click("Numériser la suite");
+    await says("1 page prise…");
+    await click("Arrêter");
+    checks.stop = (await says("Numérisation arrêtée.")) && (await says("sont gardées.").then((s) => s || !!dialog()?.textContent?.includes("est gardée."))) && thumbs() > 7 && thumbs() < 11;
+    r.afterStop = thumbs();
+    await idle();
+
+    step = "chargeur vide";
+    await choose("600");
+    await click("Numériser la suite");
+    checks.empty = (await says("Le chargeur est vide")) && thumbs() === r.afterStop;
+    await idle();
+
+    step = "scanner éteint";
+    await choose("eteint");
+    checks.offline = (await says("Le scanner ne répond pas")) && !dialog()?.textContent?.includes("Le chargeur est vide") && !button("Numériser la suite", dialog());
+    await sleep(pauseMs);
+    await choose("essai");
+    await idle();
+    checks.back = !dialog()?.textContent?.includes("ne répond pas");
+
+    step = "ranger les pages";
+    while (thumbs() > 4) {
+      const n = thumbs();
+      await click(`Retirer la page ${n}`);
+      await waitFor(() => thumbs() === n - 1, 3000);
+    }
+    await click("Reculer la page 1");
+    await sleep(80);
+    await click("Tourner la page 1");
+    await sleep(pauseMs);
+
+    step = "ne pas perdre les pages";
+    await click("Annuler");
+    const alert = () => visible('[role="alertdialog"]')[0] ?? null;
+    await sleep(pauseMs);
+    await click("Continuer la numérisation", alert);
+    await waitFor(() => (alert() ? null : true), 4000);
+    checks.kept = thumbs() === 4;
+
+    step = "créer";
+    engine.pickSavePath = async (suggested) => {
+      r.suggested = suggested;
+      return target;
+    };
+    await click("Créer le PDF…");
+    const made = await waitFor(() => actions.openDocs().find((d) => d.path.toLowerCase() === target.toLowerCase() && d.id === actions.activeId()), 10000);
+    r.sizes = made.pages.map((p) => p.map(Math.round).join("x"));
+    // Première page : celle du chargeur, tournée ; la feuille de la vitre est passée en deuxième.
+    checks.pdf = JSON.stringify(r.sizes) === JSON.stringify(["842x595", "595x842", "595x842", "595x842"]) && r.suggested === "Numérisation.pdf";
+    checks.banner = await waitFor(() => document.body.textContent?.includes("Ce document semble numérisé"), 6000).then(() => true, () => false);
+    await sleep(pauseMs);
+    await actions.closeDoc(made.id);
+
+    step = "rouvrir";
+    await open();
+    await idle();
+    checks.remembered = select("feeder")?.value === "feeder" && select("color")?.value === "color" && thumbs() === 0;
+    await click("Annuler");
+    checks.closed = await waitFor(() => (dialog() ? null : true), 4000).then(() => true, () => false);
+  } catch (e) {
+    r.error = `${step} : ${String(e)}`;
+  } finally {
+    engine.pickSavePath = pick;
+    engine.scanners = scanners;
+  }
+  r.checks = checks;
+  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 14;
   return r;
 }
 

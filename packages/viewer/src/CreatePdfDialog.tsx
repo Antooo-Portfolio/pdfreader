@@ -1,6 +1,6 @@
 import { t, Button, Checkbox, Dialog, msg, NumberField, RadioGroup, Select, useToast } from "@pdfreader/ui";
 import { useState } from "react";
-import type { ClipboardContent, EngineClient, NewPdf } from "./engine";
+import type { ClipboardContent, CreatedPdf, EngineClient, NewPdf } from "./engine";
 
 /** Formats de page proposés, en points (portrait). */
 const FORMATS = [
@@ -12,7 +12,7 @@ const FORMATS = [
 ] as const;
 type Format = (typeof FORMATS)[number]["id"];
 
-const american = () => navigator.language === "en-US" || navigator.language === "en-CA";
+export const american = () => navigator.language === "en-US" || navigator.language === "en-CA";
 /** Marge des pages de texte : 2 cm. */
 const TEXT_MARGIN = 56.7;
 export const MAX_TEXT = 1_000_000;
@@ -51,17 +51,17 @@ function setFormatFrom(k: React.Key | null, set: (f: Format) => void) {
 }
 
 /** Demande où enregistrer, crée le fichier, dit ce qui s'est passé ; `onDone` reçoit son chemin. */
-function useCreate(engine: EngineClient, onDone: (path: string | null) => void) {
+export function useCreate(engine: EngineClient, onDone: (path: string | null) => void) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const create = async (content: NewPdf, suggested: string) => {
+  const create = async (content: NewPdf | ((path: string) => Promise<CreatedPdf>), suggested: string) => {
     setError(null);
     const path = await engine.pickSavePath(suggested);
     if (!path) return;
     setBusy(true);
     try {
-      const r = await engine.createPdf(content, path);
+      const r = await (typeof content === "function" ? content(path) : engine.createPdf(content, path));
       const name = path.split(/[\\/]/).pop() ?? path;
       toast({ tone: "success", message: r.pages === 1 ? t("« {name} » créé (1 page).", { name }) : t("« {name} » créé ({count} pages).", { name, count: r.pages }) });
       if (r.missing) toast({ tone: "info", message: t("Aucune police de cet ordinateur ne contient certains caractères ({count}) : ils sont remplacés par « ? ».", { count: r.missing }) });
@@ -83,7 +83,7 @@ function useCreate(engine: EngineClient, onDone: (path: string | null) => void) 
   return { busy, error, create };
 }
 
-const Failure = ({ error }: { error: string | null }) =>
+export const Failure = ({ error }: { error: string | null }) =>
   error && (
     <p className="text-sm text-danger" role="alert">
       {error}
