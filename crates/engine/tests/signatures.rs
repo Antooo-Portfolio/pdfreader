@@ -5,6 +5,7 @@
 use lopdf::{Dictionary, Document, IncrementalDocument, Object, ObjectId, Stream, dictionary};
 use pdfreader_engine as eng;
 use pdfreader_engine::certcheck::Trust;
+use pdfreader_engine::sign::Request;
 use pdfreader_engine::signatures::{Change, Purpose, Report, Verdict, check, pdf_date};
 
 use crate::common::{corpus, pdfium};
@@ -249,6 +250,56 @@ fn signer_rules_are_followed() {
         let c = certified(None, Some(lock));
         assert_eq!((verdict(&c), verdict(&fill(&c)), verdict(&note(&c))), ((false, true), (false, ok), (false, true)), "{lock:?}");
     }
+}
+
+/// Certification écrite par PDFReader : relue, respectée, une seule fois et en premier.
+#[test]
+fn author_can_certify() {
+    let l = lines();
+    let base = rich();
+    let certify = |base: &[u8], field: Option<i32>, level: Option<u8>| {
+        let f = frame(&pdfium(), base);
+        run(base, &Request { certify: level, ..request(f, field, &l) })
+    };
+    let note = |b: &[u8]| edit(b, |e| { e.annotate(dictionary! {"Subtype"=>"Text","Rect"=>vec![0.into(),0.into(),20.into(),20.into()]}); });
+    let fill = |b: &[u8]| edit(b, |e| { let id = e.find(|d| d.get(b"FT").and_then(|n| n.as_name()).is_ok_and(|n| n == b"Tx")); e.dict(id).set("V", Object::string_literal("x")); });
+    for (level, comments, filling) in [(1u8, false, false), (2, false, true), (3, true, true)] {
+        // Dans un champ existant, puis dans un cadre créé.
+        for field in [Some(0), None] {
+            let c = certify(&base, field, Some(level)).unwrap();
+            assert!(c.starts_with(&base));
+            let r = only(&c);
+            assert_eq!((r.purpose, r.verdict, r.allowed, r.current), (Purpose::Certification, Verdict::Valid, Some(i64::from(level)), true), "niveau {level}");
+            for (after, ok) in [(note(&c), comments), (fill(&c), filling)] {
+                assert_eq!(only(&after).verdict == Verdict::Valid, ok, "niveau {level}");
+                assert_eq!(eng::signatures::breaks_certification(&c, &after, None), !ok, "niveau {level}");
+            }
+            assert!(!eng::signatures::breaks_certification(&c, &c, None));
+
+            // Un autre signataire ensuite : permis, sauf si l'auteur interdit tout.
+            let second = certify(&c, None, None);
+            if level == 1 {
+                assert_eq!(second.unwrap_err(), "certified");
+            } else {
+                let second = second.unwrap();
+                let r = reports(&second);
+                assert_eq!(r.iter().map(|r| (r.purpose, r.verdict)).collect::<Vec<_>>(), [(Purpose::Certification, Verdict::Valid), (Purpose::Approval, Verdict::Valid)]);
+                assert!(!eng::signatures::breaks_certification(&c, &second, None));
+                assert_eq!(certify(&c, None, Some(2)).unwrap_err(), "already_signed");
+            }
+        }
+    }
+    // Après une signature simple : refusé, et rien à perdre.
+    let plain = certify(&base, None, None).unwrap();
+    assert_eq!((only(&plain).purpose, only(&plain).allowed), (Purpose::Approval, None));
+    assert_eq!(certify(&plain, None, Some(1)).unwrap_err(), "already_signed");
+    assert!(!eng::signatures::breaks_certification(&plain, &note(&plain), None));
+
+    // PDFium lit le même niveau : c'est lui qui dit à l'application qu'un document est certifié.
+    let c = certify(&base, None, Some(2)).unwrap();
+    let pdfium = pdfium();
+    let level = |b: &[u8]| pdfium.load_pdf_from_byte_slice(b, None).unwrap().signatures().iter().any(|s| s.modification_detection_permission().is_ok());
+    assert!(level(&c) && !level(&plain));
 }
 
 /// Refait la signature d'un fichier en y ajoutant des règles (/Reference).

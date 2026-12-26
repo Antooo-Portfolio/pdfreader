@@ -1452,6 +1452,21 @@ EN = {
     "Les plans et les cartes ont souvent des calques, que l'on affiche ou masque séparément.": "Plans and maps often have layers that can be shown or hidden separately.",
     "Revenir à l'affichage d'origine": "Restore the original view",
     "Tout masquer": "Hide all",
+    "Ce document est déjà signé : seule la première signature peut le certifier.": "This document is already signed: only the first signature can certify it.",
+    "Ce n'est pas un verrou : toute autre modification reste possible, mais elle rend la certification non valide, et cela se voit.": "This is not a lock: any other change is still possible, but it makes the certification invalid, and this can be seen.",
+    "Ce que les autres pourront faire ensuite": "What others can do afterwards",
+    "Certifier le document, en tant qu'auteur": "Certify the document, as its author",
+    "Certifié par son auteur.": "Certified by its author.",
+    "Certifié par {name}": "Certified by {name}",
+    "Il ne permet aucune modification.": "They do not allow any changes.",
+    "Il permet de remplir les champs, de signer et de commenter.": "They allow filling in fields, signing and commenting.",
+    "Il permet seulement de remplir les champs et de signer.": "They only allow filling in fields and signing.",
+    "L'auteur de « {name} » l'a certifié et ne permet pas ces modifications : une fois enregistrées, sa certification sera signalée comme non valide. Enregistrez sous un autre nom pour garder l'original certifié.": "The author of “{name}” certified it and does not allow these changes: once saved, their certification will be reported as invalid. Save under another name to keep the certified original.",
+    "La certification ne sera plus valide": "The certification will no longer be valid",
+    "Remplir les formulaires, signer et commenter": "Fill in forms, sign and comment",
+    "Rien, pas même signer": "Nothing, not even sign",
+    "Vous avez fait des modifications que l'auteur de ce document ne permet pas : les enregistrer rendrait sa certification non valide. Rouvrez-le sans ces modifications pour le signer.": "You have made changes that the author of this document does not allow: saving them would make their certification invalid. Reopen it without these changes to sign it.",
+    "« {name} » est certifié et enregistré.": "“{name}” is certified and saved.",
 }
 
 

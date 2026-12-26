@@ -60,7 +60,7 @@ pub fn frame(pdfium: &Pdfium, bytes: &[u8]) -> eng::Frame {
 }
 
 pub fn request<'a>(frame: eng::Frame, field: Option<i32>, lines: &'a [String]) -> Request<'a> {
-    Request { page: 0, frame, field, rect: [60.0, 100.0, 200.0, 70.0], name: "Élodie Martin", reason: "Bon pour accord", location: "Orléans", lines, text_image: None, picture: None }
+    Request { page: 0, frame, field, rect: [60.0, 100.0, 200.0, 70.0], name: "Élodie Martin", reason: "Bon pour accord", location: "Orléans", lines, text_image: None, picture: None, certify: None }
 }
 
 pub fn lines() -> Vec<String> {

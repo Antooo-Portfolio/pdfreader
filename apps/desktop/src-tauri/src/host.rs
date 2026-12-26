@@ -708,6 +708,25 @@ fn print_next_page(pdfium: &'static Pdfium, printing: &mut Option<ActivePrint>, 
     }
 }
 
+/// Le document porte-t-il la certification de son auteur (/DocMDP) ?
+fn certified(doc: &PdfDocument) -> bool {
+    doc.signatures().iter().any(|s| s.modification_detection_permission().is_ok())
+}
+
+/// Les modifications en attente dépassent-elles ce que l'auteur permet ? Le fichier à écrire est
+/// préparé en mémoire et comparé à la version enregistrée, comme le fera la vérification.
+fn breaks_certification(e: &Entry) -> bool {
+    if !certified(&e.doc) || std::fs::metadata(&e.path).is_ok_and(|m| m.len() > eng::outline::MAX_FILE_BYTES) {
+        return false;
+    }
+    let mut after = Vec::new();
+    let Ok(before) = std::fs::read(&e.path) else { return false };
+    if e.doc.save_to_writer_with_flags(&mut after, 1).is_err() {
+        return false;
+    }
+    with_bookmarks(e, after).is_ok_and(|after| eng::signatures::breaks_certification(&before, &after, e.password.as_deref()))
+}
+
 /// Enregistre (sur place ou ailleurs), puis recharge le document depuis le fichier écrit pour que
 /// les enregistrements suivants s'appuient sur la nouvelle version.
 fn save(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, target: Option<PathBuf>, force: bool) -> Result<SaveResult, String> {
@@ -720,6 +739,9 @@ fn save(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, target
     // Fichier réécrit : ses signatures numériques ne seraient plus valides.
     if e.full_save && !force && signature_count(&e.doc) > 0 {
         return Err("breaks_signature".into());
+    }
+    if !e.full_save && !force && breaks_certification(e) {
+        return Err("breaks_certification".into());
     }
     // Sur place : incrémental (préserve les signatures). Ailleurs : incrémental aussi, le fichier
     // d'origine est recopié en tête puis la mise à jour ajoutée.
@@ -1756,6 +1778,7 @@ fn sign_doc(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, re
         lines: &req.lines,
         text_image: (!text.is_empty()).then_some(text),
         picture: (!picture.is_empty()).then_some(picture),
+        certify: req.certify,
     };
     let run = |base: &[u8]| eng::sign::sign(base, &sign, signer.room(), &|parts| signer.sign(parts)).map_err(|e| e.to_string());
     let bytes = match base(!e.full_save).and_then(|b| run(&b)) {
@@ -1767,6 +1790,10 @@ fn sign_doc(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, re
     let same = pdfium.load_pdf_from_byte_slice(&bytes, None).is_ok_and(|d| d.pages().len() == e.doc.pages().len() && signature_count(&d) == signature_count(&e.doc) + 1);
     if !same {
         return Err("le document signé ne se relit pas".into());
+    }
+    // Des modifications en attente, écrites avec la signature, peuvent dépasser ce que l'auteur permet.
+    if certified(&e.doc) && std::fs::read(&e.path).is_ok_and(|before| eng::signatures::breaks_certification(&before, &bytes, None)) {
+        return Err("breaks_certification".into());
     }
     let (info, save) = write_and_reopen(pdfium, docs, id, target, None, &bytes)?;
     Ok(ProtectResult { info, save })

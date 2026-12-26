@@ -2006,3 +2006,20 @@ La 0.20.0 officielle est remise en place ensuite.
 Publiée le 2026-12-26 (Release v0.21.0) : quatre fichiers identiques en ligne, flux de mise à jour correct, y compris à
 l'ancienne adresse, site à jour en français et en anglais. Vraie mise à jour 0.20.0 → 0.21.0 faite depuis l'application :
 installée, puis relancée.
+
+## Phase 2 — certifier un document (2026-12-26)
+
+Case « Certifier le document, en tant qu'auteur » dans « Signer avec un certificat », tant que personne n'a signé. L'auteur
+fixe ce que les autres peuvent encore faire : rien ; remplir et signer (par défaut) ; commenter aussi.
+
+- `sign.rs` : /Reference avec /DocMDP dans la signature, et /Perms du catalogue. Refus « already_signed » s'il y a déjà une
+  signature. Un document qui interdit tout refuse la signature suivante (règle déjà en place).
+- La vérification savait déjà lire ces niveaux ; le panneau Signatures dit maintenant ce que l'auteur permet.
+- **Avant d'enregistrer** un document certifié, le fichier à écrire est préparé en mémoire et contrôlé par la même
+  vérification (`breaks_certification`) : l'utilisateur est prévenu, et peut enregistrer sous un autre nom ou quand même.
+  Signer avec de telles modifications en attente est refusé. Vaut aussi pour les documents certifiés par d'autres logiciels.
+- Au passage : après la première signature, le panneau affichait un instant « Aucune signature numérique ».
+
+Limites : pas d'horodatage (service en ligne nécessaire) ; pas encore ouvert dans Acrobat ; avertissement absent au-delà de
+512 Mo. Test `author_can_certify`, scénario `--stage certifier`.
+Vérification complète verte : 187 tests, scénario de 43 parties trois fois ; captures relues.

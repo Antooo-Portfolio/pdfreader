@@ -48,6 +48,8 @@ export function useSignatures(engine: EngineClient, info: DocInfo) {
   const has = info.signatureCount > 0;
   useEffect(() => {
     if (!has) return setState({ status: "none" });
+    // Première signature du document : en cours de vérification, et non « aucune signature ».
+    setState((s) => (s.status === "none" ? { status: "loading" } : s));
     let alive = true;
     // Après l'affichage des premières pages.
     const timer = setTimeout(() => {
@@ -93,6 +95,13 @@ function readTrusted(v: unknown): Trusted {
 }
 
 /* ---------------------------------------------------------------- phrases */
+
+/** Ce que l'auteur qui a certifié le document permet ensuite. */
+function aboutRule(allowed: SignatureReport["allowed"]): string {
+  if (allowed === 1) return t("Il ne permet aucune modification.");
+  if (allowed === 3) return t("Il permet de remplir les champs, de signer et de commenter.");
+  return t("Il permet seulement de remplir les champs et de signer.");
+}
 
 function title(r: SignatureReport, trusted: Trusted): string {
   switch (r.verdict) {
@@ -305,7 +314,7 @@ function Card({
         <div className="min-w-0 flex-1">
           <p className="text-base font-semibold break-words">{title(r, trusted)}</p>
           <p className="text-base break-words">{!s && r.name ? t("Au nom de {name}, sans preuve", { name: r.name }) : signerName(r)}</p>
-          {r.purpose === "certification" && <p className="text-sm text-muted">{t("Signature de l'auteur, qui certifie le document")}</p>}
+          {r.purpose === "certification" && <p className="text-sm text-muted">{`${t("Certifié par son auteur.")} ${aboutRule(r.allowed)}`}</p>}
           {r.stamp ? (
             <p className="flex items-start gap-1 text-sm text-muted">
               <Clock size={13} aria-hidden className="mt-1 shrink-0" />
