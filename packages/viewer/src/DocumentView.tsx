@@ -30,6 +30,7 @@ import {
   Shrink,
   Droplets,
   ScanLine,
+  ChevronsDown,
   Layers as LayersIcon,
   ScanText,
   Link2,
@@ -102,6 +103,7 @@ import type { OpenFile } from "./CompareDialog";
 import { SearchPanel } from "./SearchPanel";
 import { signaturesSummary, SignaturesPanel, useSignatures } from "./SignaturesPanel";
 import { toItems } from "./bookmarks";
+import { AutoScrollBar, useAutoScroll } from "./AutoScroll";
 import { pageText, readingPassages, speak, speechAvailable } from "./speech";
 import { type Direction, extendSelection as extendTextSelection, type Granularity } from "./kbselect";
 import { selectionToPageRects } from "./selection";
@@ -2223,6 +2225,22 @@ export function DocumentView({
   }, [register, onToolChange, jump, goBack, goForward, openAdvanced, findHit, readPage, stopReading, createShape, placeStamp, replyTo, setStatus, markupSelection, createNote, createInk, updateAnnot, deleteAnnot, loadAnnots, loadFields, setField, addText, addMark, addTextBox, saveSignature, placeSignature]);
   useEffect(() => () => register?.(null), [register]);
 
+  // ------------------------------------------------------------ défilement automatique
+  const auto = useAutoScroll(engine, scroller, isActive, {
+    continuous,
+    step: (dir) => {
+      const next = currentRow + dir;
+      if (next < 0 || next >= L.rows.length) return false;
+      stepRow(dir, dir < 0);
+      return true;
+    },
+    hidden: () => organizingRef.current || isModalOpen(),
+  });
+  // Plein écran : la barre se montre à chaque changement de vitesse ou de sens.
+  useEffect(() => {
+    if (auto.state) wakeBar();
+  }, [auto.state, wakeBar]);
+
   // ------------------------------------------------------------ sélection du texte au clavier
   /** Étend la sélection (caractère, mot, ligne) ; sans sélection, elle commence au début du
    *  texte de la page courante. */
@@ -2242,8 +2260,8 @@ export function DocumentView({
   };
 
   // ------------------------------------------------------------ clavier
-  const ctx = useRef({ zoom, zoomTo, fit, rotate, goTo, jump, goBack, goForward, stepRow, page, continuous, openFind, findOpen, stepHit, closeFind, selected, deleteAnnot, tool, onToolChange, immersive, onImmersive, onProperties, openAdvanced, readPage, togglePause, stopReading });
-  ctx.current = { zoom, zoomTo, fit, rotate, goTo, jump, goBack, goForward, stepRow, page, continuous, openFind, findOpen, stepHit, closeFind, selected, deleteAnnot, tool, onToolChange, immersive, onImmersive, onProperties, openAdvanced, readPage, togglePause, stopReading };
+  const ctx = useRef({ zoom, zoomTo, fit, rotate, goTo, jump, goBack, goForward, stepRow, page, continuous, openFind, findOpen, stepHit, closeFind, selected, deleteAnnot, tool, onToolChange, immersive, onImmersive, onProperties, openAdvanced, readPage, togglePause, stopReading, auto });
+  ctx.current = { zoom, zoomTo, fit, rotate, goTo, jump, goBack, goForward, stepRow, page, continuous, openFind, findOpen, stepHit, closeFind, selected, deleteAnnot, tool, onToolChange, immersive, onImmersive, onProperties, openAdvanced, readPage, togglePause, stopReading, auto };
   useEffect(() => {
     if (!isActive) return;
     const onKey = (e: KeyboardEvent) => {
@@ -2253,6 +2271,11 @@ export function DocumentView({
       const typing = !!target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
       const inDoc = !target || target === document.body || !!scroller.current?.contains(target);
       const key = e.key;
+      // Pendant le défilement automatique : vitesse, sens, pause, arrêt (hors des listes et des champs).
+      if (!typing && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !target?.closest('[role="menu"], [role="listbox"], [role="grid"], [role="treegrid"], [role="tablist"], select') && c.auto.onKey(key, inDoc)) {
+        e.preventDefault();
+        return;
+      }
       // Échap quitte le mode lecture ou le plein écran ; F11 bascule le plein écran.
       if (key === "Escape" && c.immersive && !c.findOpen && !c.selected) {
         e.preventDefault();
@@ -2298,6 +2321,7 @@ export function DocumentView({
         else if (key === "1") c.zoomTo(1);
         else if (key === "0") c.fit("fit-page");
         else if (key === "2") c.fit("fit-width");
+        else if (e.shiftKey && k === "h") c.auto.toggle();
         else if (k === "f") c.openFind();
         else if (k === "h") c.onImmersive(c.immersive === "reading" ? null : "reading");
         else if (k === "l") c.onImmersive(c.immersive === "fullscreen" ? null : "fullscreen");
@@ -2826,6 +2850,9 @@ export function DocumentView({
                 <MenuItem id="fullscreen" icon={<Maximize size={16} />} shortcut="Ctrl+L" onAction={() => onImmersive("fullscreen")}>
                   {t("Plein écran")}
                 </MenuItem>
+                <MenuItem id="auto-scroll" icon={<ChevronsDown size={16} />} shortcut="Ctrl+Maj+H" onAction={auto.toggle}>
+                  {auto.state ? t("Arrêter le défilement") : t("Défilement automatique")}
+                </MenuItem>
               </MenuSection>
               <MenuSeparator />
               <MenuSection title={t("Lecture à voix haute")}>
@@ -3286,6 +3313,7 @@ export function DocumentView({
               <IconButton label={t("Arrêter la lecture")} shortcut="Ctrl+Maj+E" size="sm" icon={<Square size={16} />} onPress={stopReading} />
             </div>
           )}
+          {(!fullscreen || barVisible) && <AutoScrollBar auto={auto} place={!immersive ? "bottom-4" : speech ? "top-14" : "top-2"} />}
           {findOpen && (
             <div className="absolute top-2 right-4 z-(--z-toolbar)">
               <FindBar
