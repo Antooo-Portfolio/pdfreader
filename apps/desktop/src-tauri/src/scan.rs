@@ -54,7 +54,7 @@ pub struct Chosen {
 }
 
 /// Fait un travail long hors du fil de l'interface.
-async fn apart<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T, String> {
+pub async fn apart<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(work).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
 }
 
@@ -128,8 +128,12 @@ pub async fn scan_create(pages: Vec<Chosen>, path: String, app: AppHandle) -> Re
         pdfreader_engine::atomic_write(&target, |f| scanner::pdf(&chosen, &mut std::io::BufWriter::new(f)))?;
         Ok(Created { pages: chosen.len(), missing: 0 })
     });
-    // Accès refusé : le fichier à remplacer est ouvert ailleurs.
-    made.await.map_err(|m| if m.contains("os error 32") || m.contains("os error 5") { "file_locked".into() } else { m })
+    made.await.map_err(locked_target)
+}
+
+/// Accès refusé : le fichier à remplacer est ouvert ailleurs.
+pub fn locked_target(m: String) -> String {
+    if !m.starts_with("office_") && (m.contains("os error 32") || m.contains("os error 5")) { "file_locked".into() } else { m }
 }
 
 /// La boîte est fermée : les pages numérisées ne sont plus gardées.

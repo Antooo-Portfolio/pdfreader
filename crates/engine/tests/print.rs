@@ -52,16 +52,20 @@ fn opts(out: &Path, pages: Vec<i32>, comments: bool) -> PrintOptions {
 /// Le spouleur écrit le fichier après coup : on attend qu'il soit complet (taille stable), 45 s au plus : il est lent
 /// quand les autres tests occupent tout l'ordinateur.
 fn wait_file(p: &Path) {
+    assert!(arrived(p), "le fichier imprimé n'est pas arrivé : {}", p.display());
+}
+
+fn arrived(p: &Path) -> bool {
     let mut last = 0;
     for _ in 0..450 {
         std::thread::sleep(std::time::Duration::from_millis(100));
         let len = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
         if len > 0 && len == last && std::fs::File::options().write(true).open(p).is_ok() {
-            return;
+            return true;
         }
         last = len;
     }
-    panic!("le fichier imprimé n'est pas arrivé : {}", p.display());
+    false
 }
 
 struct Shot {
@@ -237,8 +241,15 @@ fn several_pages_per_sheet_booklet_and_poster() {
     let doc = coloured(&pdfium);
     let run = |name: &str, pages: Vec<i32>, orientation: Orientation, grid: Grid, vector: bool| {
         let out = dir.join(name);
-        print_win::print(&doc, &PrintOptions { grid: Some(grid), orientation, ..opts(&out, pages, true) }, vector).unwrap();
-        wait_file(&out);
+        let print = || print_win::print(&doc, &PrintOptions { grid: Some(grid), orientation, ..opts(&out, pages.clone(), true) }, vector).unwrap();
+        print();
+        // Le pilote de Windows perd parfois une impression (journal PrintService, erreur 372 « L'interface
+        // donnée est déjà inscrite ») : une seconde demande, et une seule.
+        if !arrived(&out) {
+            eprintln!("{name} : impression perdue par Windows, redemandée");
+            print();
+            wait_file(&out);
+        }
         let n = Shot::of(&pdfium, &out, 0).1;
         (0..n).map(|i| Shot::of(&pdfium, &out, i).0).collect::<Vec<_>>()
     };

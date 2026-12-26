@@ -1,6 +1,6 @@
 import { t } from "@pdfreader/ui";
 import type { AnnotResult, EngineRestart, PagesResult, Field, PrinterInfo, RecoveryItem, SavedSignature, Attachment, Bookmark, DocInfo, DocProperties, SetFieldResult, SnippetHit, EngineClient, PageLink, PdfRect, Reading, RecentFile, SaveResult, SearchBatch, TextWord } from "@pdfreader/viewer";
-import { IMAGE_EXTENSIONS } from "@pdfreader/viewer";
+import { IMAGE_EXTENSIONS, isOfficePath, OFFICE_EXTENSIONS } from "@pdfreader/viewer";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -96,7 +96,7 @@ export const tauriEngine: EngineClient = {
   async pickFiles(kind = "pdf") {
     const pdf = { name: t("Documents PDF"), extensions: ["pdf"] };
     const images = { name: t("Images"), extensions: IMAGE_EXTENSIONS };
-    const filters = kind === "pdf" ? [pdf] : kind === "images" ? [images] : [{ name: t("PDF et images"), extensions: ["pdf", ...IMAGE_EXTENSIONS] }, pdf, images];
+    const filters = kind === "pdf" ? [pdf] : kind === "images" ? [images] : kind === "office" ? [{ name: t("Word, Excel, PowerPoint et OpenDocument"), extensions: OFFICE_EXTENSIONS }] : [{ name: t("PDF et images"), extensions: ["pdf", ...IMAGE_EXTENSIONS] }, pdf, images];
     const r = await open({ multiple: true, directory: false, filters });
     return r === null ? [] : Array.isArray(r) ? r : [r];
   },
@@ -145,13 +145,16 @@ export const tauriEngine: EngineClient = {
   onScanProgress: (cb) => listen<number>("scan-progress", (e) => cb(e.payload)),
   createFromScan: (pages, path) => invoke("scan_create", { pages, path }),
   releaseScan: () => invoke("scan_release"),
+  officeSource: (path) => invoke("office_source", { path }),
+  createFromOffice: (source, path, how) => invoke("office_create", { source, path, how }),
+  cancelOffice: () => invoke("office_cancel"),
   readClipboard: () => invoke("clipboard_read"),
   releaseClipboard: () => invoke("clipboard_release"),
   e2eClipboard: (content) => invoke("e2e_clipboard", { content }),
   async onExternalFiles(cb) {
     const off1 = await listen<string[]>("open-files", (e) => cb(e.payload));
     const off2 = await getCurrentWebview().onDragDropEvent((e) => {
-      if (e.payload.type === "drop") cb(e.payload.paths.filter((p) => p.toLowerCase().endsWith(".pdf")));
+      if (e.payload.type === "drop") cb(e.payload.paths.filter((p) => p.toLowerCase().endsWith(".pdf") || isOfficePath(p)));
     });
     return () => {
       off1();

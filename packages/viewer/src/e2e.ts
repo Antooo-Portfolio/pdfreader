@@ -109,6 +109,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2customstamps = await runPhase2CustomStamps(engine, actions, path);
     steps.phase2create = await runPhase2Create(engine, actions, path);
     steps.phase2autoscroll = await runPhase2AutoScroll(engine, actions, path);
+    steps.phase2office = await runPhase2Office(engine, actions, path);
     steps.phase2scanner = await runPhase2Scanner(engine, actions, path);
     steps.phase2folder = await runPhase2Folder(engine, actions, path);
     steps.ok =
@@ -156,6 +157,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2customstamps as { ok: boolean }).ok &&
       (steps.phase2create as { ok: boolean }).ok &&
       (steps.phase2autoscroll as { ok: boolean }).ok &&
+      (steps.phase2office as { ok: boolean }).ok &&
       (steps.phase2scanner as { ok: boolean }).ok &&
       (steps.phase2folder as { ok: boolean }).ok;
   } catch (e) {
@@ -2483,6 +2485,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.autoscroll = await runPhase2AutoScroll(engine, actions, path, await engine.e2ePause());
       r.ok = (r.autoscroll as { ok: boolean }).ok;
+    } else if (stage === "office") {
+      // Seulement la création depuis Word, Excel ou PowerPoint.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.office = await runPhase2Office(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.office as { ok: boolean }).ok;
     } else if (stage === "dossier") {
       // Seulement la recherche dans un dossier.
       const path = first?.path;
@@ -4585,7 +4593,7 @@ async function runPhase2Create(engine: EngineClient, actions: AppActions, path: 
     await gone();
     await engine.e2eClipboard({ files: [dir + "notes.txt"], text: null, image: null });
     paste();
-    checks.refused = (await message("aucun n'est un PDF ou une image")) && !dialog();
+    checks.refused = (await message("aucun n'est un PDF, une image ou un document Word")) && !dialog();
   } catch (e) {
     r.error = `${step} : ${String(e)}`;
   } finally {
@@ -4594,6 +4602,106 @@ async function runPhase2Create(engine: EngineClient, actions: AppActions, path: 
   }
   r.checks = checks;
   r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 8;
+  return r;
+}
+
+/** Créer un PDF depuis Word, Excel ou PowerPoint, avec le convertisseur simulé (office::fake). */
+async function runPhase2Office(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const target = dirOf(path) + "depuis-office.pdf";
+  const visible = <E extends HTMLElement>(css: string, root: ParentNode = document) => Array.from(root.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]") && !e.closest(".hidden"));
+  const dialog = () => visible('[role="dialog"]').find((d) => d.querySelector("[data-create-pdf]")) ?? null;
+  const button = (label: string, root: ParentNode | null) => (root ? visible<HTMLButtonElement>("button", root).find((b) => b.textContent?.trim() === label && !b.disabled && b.getAttribute("aria-disabled") !== "true") : undefined);
+  const click = async (label: string, root: () => ParentNode | null = dialog) => (await waitFor(() => button(label, root()), 6000)).click();
+  const says = (part: string) => waitFor(() => dialog()?.textContent?.includes(part), 6000).then(() => true, () => false);
+  /** Le PDF créé, passé devant (d'autres documents peuvent être ouverts). */
+  const created = () => actions.openDocs().find((d) => d.id === actions.activeId() && d.path.endsWith("depuis-office.pdf"));
+  const closed = () => waitFor(() => (dialog() ? null : true), 6000);
+  const open = async (name: string) => {
+    engine.pickFiles = async (kind) => (kind === "office" ? [dirOf(path) + name] : []);
+    await click("Créer un PDF", () => document);
+    (await waitFor(() => visible('[role="menuitem"]').find((m) => m.textContent?.startsWith("Depuis Word, Excel ou PowerPoint…")), 4000)).click();
+    await waitFor(() => dialog()?.textContent?.includes(name), 5000);
+  };
+  const { pickFiles, pickSavePath, officeSource } = engine;
+  const offered: string[] = [];
+  let step = "accueil";
+  try {
+    for (let id = actions.activeId(); id; id = actions.activeId()) {
+      await actions.closeDoc(id);
+      await sleep(200);
+    }
+    engine.pickSavePath = async (suggested) => (offered.push(suggested), target);
+
+    step = "aucun logiciel";
+    engine.officeSource = async () => ({ kind: "word", tools: [], fromInternet: false });
+    await open("contrat.docx");
+    checks.none = (await says("Il faut Microsoft Office ou LibreOffice")) && !button("Créer le PDF…", dialog());
+    await sleep(pauseMs);
+    await click("Fermer");
+    await closed();
+
+    step = "protégé, d'Internet";
+    engine.officeSource = async (p) => ({ ...(await officeSource(p)), fromInternet: true });
+    await open("protege.docx");
+    checks.internet = (await says("Ce fichier vient d'Internet")) && (await says("Microsoft Word"));
+    await click("Créer le PDF…");
+    checks.busy = await says("Conversion avec Microsoft Word…");
+    checks.password = await says("protégé par un mot de passe");
+    await sleep(pauseMs);
+    await click("Annuler");
+    await closed();
+    engine.officeSource = officeSource;
+
+    step = "abîmé";
+    await open("abime.pptx");
+    await click("Créer le PDF…");
+    checks.broken = (await says("Microsoft PowerPoint")) && (await says("Il répond : « fichier endommagé »"));
+    await click("Annuler");
+    await closed();
+
+    step = "arrêt";
+    await open("long.docx");
+    await click("Créer le PDF…");
+    await sleep(300);
+    await click("Arrêter");
+    await waitFor(() => button("Créer le PDF…", dialog()), 4000);
+    checks.stop = !dialog()?.querySelector('[role="alert"]') && !actions.activeId();
+    await click("Annuler");
+    await closed();
+
+    step = "classeur";
+    await open("budget 2026.xlsx");
+    (await waitFor(() => dialog()?.querySelector<HTMLInputElement>('input[type="checkbox"]'), 3000)).click();
+    await sleep(80);
+    await sleep(pauseMs);
+    await click("Créer le PDF…");
+    const made = await waitFor(created, 8000);
+    checks.workbook = made.pages.length === 2;
+    checks.name = offered.at(-1)?.endsWith("budget 2026.pdf") ?? false;
+    await actions.closeDoc(made.id);
+    await sleep(300);
+
+    step = "LibreOffice, depuis des fichiers copiés";
+    await engine.e2eClipboard({ files: [dirOf(path) + "budget 2026.xlsx"], text: null, image: null });
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "v", ctrlKey: true, bubbles: true, cancelable: true }));
+    await waitFor(dialog, 4000);
+    const tool = await waitFor(() => Array.from(dialog()?.querySelectorAll("select") ?? []).find((s) => Array.from(s.options).some((o) => o.value === "libreoffice")), 4000);
+    setNativeValue(tool, "libreoffice");
+    await sleep(120);
+    checks.option = !dialog()?.querySelector('input[type="checkbox"]');
+    await click("Créer le PDF…");
+    const other = await waitFor(created, 8000);
+    checks.libreoffice = other.pages.length === 2;
+    await actions.closeDoc(other.id);
+    await sleep(200);
+  } catch (e) {
+    r.error = `${step} : ${String(e)}`;
+  }
+  Object.assign(engine, { pickFiles, pickSavePath, officeSource });
+  r.checks = checks;
+  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 10;
   return r;
 }
 

@@ -715,6 +715,11 @@ export interface EngineClient {
   combine(paths: string[], path: string, imagePage: ImagePageOptions): Promise<number>;
   /** Crée un PDF. `missing` : caractères qu'aucune police installée ne sait écrire (remplacés par « ? »). */
   createPdf(content: NewPdf, path: string): Promise<CreatedPdf>;
+  /** Document Word, Excel ou PowerPoint : son genre, et de quoi le convertir. */
+  officeSource(path: string): Promise<OfficeSource>;
+  /** Le convertit avec le logiciel installé. Erreurs : « office_… », « cancelled ». */
+  createFromOffice(source: string, path: string, how: OfficeHow): Promise<CreatedPdf>;
+  cancelOffice(): Promise<void>;
   /** Scanners que Windows peut joindre maintenant. */
   scanners(): Promise<Scanner[]>;
   /** Ce que sait faire un scanner. Erreur « scanner_offline » s'il ne répond pas. */
@@ -808,9 +813,12 @@ export interface Protection {
   restrictions: [string, Allowed] | null;
 }
 
-export type FileKind = "pdf" | "images" | "pdfAndImages";
+export type FileKind = "pdf" | "images" | "pdfAndImages" | "office";
 /** Extensions des images acceptées pour créer des pages. */
 export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "jfif", "webp", "bmp", "gif", "tif", "tiff"];
+/** Fichiers qu'un Office ou un LibreOffice installé sait mettre en PDF (mêmes extensions dans office.rs). */
+export const OFFICE_EXTENSIONS = ["docx", "doc", "docm", "rtf", "odt", "xlsx", "xls", "xlsm", "xlsb", "ods", "pptx", "ppt", "pptm", "ppsx", "pps", "odp"];
+export const isOfficePath = (p: string) => OFFICE_EXTENSIONS.includes(p.split(".").pop()?.toLowerCase() ?? "");
 export const isImagePath = (p: string) => IMAGE_EXTENSIONS.includes(p.split(".").pop()?.toLowerCase() ?? "");
 /** Taille des pages créées pour des images. */
 export interface ImagePageOptions {
@@ -830,6 +838,19 @@ export interface CreatedPdf {
   pages: number;
   missing: number;
 }
+export type OfficeTool = "office" | "libreoffice";
+export interface OfficeSource {
+  kind: "word" | "excel" | "powerpoint";
+  /** Logiciels de cet ordinateur capables de le convertir, le plus fidèle d'abord. */
+  tools: OfficeTool[];
+  fromInternet: boolean;
+}
+export interface OfficeHow {
+  tool: OfficeTool;
+  /** Excel : chaque feuille réduite à la largeur d'une page. */
+  onePageWide: boolean;
+}
+
 export interface Scanner {
   id: string;
   name: string;

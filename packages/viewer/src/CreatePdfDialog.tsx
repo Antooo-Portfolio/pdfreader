@@ -50,6 +50,23 @@ function setFormatFrom(k: React.Key | null, set: (f: Format) => void) {
   if (f) set(f.id);
 }
 
+function officeFailure(code: string, detail: string) {
+  const why =
+    code === "office_password"
+      ? t("Ce fichier est protégé par un mot de passe. Ouvrez-le dans son logiciel, enregistrez-en une copie sans mot de passe, puis recommencez avec elle.")
+      : code === "office_read"
+        ? t("Ce fichier n'a pas pu être lu : il a peut-être été déplacé ou supprimé.")
+        : code === "office_start"
+          ? t("Le logiciel de conversion n'a pas pu démarrer. Ouvrez-le une fois vous-même pour voir s'il demande quelque chose.")
+          : code === "office_open"
+            ? t("Le logiciel n'a pas pu ouvrir ce fichier : il est abîmé, ou protégé par un mot de passe.")
+            : code === "office_busy"
+              ? t("Une conversion est déjà en cours.")
+              : t("Le logiciel n'a pas pu en faire un PDF : le document est peut-être vide.");
+  // Sans explication du logiciel, il ne reste qu'un code, qui n'aiderait pas.
+  return detail && !/0x[0-9a-f]{8}/i.test(detail) ? `${why} ${t("Il répond : « {detail} »", { detail })}` : why;
+}
+
 /** Demande où enregistrer, crée le fichier, dit ce qui s'est passé ; `onDone` reçoit son chemin. */
 export function useCreate(engine: EngineClient, onDone: (path: string | null) => void) {
   const toast = useToast();
@@ -69,6 +86,9 @@ export function useCreate(engine: EngineClient, onDone: (path: string | null) =>
     } catch (e) {
       const m = String(e);
       setBusy(false);
+      if (m.includes("cancelled")) return;
+      const [, code, detail] = /(office_\w+)(?: : (.*))?/s.exec(m) ?? [];
+      if (code) return setError(officeFailure(code, detail ?? ""));
       setError(
         m.includes("text_too_long")
           ? t("Ce texte est trop long (1 million de caractères au plus).")

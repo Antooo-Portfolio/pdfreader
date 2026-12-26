@@ -6,6 +6,7 @@ mod engine;
 mod folder;
 mod host;
 mod protocol;
+mod office;
 mod scan;
 
 use std::path::{Path, PathBuf};
@@ -1394,6 +1395,7 @@ fn main() {
             }
             app.manage(db);
             app.manage(scan::ScanDesk::new(dir.join("numerisation")));
+            app.manage(office::OfficeDesk::new(dir.join("conversion")));
             app.manage(DataDir(dir));
             app.manage(PendingUpdate::default());
             app.manage(OfficeFiles::default());
@@ -1503,6 +1505,9 @@ fn main() {
             scan::scan_cancel,
             scan::scan_create,
             scan::scan_release,
+            office::office_source,
+            office::office_create,
+            office::office_cancel,
             attachment_open_pdf,
             doc_search_snippets,
             pref_export,

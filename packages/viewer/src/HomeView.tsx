@@ -1,11 +1,11 @@
 import { t, Button, Checkbox, Dialog, GridList, GridListItem, IconButton, isModalOpen, Kbd, EmptyState, Menu, MenuItem, MenuTrigger, Select, ToolButton, ToolGroup, SearchField, Spinner, locale, useToast } from "@pdfreader/ui";
 import { clsx } from "clsx";
-import { ArrowDown, ArrowUp, ChevronDown, ClipboardPaste, Columns2, Combine, File, FileImage, FilePlus2, FileText, FolderOpen, FolderSearch, Image as ImageIcon, LayoutGrid, List, ScanLine, Star, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, ClipboardPaste, Columns2, Combine, File, FileImage, FilePlus2, FileSpreadsheet, FileText, FolderOpen, FolderSearch, Image as ImageIcon, LayoutGrid, List, ScanLine, Star, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Tab, TabList, Tabs } from "react-aria-components";
 import { BlankPdfDialog, ClipboardPdfDialog } from "./CreatePdfDialog";
 import { ScannerDialog } from "./ScannerDialog";
-import { type ClipboardContent, type EngineClient, type ImagePageOptions, isImagePath, type RecentFile } from "./engine";
+import { type ClipboardContent, type EngineClient, type ImagePageOptions, isImagePath, isOfficePath, type RecentFile } from "./engine";
 
 function when(ms: number): string {
   const d = new Date(ms);
@@ -21,7 +21,7 @@ type View = "list" | "grid";
 type Filter = "recent" | "starred";
 
 /** S01 Accueil : fichiers récents et favoris, recherche, liste ou vignettes. */
-export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick, onCompare, onSearchFolder }: { engine: EngineClient; isActive: boolean; refreshKey: number; onOpenPath: (path: string) => void; onPick: () => void; onCompare: () => void; onSearchFolder: () => void }) {
+export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick, onCompare, onOffice, onSearchFolder }: { engine: EngineClient; isActive: boolean; refreshKey: number; onOpenPath: (path: string) => void; onPick: () => void; onCompare: () => void; onOffice: (path: string) => void; onSearchFolder: () => void }) {
   const [recents, setRecents] = useState<RecentFile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("recent");
@@ -40,14 +40,16 @@ export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick, onC
     try {
       const c = await engine.readClipboard();
       const files = c.files.filter((f) => isImagePath(f) || f.toLowerCase().endsWith(".pdf"));
+      const office = c.files.find(isOfficePath);
       if (files.length) setCombining({ files, images: files.every(isImagePath) });
-      else if (c.files.length) toast({ tone: "info", message: t("Parmi les fichiers copiés, aucun n'est un PDF ou une image.") });
+      else if (office) onOffice(office);
+      else if (c.files.length) toast({ tone: "info", message: t("Parmi les fichiers copiés, aucun n'est un PDF, une image ou un document Word, Excel ou PowerPoint.") });
       else if (c.text !== null || c.image) setCreating(c);
       else toast({ tone: "info", message: t("Le presse-papiers ne contient ni texte, ni image, ni fichier : copiez d'abord ce que vous voulez mettre en PDF.") });
     } catch (e) {
       toast({ tone: "error", message: String(e).includes("clipboard_busy") ? t("Le presse-papiers est occupé par un autre programme. Réessayez.") : t("Le presse-papiers n'a pas pu être lu : {detail}", { detail: String(e) }) });
     }
-  }, [engine, toast]);
+  }, [engine, toast, onOffice]);
 
   // Ctrl+V sur l'accueil (hors d'un champ de saisie).
   useEffect(() => {
@@ -130,6 +132,15 @@ export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick, onC
                 </MenuItem>
                 <MenuItem icon={<FileImage size={16} />} onAction={() => void fromImages()}>
                   {t("Depuis des images…")}
+                </MenuItem>
+                <MenuItem
+                  icon={<FileSpreadsheet size={16} />}
+                  onAction={async () => {
+                    const [file] = await engine.pickFiles("office");
+                    if (file) onOffice(file);
+                  }}
+                >
+                  {t("Depuis Word, Excel ou PowerPoint…")}
                 </MenuItem>
                 <MenuItem icon={<ScanLine size={16} />} onAction={() => setCreating("scan")}>
                   {t("Depuis un scanner…")}

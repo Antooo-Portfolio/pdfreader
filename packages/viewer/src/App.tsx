@@ -7,9 +7,10 @@ import { type Comparison, CompareView } from "./CompareView";
 import { DEFAULT_STYLES, type Tool, type ToolStyle, type ToolStyles } from "./annot";
 import { type DocActions, DocumentView, type Immersive } from "./DocumentView";
 import { runE2E, runStage } from "./e2e";
-import { type DocInfo, type EngineClient, isOpenError, type RecoveryItem, type SnippetHit, type Theme, type Wanted } from "./engine";
+import { type DocInfo, type EngineClient, isOfficePath, isOpenError, type RecoveryItem, type SnippetHit, type Theme, type Wanted } from "./engine";
 import { type FolderSeed, FolderSearchView } from "./FolderSearchView";
 import { HomeView } from "./HomeView";
+import { OfficeDialog } from "./OfficeDialog";
 import { DEFAULT_PREFS, DEFAULT_PRINT, parsePrefs, parsePrintSettings, type Prefs, type PrintSettings } from "./prefs";
 import { PreferencesDialog } from "./PreferencesDialog";
 import { PrintDialog } from "./PrintDialog";
@@ -125,6 +126,8 @@ export function App({ engine }: { engine: EngineClient }) {
     setActive(FOLDER_TAB);
   }, []);
   /** Boîte « Comparer » ouverte ; chemin du document affiché, s'il y en a un. */
+  /** Document Word, Excel ou PowerPoint à mettre en PDF. */
+  const [officeFile, setOfficeFile] = useState<string | null>(null);
   const [comparing, setComparing] = useState<{ current: string | null } | null>(null);
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -585,7 +588,13 @@ export function App({ engine }: { engine: EngineClient }) {
     let off: (() => void) | undefined;
     let cancelled = false;
     (async () => {
-      off = await engine.onExternalFiles((paths) => paths.forEach((p) => void openPath(p)));
+      off = await engine.onExternalFiles((paths) => {
+        paths.filter((p) => !isOfficePath(p)).forEach((p) => void openPath(p));
+        const [office, ...others] = paths.filter(isOfficePath);
+        if (!office || isModalOpen()) return;
+        setOfficeFile(office);
+        if (others.length) toast({ tone: "info", message: t("Les documents Word, Excel et PowerPoint sont convertis un par un : seul le premier est repris.") });
+      });
       const launch = await engine.launchFiles();
       const e2e = await engine.e2eEnabled();
       if (e2e) setE2eMode(true);
@@ -725,7 +734,7 @@ export function App({ engine }: { engine: EngineClient }) {
         </div>
       </div>
 
-      <HomeView engine={engine} isActive={active === "home"} refreshKey={homeRefresh} onOpenPath={(p) => void openPath(p)} onPick={() => void pick()} onCompare={() => setComparing({ current: null })} onSearchFolder={() => openFolderSearch()} />
+      <HomeView engine={engine} isActive={active === "home"} refreshKey={homeRefresh} onOpenPath={(p) => void openPath(p)} onPick={() => void pick()} onCompare={() => setComparing({ current: null })} onOffice={setOfficeFile} onSearchFolder={() => openFolderSearch()} />
       {folderSearch && <FolderSearchView engine={engine} isActive={active === FOLDER_TAB} seed={folderSearch} onOpen={openFound} />}
 
       {docs.map((d) => (
@@ -777,6 +786,7 @@ export function App({ engine }: { engine: EngineClient }) {
       {comparisons.map((c) => (
         <CompareView key={c.key} engine={engine} comparison={c} isActive={active === c.key} />
       ))}
+      {officeFile && <OfficeDialog engine={engine} file={officeFile} onDone={(path) => (setOfficeFile(null), path && void openPath(path))} />}
       {comparing && (
         <CompareDialog
           engine={engine}

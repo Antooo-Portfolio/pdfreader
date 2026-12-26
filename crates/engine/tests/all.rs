@@ -23,6 +23,7 @@ mod layerview;
 mod links;
 mod metadata;
 mod ocr;
+mod office;
 mod pageimages;
 mod pages;
 mod pagetext;

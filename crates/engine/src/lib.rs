@@ -256,6 +256,8 @@ pub mod xlsx;
 pub mod structure;
 pub mod frame;
 pub mod ocr;
+#[cfg(windows)]
+pub mod office;
 mod paper;
 #[cfg(windows)]
 pub mod scanner;
