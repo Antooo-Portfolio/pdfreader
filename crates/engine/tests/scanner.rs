@@ -111,16 +111,45 @@ fn listing_scanners_works() {
     assert_eq!(scanner::sources("identifiant inconnu").unwrap_err().to_string(), "scanner_offline");
 }
 
-/// Vrai scanner : ce qu'il sait faire, puis une page de la vitre.
+/// Vrai scanner : ce qu'il sait faire, puis la vitre dans les trois couleurs, un arrêt en route, et
+/// le chargeur, vide ou non. Les images restent dans le dossier affiché. `CAS=13` : seulement les cas 1 et 3.
 #[test]
 #[ignore = "demande un scanner allumé"]
 fn real_scanner() {
     let s = scanner::list().unwrap().into_iter().next().expect("aucun scanner");
-    println!("{s:?}\n{:#?}", scanner::sources(&s.id).unwrap());
+    let sources = scanner::sources(&s.id).unwrap();
+    println!("{s:?}\n{sources:?}");
     let d = dir("vrai");
-    let j = Job { scanner: s.id, ..job(SourceKind::Flatbed, false, Tint::Color, 150, Paper::A4) };
-    let taken = scanner::scan(&j, &d.join("brut"), &|n| println!("page {n}"), &GO).unwrap();
-    println!("{taken:?}");
-    let (p, _) = scanner::keep(&taken.files[0], &d, 1, j.tint, taken.dpi).unwrap();
-    println!("{p:?}, {} octets, {}", pdf(&[(p.clone(), 0)]).unwrap().len(), d.display());
+    let run = |n: u32, j: Job, stop_after: Option<u64>| {
+        if std::env::var("CAS").is_ok_and(|c| !c.contains(&n.to_string())) {
+            return;
+        }
+        let raw = d.join(format!("brut-{n}"));
+        std::fs::create_dir_all(&raw).unwrap();
+        let j = Job { scanner: s.id.clone(), ..j };
+        let start = std::time::Instant::now();
+        let stop = AtomicBool::new(false);
+        let taken = std::thread::scope(|t| {
+            if let Some(ms) = stop_after {
+                let stop = &stop;
+                t.spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                    stop.store(true, Ordering::Relaxed);
+                });
+            }
+            scanner::scan(&j, &raw, &|n| println!("  page {n}"), &stop)
+        });
+        println!("{n}. {:?} {:?} {:?} {} ppp : {:.1} s, {taken:?}", j.source, j.tint, j.paper, j.resolution, start.elapsed().as_secs_f32());
+        for (f, k) in taken.iter().flat_map(|t| &t.files).zip(1..) {
+            let (p, _) = scanner::keep(f, &d, n * 100 + k, j.tint, taken.as_ref().unwrap().dpi).unwrap();
+            println!("  {}, {}x{} à {:?} ppp, PDF de {} octets", p.path.display(), p.width, p.height, p.dpi, pdf(&[(p.clone(), 0)]).unwrap().len());
+        }
+    };
+    run(1, job(SourceKind::Flatbed, false, Tint::Color, 150, Paper::A4), None);
+    run(2, job(SourceKind::Flatbed, false, Tint::Mono, 200, Paper::A5), None);
+    run(3, job(SourceKind::Flatbed, false, Tint::Gray, 100, Paper::Full), None);
+    run(4, job(SourceKind::Flatbed, false, Tint::Color, 300, Paper::A4), Some(4000));
+    if sources.iter().any(|s| s.kind == SourceKind::Feeder) {
+        run(5, job(SourceKind::Feeder, false, Tint::Gray, 150, Paper::A4), None);
+    }
 }

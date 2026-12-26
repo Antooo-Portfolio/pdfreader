@@ -2938,6 +2938,9 @@ async function runPhase2Layers(engine: EngineClient, actions: AppActions, path: 
     const everything = await becomes("socket sofa wallA note mark");
     await press("Revenir à l'affichage d'origine");
     const back = await becomes("socket wallA mark");
+    // L'image, si le navigateur l'a redemandée, peut devancer le panneau : cliquer alors une case encore à
+    // l'ancien état ne changerait rien.
+    await waitFor(() => (box("Meubles")?.checked === false ? true : null), 4000);
     r.all = { nothing, everything, back, full, bare };
     checks.all = nothing && everything && back && bare < full && !visible("button").some((b) => b.textContent?.trim() === "Revenir à l'affichage d'origine");
 
