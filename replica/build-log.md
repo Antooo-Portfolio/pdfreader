@@ -2037,7 +2037,16 @@ pages ajoutées à la suite, rangées, tournées ou retirées, puis « Créer le
 - Au passage, `scans.rs` : un appel sans effet au compresseur noir et blanc, qui arrêtait les versions de développement
   selon la longueur de l'image (sans conséquence dans les versions publiées), est retiré.
 
-Limites : pas de TWAIN sans WIA. **Pas encore essayé sur un vrai scanner** : `cargo test -p pdfreader-engine --test all
-real_scanner -- --ignored --nocapture`, scanner allumé, une feuille sur la vitre. Scanner simulé pour les tests ;
-scénario `--stage numeriser`.
-Vérification complète verte : 191 tests, scénario de 44 parties trois fois ; captures relues.
+Essai sur une vraie HP OfficeJet 5200 en réseau (`cargo test -p pdfreader-engine --test all real_scanner -- --ignored
+--nocapture`) : vitre en couleur, gris et noir et blanc, A4, A5 et vitre entière, arrêt en route, chargeur vide. Trois défauts
+que le scanner simulé ne montrait pas, corrigés :
+
+- Windows répond « pas encore démarrée » (0x80000019) dans les premiers instants d'une numérisation : c'était pris pour une
+  panne, une fois sur deux, et la page continuait derrière.
+- Scanner éteint pendant la connexion : le message disait « Numérisation arrêtée » au lieu de « ne répond pas ».
+- Juste après un arrêt, le scanner se dit occupé le temps de revenir : on patiente jusqu'à 20 secondes.
+
+Limites : pas de TWAIN sans WIA ; chargeur pas encore essayé avec de vraies feuilles, recto verso non plus (cette HP ne le
+fait pas). Scanner simulé pour les tests ; scénario `--stage numeriser`.
+Vérification complète verte : 192 tests, scénario de 44 parties trois fois ; captures relues. Au passage, scénario « Calques » :
+il cliquait parfois avant que le panneau soit à jour (échec reproduit à l’identique en forçant le cas, puis supprimé).

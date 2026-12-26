@@ -137,12 +137,19 @@ fn failure(e: &windows::core::Error) -> anyhow::Error {
 fn wait<T>(status: impl Fn() -> windows::core::Result<AsyncStatus>, cancel: impl Fn() -> windows::core::Result<()>, results: impl Fn() -> windows::core::Result<T>, stop: &AtomicBool, limit: Duration) -> Result<T> {
     let start = Instant::now();
     let mut asked: Option<Instant> = None;
+    // Abandonnée par l'utilisateur, ou par nous faute de réponse (scanner éteint entre-temps).
+    let given_up = || if stop.load(Ordering::Relaxed) { "cancelled" } else { "scanner_offline" };
     loop {
-        match status().map_err(|e| failure(&e))? {
+        let now = match status() {
+            // E_ASYNC_OPERATION_NOT_STARTED : lancée, mais Windows ne s'y est pas encore mis.
+            Err(e) if e.code().0 as u32 == 0x8000_0019 => AsyncStatus::Started,
+            other => other.map_err(|e| failure(&e))?,
+        };
+        match now {
             AsyncStatus::Started => {}
-            AsyncStatus::Canceled => bail!("cancelled"),
+            AsyncStatus::Canceled => bail!(given_up()),
             // Terminée ou en échec : le résultat porte l'erreur.
-            _ => return results().map_err(|e| failure(&e)),
+            _ => return results().map_err(|e| if stop.load(Ordering::Relaxed) { anyhow::anyhow!("cancelled") } else { failure(&e) }),
         }
         match asked {
             None if stop.load(Ordering::Relaxed) || start.elapsed() > limit => {
@@ -150,7 +157,7 @@ fn wait<T>(status: impl Fn() -> windows::core::Result<AsyncStatus>, cancel: impl
                 asked = Some(Instant::now());
             }
             // Le scanner ne répond plus : on ne l'attend pas davantage.
-            Some(at) if at.elapsed() > Duration::from_secs(20) => bail!(if stop.load(Ordering::Relaxed) { "cancelled" } else { "scanner_offline" }),
+            Some(at) if at.elapsed() > Duration::from_secs(20) => bail!(given_up()),
             _ => {}
         }
         std::thread::sleep(Duration::from_millis(60));
@@ -259,6 +266,24 @@ fn region(w: f32, h: f32, area: &Size) -> Rect {
 
 /// Numérise dans `folder`, vide au départ. `progress` reçoit le nombre de pages prises.
 pub fn scan(job: &Job, folder: &Path, progress: &dyn Fn(u32), stop: &AtomicBool) -> Result<Taken> {
+    let start = Instant::now();
+    loop {
+        let done = attempt(job, folder, progress, stop);
+        // Tout juste arrêté, le scanner finit son retour et se dit occupé : on patiente un peu.
+        if !done.as_ref().is_err_and(|e| e.to_string() == "scanner_busy") || start.elapsed() > Duration::from_secs(20) {
+            return done;
+        }
+        for _ in 0..20 {
+            if stop.load(Ordering::Relaxed) {
+                bail!("cancelled");
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+/// Une numérisation, jusqu'à son terme.
+fn attempt(job: &Job, folder: &Path, progress: &dyn Fn(u32), stop: &AtomicBool) -> Result<Taken> {
     let scanner = open(&job.scanner)?;
     let set = || -> windows::core::Result<(ImageScannerScanSource, IImageScannerSourceConfiguration)> {
         let (source, c): (_, IImageScannerSourceConfiguration) = match job.source {
@@ -484,5 +509,40 @@ pub mod fake {
             progress(n);
         }
         finish(job.source, folder, [dpi; 2], error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::core::{Error, HRESULT};
+
+    /// Opération simulée : `steps` donne son état à chaque question, le dernier restant ensuite.
+    fn follow(steps: &[Result<AsyncStatus, i32>], stop: bool, end: Result<u8, i32>) -> String {
+        let (asked, dropped) = (AtomicU32::new(0), AtomicBool::new(false));
+        let win = |code: i32| Error::from_hresult(HRESULT(code));
+        let status = || {
+            if dropped.load(Ordering::Relaxed) {
+                return Ok(AsyncStatus::Canceled);
+            }
+            steps[(asked.fetch_add(1, Ordering::Relaxed) as usize).min(steps.len() - 1)].map_err(win)
+        };
+        let cancel = || {
+            dropped.store(true, Ordering::Relaxed);
+            Ok(())
+        };
+        wait(status, cancel, || end.map_err(win), &AtomicBool::new(stop), Duration::from_millis(250)).map_or_else(|e| e.to_string(), |n| n.to_string())
+    }
+
+    #[test]
+    fn slow_starts_and_silences_are_understood() {
+        const NOT_STARTED: i32 = 0x8000_0019_u32 as i32;
+        let (going, done, failed) = (Ok(AsyncStatus::Started), Ok(AsyncStatus::Completed), Ok(AsyncStatus::Error));
+        // Pas encore démarrée : ce n'est pas une panne.
+        assert_eq!(follow(&[Err(NOT_STARTED), Err(NOT_STARTED), going, done], false, Ok(7)), "7");
+        assert_eq!(follow(&[going, failed], false, Err(0x8021_0003_u32 as i32)), "no_paper");
+        // Scanner éteint entre-temps, ou arrêt demandé.
+        assert_eq!(follow(&[going], false, Ok(7)), "scanner_offline");
+        assert_eq!(follow(&[going], true, Ok(7)), "cancelled");
     }
 }
