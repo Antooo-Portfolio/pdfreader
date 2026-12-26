@@ -1991,3 +1991,14 @@ l'ancienne page et disparaissait, avec ce qui était tapé, quand la page se raf
 (deux scénarios sur trois en échec sur la version installée) ; le défaut existait avant. Les cadres ne sont plus cliquables
 tant que l'annulation est en cours (`undoing`), et l'ancienne liste est vidée avant l'affichage.
 Preuve : rafraîchissement retardé exprès de 0 à 400 ms, 5 échecs sur 12 avant, aucun sur 12 après.
+
+## Version 0.21.0 — préparation (2026-12-26)
+
+Branche `release-0.21.0` : version, notes, site (fr, en). Contenu : redresser et nettoyer un scan, panneau Calques, fuite
+rare du caviardage d'image, saisie perdue après « Annuler ». À fusionner dans `main` seulement après la publication de la
+Release (le site cite les nouveautés).
+
+Premiers installateurs écartés (deux scénarios sur trois en échec, voir ci-dessus). Vérifié sur les seconds : signature de
+mise à jour valide, latest.json correct, aucun nom dans l'exécutable, mise à niveau 0.20.0 → 0.21.0 (données et lecteur par
+défaut inchangés), scénario complet trois fois sur la version installée et une fois sur le programme du setup hors ligne.
+La 0.20.0 officielle est remise en place ensuite.
