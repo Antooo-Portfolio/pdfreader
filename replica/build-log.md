@@ -2023,3 +2023,21 @@ fixe ce que les autres peuvent encore faire : rien ; remplir et signer (par déf
 Limites : pas d'horodatage (service en ligne nécessaire) ; pas encore ouvert dans Acrobat ; avertissement absent au-delà de
 512 Mo. Test `author_can_certify`, scénario `--stage certifier`.
 Vérification complète verte : 187 tests, scénario de 43 parties trois fois ; captures relues.
+
+## Phase 2 — numériser un papier (2026-12-26)
+
+Accueil, « Créer un PDF », « Depuis un scanner… » : scanner, vitre ou chargeur (recto verso), couleurs, résolution, format ;
+pages ajoutées à la suite, rangées, tournées ou retirées, puis « Créer le PDF… ».
+
+- `scanner.rs` : `Windows.Devices.Scanners` (tous les pilotes WIA, USB ou réseau). JPEG du scanner repris tel quel, noir et
+  blanc en CCITT G4, page à sa taille réelle. Pannes traduites en messages (papier coincé, chargeur vide, capot ouvert…).
+- `scan.rs` (application) : la numérisation se fait hors du moteur, qui continue de servir les documents ouverts. Pages dans
+  un dossier de travail, vidé à la fermeture de la boîte et au démarrage.
+- Un chargeur bloqué ou arrêté garde les pages déjà prises. Quitter la boîte avec des pages demande confirmation.
+- Au passage, `scans.rs` : un appel sans effet au compresseur noir et blanc, qui arrêtait les versions de développement
+  selon la longueur de l'image (sans conséquence dans les versions publiées), est retiré.
+
+Limites : pas de TWAIN sans WIA. **Pas encore essayé sur un vrai scanner** : `cargo test -p pdfreader-engine --test all
+real_scanner -- --ignored --nocapture`, scanner allumé, une feuille sur la vitre. Scanner simulé pour les tests ;
+scénario `--stage numeriser`.
+Vérification complète verte : 191 tests, scénario de 44 parties trois fois ; captures relues.

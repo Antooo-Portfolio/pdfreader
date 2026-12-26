@@ -714,7 +714,20 @@ export interface EngineClient {
    *  nouveau fichier ; renvoie le nombre de pages. */
   combine(paths: string[], path: string, imagePage: ImagePageOptions): Promise<number>;
   /** Crée un PDF. `missing` : caractères qu'aucune police installée ne sait écrire (remplacés par « ? »). */
-  createPdf(content: NewPdf, path: string): Promise<{ pages: number; missing: number }>;
+  createPdf(content: NewPdf, path: string): Promise<CreatedPdf>;
+  /** Scanners que Windows peut joindre maintenant. */
+  scanners(): Promise<Scanner[]>;
+  /** Ce que sait faire un scanner. Erreur « scanner_offline » s'il ne répond pas. */
+  scannerSources(id: string): Promise<ScannerSource[]>;
+  /** Numérise ; les pages prises sont gardées par l'application jusqu'à `releaseScan`. */
+  digitize(job: ScanJob): Promise<{ pages: ScannedPage[]; error: string | null }>;
+  cancelScan(): Promise<void>;
+  /** Nombre de pages prises depuis le début de la numérisation. */
+  onScanProgress(cb: (pages: number) => void): Promise<() => void>;
+  /** PDF des pages choisies, dans l'ordre ; `turns` : quarts de tour (sens des aiguilles d'une montre). */
+  createFromScan(pages: { id: number; turns: number }[], path: string): Promise<CreatedPdf>;
+  /** Oublie les pages numérisées. */
+  releaseScan(): Promise<void>;
   readClipboard(): Promise<ClipboardContent>;
   /** Oublie l'image gardée par `readClipboard`. */
   releaseClipboard(): Promise<void>;
@@ -812,6 +825,40 @@ export interface ClipboardContent {
   text: string | null;
   /** `preview` : image réduite, en adresse « data: ». L'original reste côté application. */
   image: { width: number; height: number; preview: string } | null;
+}
+export interface CreatedPdf {
+  pages: number;
+  missing: number;
+}
+export interface Scanner {
+  id: string;
+  name: string;
+}
+export type ScanTint = "color" | "gray" | "mono";
+export type ScanPaper = "a4" | "a5" | "letter" | "legal" | "full" | "auto";
+/** Vitre, ou chargeur de feuilles. */
+export interface ScannerSource {
+  kind: "flatbed" | "feeder";
+  duplex: boolean;
+  tints: ScanTint[];
+  resolutions: number[];
+  papers: ScanPaper[];
+}
+export interface ScanJob {
+  scanner: string;
+  source: ScannerSource["kind"];
+  duplex: boolean;
+  tint: ScanTint;
+  resolution: number;
+  paper: ScanPaper;
+}
+export interface ScannedPage {
+  id: number;
+  width: number;
+  height: number;
+  dpi: [number, number];
+  /** Image réduite, en adresse « data: ». */
+  preview: string;
 }
 /** PDF à créer de toutes pièces (mesures en points). « image » : celle du presse-papiers lu en dernier. */
 export type NewPdf =

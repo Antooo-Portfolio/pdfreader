@@ -257,6 +257,8 @@ pub mod structure;
 pub mod frame;
 pub mod ocr;
 mod paper;
+#[cfg(windows)]
+pub mod scanner;
 pub mod scans;
 pub mod redact;
 pub mod replace;

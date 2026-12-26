@@ -6,6 +6,7 @@ mod engine;
 mod folder;
 mod host;
 mod protocol;
+mod scan;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -1108,7 +1109,7 @@ async fn doc_search_snippets(
 }
 
 /// Préférences non exportées : propres à ce poste.
-const PREFS_NOT_EXPORTED: [&str; 3] = ["updatesLastCheck", "trustedSigners", "searchFolder"];
+const PREFS_NOT_EXPORTED: [&str; 4] = ["updatesLastCheck", "trustedSigners", "searchFolder", "scanner"];
 const PREFS_FILE_MAX: u64 = 1024 * 1024;
 
 fn valid_pref_key(k: &str) -> bool {
@@ -1392,6 +1393,7 @@ fn main() {
                 }
             }
             app.manage(db);
+            app.manage(scan::ScanDesk::new(dir.join("numerisation")));
             app.manage(DataDir(dir));
             app.manage(PendingUpdate::default());
             app.manage(OfficeFiles::default());
@@ -1495,6 +1497,12 @@ fn main() {
             doc_set_bookmarks,
             doc_attachments,
             attachment_save,
+            scan::scanner_list,
+            scan::scanner_sources,
+            scan::scan_run,
+            scan::scan_cancel,
+            scan::scan_create,
+            scan::scan_release,
             attachment_open_pdf,
             doc_search_snippets,
             pref_export,
