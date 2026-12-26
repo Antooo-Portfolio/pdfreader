@@ -2002,3 +2002,7 @@ Premiers installateurs écartés (deux scénarios sur trois en échec, voir ci-d
 mise à jour valide, latest.json correct, aucun nom dans l'exécutable, mise à niveau 0.20.0 → 0.21.0 (données et lecteur par
 défaut inchangés), scénario complet trois fois sur la version installée et une fois sur le programme du setup hors ligne.
 La 0.20.0 officielle est remise en place ensuite.
+
+Publiée le 2026-12-26 (Release v0.21.0) : quatre fichiers identiques en ligne, flux de mise à jour correct, y compris à
+l'ancienne adresse, site à jour en français et en anglais. Vraie mise à jour 0.20.0 → 0.21.0 faite depuis l'application :
+installée, puis relancée.
