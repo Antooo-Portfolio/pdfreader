@@ -64,7 +64,7 @@ fn compress_pdf() {
     let plain = std::fs::read(&src).unwrap();
 
     // Standard : 150 ppp sur une page A4 (842 points) → 1754 pixels au plus.
-    let std_opts = CompressOptions { images: Some(ImageTarget { dpi: 150.0, quality: 75 }) };
+    let std_opts = CompressOptions { images: Some(ImageTarget { dpi: 150.0, quality: 75 }), ..Default::default() };
     let (out, report) = compress(&plain, &std_opts, 842.0).unwrap();
     eprintln!("compression : {} → {} octets, {} images réécrites sur {}", report.before, report.after, report.images_recompressed, report.images);
     assert!(report.after < report.before / 4, "{report:?}");
@@ -82,17 +82,17 @@ fn compress_pdf() {
     assert!(px(t.width as usize * 9 / 10, t.height as usize / 2) > px(t.width as usize / 10, t.height as usize / 2) + 100, "dégradé conservé");
 
     // Écran (96 ppp) : encore plus léger que le réglage standard.
-    let (screen, _) = compress(&plain, &CompressOptions { images: Some(ImageTarget { dpi: 96.0, quality: 60 }) }, 842.0).unwrap();
+    let (screen, _) = compress(&plain, &CompressOptions { images: Some(ImageTarget { dpi: 96.0, quality: 60 }), ..Default::default() }, 842.0).unwrap();
     assert!(screen.len() < out.len());
 
     // Sans perte : images inchangées, document pas plus lourd.
-    let (lossless, r2) = compress(&plain, &CompressOptions { images: None }, 842.0).unwrap();
+    let (lossless, r2) = compress(&plain, &CompressOptions { images: None, ..Default::default() }, 842.0).unwrap();
     assert_eq!(r2.images_recompressed, 0);
     assert_eq!(images(&lossless), images(&plain));
     assert!(lossless.len() <= plain.len());
     if let Some(text) = common::corpus("02-texte-1000p.pdf") {
         let t = std::fs::read(text).unwrap();
-        let (l, _) = compress(&t, &CompressOptions { images: None }, 842.0).unwrap();
+        let (l, _) = compress(&t, &CompressOptions { images: None, ..Default::default() }, 842.0).unwrap();
         eprintln!("1000 pages de texte, sans perte : {} → {} octets", t.len(), l.len());
         assert!(l.len() <= t.len());
     }

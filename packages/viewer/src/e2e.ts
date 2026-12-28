@@ -1,5 +1,5 @@
 import type { AppActions } from "./App";
-import { type Annot, type DocInfo, type EngineClient, type EngineRestart, isOpenError, type PageOp, type OfficeReport } from "./engine";
+import { type Annot, type DocInfo, type EngineClient, type EngineRestart, isOpenError, type PageOp, type OfficeReport, type SpaceAudit } from "./engine";
 import { parseRange, subset } from "./prefs";
 import { bestGrid, bookletPages } from "./printLayout";
 import { matcher } from "./SearchPanel";
@@ -111,6 +111,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2autoscroll = await runPhase2AutoScroll(engine, actions, path);
     steps.phase2office = await runPhase2Office(engine, actions, path);
     steps.phase2spelling = await runPhase2Spelling(engine, actions, path);
+    steps.phase2optimise = await runPhase2Optimise(engine, actions, path);
     steps.phase2scanner = await runPhase2Scanner(engine, actions, path);
     steps.phase2folder = await runPhase2Folder(engine, actions, path);
     steps.ok =
@@ -160,6 +161,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2autoscroll as { ok: boolean }).ok &&
       (steps.phase2office as { ok: boolean }).ok &&
       (steps.phase2spelling as { ok: boolean }).ok &&
+      (steps.phase2optimise as { ok: boolean }).ok &&
       (steps.phase2scanner as { ok: boolean }).ok &&
       (steps.phase2folder as { ok: boolean }).ok;
   } catch (e) {
@@ -2493,6 +2495,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.office = await runPhase2Office(engine, actions, path, await engine.e2ePause());
       r.ok = (r.office as { ok: boolean }).ok;
+    } else if (stage === "optimiser") {
+      // Seulement l'audit de l'espace et la compression personnalisée.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.optimise = await runPhase2Optimise(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.optimise as { ok: boolean }).ok;
     } else if (stage === "orthographe") {
       // Seulement le correcteur orthographique.
       const path = first?.path;
@@ -4614,6 +4622,138 @@ async function runPhase2Create(engine: EngineClient, actions: AppActions, path: 
 }
 
 /** Correcteur orthographique : le vrai correcteur de Windows, sans jamais écrire dans son dictionnaire. */
+async function runPhase2Optimise(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  const visible = <E extends HTMLElement>(css: string) => Array.from(document.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]") && !e.closest(".hidden"));
+  const box = () => visible('[role="dialog"]').find((d) => d.querySelector("[data-space]")) ?? null;
+  const measured = () => waitFor(() => box()?.querySelector('[data-space="done"], [data-space="failed"]'), 15000);
+  const button = (label: string) => Array.from(box()?.querySelectorAll<HTMLButtonElement>("button") ?? []).find((b) => b.textContent?.trim() === label && !b.disabled);
+  const check = (label: string) => Array.from(box()?.querySelectorAll<HTMLElement>("label") ?? []).find((l) => l.textContent?.includes(label))?.querySelector<HTMLInputElement>('input[type="checkbox"]') ?? null;
+  const parts = (a: SpaceAudit) => Object.fromEntries(a.parts.map((p) => [p.kind, p.bytes]));
+  const summed = (a: SpaceAudit) => Math.abs(a.parts.reduce((n, p) => n + p.bytes, 0) - a.total) < 64 + a.total / 200;
+  const open = async (file: string, password?: string) => {
+    const doc = await actions.openPath(file, password);
+    if (!doc) throw new Error(`${file} non ouvert`);
+    await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
+    return doc;
+  };
+  const show = async () => {
+    (await waitFor(() => visible<HTMLButtonElement>('button[aria-label="Réduire la taille du fichier"]')[0], 6000)).click();
+    await measured();
+  };
+  const custom = async () => {
+    (await waitFor(() => box()?.querySelector<HTMLInputElement>('input[type="radio"][value="custom"]'), 3000)).click();
+    await waitFor(() => box()?.querySelector("[data-compress-custom]"), 3000);
+  };
+  const replace = async (id: number) => {
+    const gen = () => actions.openDocs().find((d) => d.id === id)?.generation ?? 0;
+    const g = gen();
+    (await waitFor(() => button("Compresser et remplacer"), 3000)).click();
+    await waitFor(() => (gen() > g && !box() ? true : null), 30000);
+    return gen();
+  };
+  const close = async (id: number) => {
+    await actions.closeDoc(id);
+    await sleep(200);
+  };
+  /** Écart de couleur le plus fort de la première page : 0, tout est gris. */
+  const colour = async (id: number, gen: number) => {
+    const bmp = await createImageBitmap(await (await fetch(engine.tileUrl(id, gen, 0, 0, 0.3, 0, 0))).blob());
+    const g = new OffscreenCanvas(bmp.width, bmp.height).getContext("2d")!;
+    g.drawImage(bmp, 0, 0);
+    const d = g.getImageData(0, 0, bmp.width, bmp.height).data;
+    let most = 0;
+    for (let i = 0; i < d.length; i += 4) most = Math.max(most, Math.max(d[i]!, d[i + 1]!, d[i + 2]!) - Math.min(d[i]!, d[i + 1]!, d[i + 2]!));
+    return most;
+  };
+  let step = "préparer";
+  try {
+    const src = await engine.open(dir + "04-vectoriel-transparence.pdf");
+    const shot = await engine.exportImage(src.id, 0, { format: "jpeg", dpi: 300, quality: 95, annotations: true }, dir + "a-optimiser.jpg", false);
+    engine.close(src.id);
+    // La même image deux fois : un seul exemplaire doit rester.
+    await engine.combine([shot.path, shot.path], dir + "a-optimiser.pdf", { size: { kind: "a4" }, margin: 0 });
+
+    step = "mesurer";
+    const doc = await open(dir + "a-optimiser.pdf");
+    const before = await engine.audit(doc.id);
+    const vivid = await colour(doc.id, 0);
+    await show();
+    r.before = before;
+    const lines = Array.from(box()!.querySelectorAll<HTMLElement>("[data-part]")).map((l) => l.dataset.part);
+    checks.audit = summed(before) && lines.length === before.parts.length && lines[0] === "images" && (box()!.querySelector("[data-space-images]")?.textContent?.includes("ppp") ?? false);
+    checks.dpi = before.images.length > 0 && Math.abs((before.images[0]!.dpi ?? 0) - 300) < 12 && before.images.map((i) => i.page).sort().join() === "0,1";
+    await sleep(pauseMs);
+
+    step = "personnalisé";
+    await custom();
+    checks.offered = !check("pièces jointes") && !check("balises") && !!check("vignettes");
+    const dpi = box()!.querySelector<HTMLInputElement>("[data-compress-custom] input[inputmode]")!;
+    dpi.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(dpi, "100");
+    dpi.dispatchEvent(new Event("input", { bubbles: true }));
+    await sleep(50);
+    dpi.blur();
+    check("niveaux de gris")!.click();
+    await waitFor(() => check("niveaux de gris")?.checked, 3000);
+    await sleep(pauseMs);
+    const gen = await replace(doc.id);
+    const after = await engine.audit(doc.id);
+    r.after = after;
+    checks.reduced = summed(after) && after.total < before.total / 4 && after.images.length === 1 && Math.abs((after.images[0]!.dpi ?? 0) - 100) < 5;
+    const grey = await colour(doc.id, gen);
+    r.colour = { vivid, grey };
+    checks.grey = vivid > 60 && grey < 8;
+    await show();
+    await sleep(pauseMs);
+    button("Annuler")!.click();
+    await waitFor(() => (box() ? null : true), 4000);
+    await close(doc.id);
+
+    step = "balises";
+    const tagged = await engine.open(dir + "balise.pdf");
+    await engine.compress(tagged.id, { images: null }, dir + "balise-copie.pdf");
+    engine.close(tagged.id);
+    const copy = await open(dir + "balise-copie.pdf");
+    await show();
+    await custom();
+    (await waitFor(() => check("balises d'accessibilité"), 3000)).click();
+    checks.warned = await waitFor(() => box()?.textContent?.includes("un lecteur d'écran ne connaît plus"), 3000).then(() => true, () => false);
+    await sleep(pauseMs);
+    const kept = parts(await engine.audit(copy.id)).tags ?? 0;
+    await replace(copy.id);
+    checks.tags = kept > 0 && !parts(await engine.audit(copy.id)).tags;
+    await close(copy.id);
+
+    step = "pièces jointes";
+    const joined = await engine.open(dir + "a-alleger.pdf");
+    const held = parts(await engine.audit(joined.id)).attachments ?? 0;
+    const lighter = await engine.compress(joined.id, { images: null, attachments: true }, dir + "sans-pieces.pdf");
+    engine.close(joined.id);
+    const bare = await engine.open(dir + "sans-pieces.pdf");
+    r.attachments = { held, ...lighter.report, left: parts(await engine.audit(bare.id)).attachments ?? 0, listed: await engine.attachments(bare.id) };
+    const j = r.attachments as { left: number; listed: unknown[] };
+    checks.attachments = held > 0 && lighter.report.after < lighter.report.before && j.left === 0 && j.listed.length === 0;
+    engine.close(bare.id);
+
+    step = "protégé";
+    const locked = await open(dir + "09-chiffre-aes256.pdf", "test1234");
+    await show();
+    checks.locked = box()!.textContent!.includes("protégé par mot de passe ne peut pas être mesuré");
+    await sleep(pauseMs);
+    button("Annuler")!.click();
+    await waitFor(() => (box() ? null : true), 4000);
+    await close(locked.id);
+  } catch (err) {
+    r.error = `${step} : ${String(err)}`;
+  }
+  r.checks = checks;
+  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 9;
+  return r;
+}
+
 async function runPhase2Spelling(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
   const r: Record<string, unknown> = {};
   const checks: Record<string, boolean> = {};

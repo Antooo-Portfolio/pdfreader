@@ -819,6 +819,12 @@ async fn doc_sign(doc: u32, req: SignRequest, drawn: bool, text_image: Option<St
     Ok(v)
 }
 
+/// Ce qui prend de la place dans le fichier.
+#[tauri::command]
+async fn doc_audit(doc: u32, engine: State<'_, Engine>) -> Result<Value, String> {
+    engine.ask(Request::Audit { doc }).await
+}
+
 /// Compresse le document, sur place ou dans une copie ; renvoie le document rouvert, le résultat de
 /// l'enregistrement et les tailles avant / après.
 #[tauri::command]
@@ -1496,6 +1502,7 @@ fn main() {
             certificates,
             doc_signatures,
             signed_version,
+            doc_audit,
             doc_compress,
             doc_set_bookmarks,
             doc_attachments,

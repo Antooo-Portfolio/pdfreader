@@ -4,6 +4,7 @@
 mod common;
 
 mod annotations;
+mod audit;
 mod backdrop;
 mod clean;
 mod compare;

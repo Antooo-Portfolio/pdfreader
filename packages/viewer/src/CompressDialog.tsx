@@ -1,12 +1,36 @@
-/** Phase 2, « Compresser » : réduit la taille du fichier (images réduites et réencodées selon le
- *  niveau choisi, structure compacte), dans une copie ou à la place du fichier. */
-import { t, Banner, Button, Dialog, RadioGroup, useToast } from "@pdfreader/ui";
-import { useState } from "react";
-import type { CompressOptions, DocInfo, EngineClient, SaveResult } from "./engine";
+/** Phase 2, « Compresser » : ce qui prend de la place dans le fichier, puis réduction (images réduites et réencodées
+ *  selon le niveau choisi ou des réglages précis, doublons et restes retirés), dans une copie ou à la place du fichier. */
+import { t, Banner, Button, Checkbox, Dialog, msg, NumberField, RadioGroup, Slider, Spinner, useToast } from "@pdfreader/ui";
+import { useEffect, useState } from "react";
+import type { CompressOptions, DocInfo, EngineClient, SaveResult, SpaceAudit, SpaceKind } from "./engine";
 
-type Level = "screen" | "standard" | "print" | "lossless";
+type Level = "screen" | "standard" | "print" | "lossless" | "custom";
 
-const LEVELS: Record<Level, CompressOptions> = {
+const KINDS: Record<SpaceKind, string> = {
+  images: msg("Images"),
+  fonts: msg("Polices"),
+  content: msg("Texte et dessins des pages"),
+  annots: msg("Commentaires et formulaires"),
+  attachments: msg("Pièces jointes"),
+  tags: msg("Balises d'accessibilité"),
+  metadata: msg("Métadonnées et vignettes"),
+  leftovers: msg("Anciennes versions, restes inutilisés"),
+  structure: msg("Structure du fichier"),
+};
+
+/** Réglages du niveau « Personnalisé ». */
+interface Custom {
+  shrink: boolean;
+  dpi: number;
+  quality: number;
+  gray: boolean;
+  private: boolean;
+  tags: boolean;
+  attachments: boolean;
+}
+const CUSTOM: Custom = { shrink: true, dpi: 150, quality: 75, gray: false, private: true, tags: false, attachments: false };
+
+const LEVELS: Record<Exclude<Level, "custom">, CompressOptions> = {
   screen: { images: { dpi: 96, quality: 60 } },
   standard: { images: { dpi: 150, quality: 75 } },
   print: { images: { dpi: 300, quality: 85 } },
@@ -35,6 +59,25 @@ export function CompressDialog({
   const toast = useToast();
   const [level, setLevel] = useState<Level>("standard");
   const [busy, setBusy] = useState(false);
+  const [custom, setCustom] = useState(CUSTOM);
+  const set = (patch: Partial<Custom>) => setCustom((c) => ({ ...c, ...patch }));
+  const [audit, setAudit] = useState<SpaceAudit | string | null>(null);
+  useEffect(() => {
+    let left = false;
+    engine.audit(info.id).then(
+      (a) => !left && setAudit(a),
+      (e) => !left && setAudit(String(e)),
+    );
+    return () => {
+      left = true;
+    };
+  }, [engine, info.id]);
+  const bytes = (kind: SpaceKind) => (audit && typeof audit !== "string" ? (audit.parts.find((p) => p.kind === kind)?.bytes ?? 0) : 0);
+  const options = (): CompressOptions => {
+    if (level !== "custom") return LEVELS[level];
+    const { shrink, dpi, quality, ...rest } = custom;
+    return { ...rest, attachments: rest.attachments && bytes("attachments") > 0, images: shrink ? { dpi, quality } : null };
+  };
 
   const run = async (copy: boolean) => {
     let path: string | null = null;
@@ -44,12 +87,15 @@ export function CompressDialog({
     }
     setBusy(true);
     try {
-      const r = await engine.compress(info.id, LEVELS[level], path);
+      const r = await engine.compress(info.id, options(), path);
       onDone(r.info, r.save);
       const gain = r.report.before > 0 ? Math.round((1 - r.report.after / r.report.before) * 100) : 0;
       toast({
         tone: "success",
-        message: t("« {name} » : {before} → {after} (−{gain} %).", { name: r.info.name, before: sizeLabel(r.report.before), after: sizeLabel(r.report.after), gain }),
+        message:
+          gain > 0
+            ? t("« {name} » : {before} → {after} (−{gain} %).", { name: r.info.name, before: sizeLabel(r.report.before), after: sizeLabel(r.report.after), gain })
+            : t("« {name} » : {before} → {after}.", { name: r.info.name, before: sizeLabel(r.report.before), after: sizeLabel(r.report.after) }),
       });
       onClose();
     } catch (e) {
@@ -73,6 +119,7 @@ export function CompressDialog({
   return (
     <Dialog
       title={t("Réduire la taille du fichier")}
+      size="lg"
       isOpen
       isDismissable={!busy}
       onOpenChange={(o) => {
@@ -103,13 +150,104 @@ export function CompressDialog({
             { id: "screen", label: t("Écran : le plus léger, pour l'envoyer par e-mail (images à 96 ppp)") },
             { id: "standard", label: t("Standard : bon compromis (images à 150 ppp)") },
             { id: "print", label: t("Impression : qualité préservée (images à 300 ppp)") },
-            { id: "lossless", label: t("Sans perte : images inchangées, seule la structure est optimisée") },
+            { id: "lossless", label: t("Sans perte : images inchangées, doublons et restes retirés") },
+            { id: "custom", label: t("Personnalisé…") },
           ]}
         />
+        {level === "custom" && (
+          <div className="flex flex-col gap-2 rounded-md border border-border bg-surface p-3" data-compress-custom>
+            <Checkbox isSelected={custom.shrink} onChange={(shrink) => set({ shrink })} isDisabled={busy}>
+              {t("Réduire les images trop fines")}
+            </Checkbox>
+            {custom.shrink && (
+              <div className="flex flex-wrap items-end gap-x-6 gap-y-2 pl-6">
+                <NumberField label={t("Résolution maximale (ppp)")} size="md" value={custom.dpi} minValue={36} maxValue={1200} step={1} onChange={(dpi) => Number.isFinite(dpi) && set({ dpi })} isDisabled={busy} className="w-44" />
+                <Slider label={t("Qualité des photos")} value={custom.quality} minValue={20} maxValue={100} step={5} unit=" %" onChange={(quality) => set({ quality: quality as number })} isDisabled={busy} className="max-w-56" />
+              </div>
+            )}
+            <Checkbox isSelected={custom.gray} onChange={(gray) => set({ gray })} isDisabled={busy}>
+              {t("Passer les photos en niveaux de gris")}
+            </Checkbox>
+            <Checkbox isSelected={custom.private} onChange={(v) => set({ private: v })} isDisabled={busy}>
+              {t("Retirer les vignettes et les données d'autres logiciels")}
+            </Checkbox>
+            {bytes("attachments") > 0 && (
+              <Checkbox isSelected={custom.attachments} onChange={(attachments) => set({ attachments })} isDisabled={busy}>
+                {t("Retirer les pièces jointes ({size})", { size: sizeLabel(bytes("attachments")) })}
+              </Checkbox>
+            )}
+            {bytes("tags") > 0 && (
+              <Checkbox isSelected={custom.tags} onChange={(tags) => set({ tags })} isDisabled={busy}>
+                {t("Retirer les balises d'accessibilité ({size})", { size: sizeLabel(bytes("tags")) })}
+              </Checkbox>
+            )}
+            {custom.tags && bytes("tags") > 0 && <p className="pl-6 text-sm text-muted">{t("Sans elles, un lecteur d'écran ne connaît plus les titres, l'ordre de lecture ni la description des images.")}</p>}
+          </div>
+        )}
         <p className="text-sm text-muted">
           {t("Les images plus fines que nécessaire sont réduites et réencodées en JPEG ; le texte et les dessins restent nets. Les modifications en cours sont incluses.")}
         </p>
+        <SpaceReport audit={audit} />
       </div>
     </Dialog>
+  );
+}
+
+/** Ce qui prend de la place, du plus lourd au plus léger. */
+function SpaceReport({ audit }: { audit: SpaceAudit | string | null }) {
+  const share = (n: number, total: number) => (n / Math.max(1, total)) * 100;
+  const percent = (n: number) => (n < 1 ? t("moins de 1 %") : `${Math.round(n)} %`);
+  return (
+    <section className="flex flex-col gap-3 border-t border-border pt-4" aria-label={t("Ce qui prend de la place")} data-space={audit === null ? "reading" : typeof audit === "string" ? "failed" : "done"}>
+      <h3 className="font-semibold">
+        {t("Ce qui prend de la place")}
+        {audit && typeof audit !== "string" && <span className="font-normal text-muted"> · {t("{size} en tout", { size: sizeLabel(audit.total) })}</span>}
+      </h3>
+      {audit === null && <Spinner label={t("Mesure du fichier…")} />}
+      {typeof audit === "string" && (
+        <p className="text-sm text-muted">
+          {audit.includes("encrypted")
+            ? t("Le contenu d'un document protégé par mot de passe ne peut pas être mesuré.")
+            : audit.includes("too_big")
+              ? t("Ce fichier est trop gros pour être mesuré.")
+              : t("Ce fichier n'a pas pu être mesuré.")}
+        </p>
+      )}
+      {audit && typeof audit !== "string" && (
+        <>
+          <ul className="flex flex-col gap-1.5">
+            {audit.parts.map((p) => (
+              <li key={p.kind} data-part={p.kind} className="grid grid-cols-[minmax(0,15rem)_minmax(3rem,1fr)_4.5rem_6rem] items-center gap-3 text-sm">
+                <span className="truncate">
+                  {t(KINDS[p.kind])}
+                  {p.count > 0 && <span className="text-muted"> ({p.count})</span>}
+                </span>
+                <span aria-hidden className="h-2 rounded-xs bg-surface-hover">
+                  <span className="block h-full min-w-0.5 rounded-xs bg-accent" style={{ width: `${share(p.bytes, audit.total)}%` }} />
+                </span>
+                <span className="text-right tabular-nums">{sizeLabel(p.bytes)}</span>
+                <span className="text-right text-muted tabular-nums">{percent(share(p.bytes, audit.total))}</span>
+              </li>
+            ))}
+          </ul>
+          {audit.images.length > 0 && (
+            <div className="flex flex-col gap-1 text-sm">
+              <h4 className="font-medium">{t("Images les plus lourdes")}</h4>
+              <ul className="flex flex-col gap-0.5" data-space-images>
+                {audit.images.map((i, n) => (
+                  <li key={n} className="flex flex-wrap gap-x-3 tabular-nums">
+                    <span>{sizeLabel(i.bytes)}</span>
+                    <span className="text-muted">
+                      {[i.page === null ? null : t("page {page}", { page: i.page + 1 }), t("{width} × {height} pixels", { width: i.width, height: i.height }), i.dpi ? t("{dpi} ppp", { dpi: i.dpi }) : null].filter(Boolean).join(" · ")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <p className="text-sm text-muted">{t("Mesuré dans le fichier tel qu'il est enregistré.")}</p>
+        </>
+      )}
+    </section>
   );
 }

@@ -654,6 +654,8 @@ export interface EngineClient {
   /** Protège par mot de passe (null : retire la protection), sur place ou dans une copie (`path`) ;
    *  le document est enregistré puis rouvert. */
   protect(doc: number, protection: Protection | null, path: string | null): Promise<{ info: DocInfo; save: SaveResult }>;
+  /** Ce qui prend de la place dans le fichier enregistré. Erreurs : « encrypted », « too_big ». */
+  audit(doc: number): Promise<SpaceAudit>;
   /** Compresse le document (sur place ou dans une copie `path`) ; il est enregistré puis rouvert. */
   compress(doc: number, options: CompressOptions, path: string | null): Promise<{ info: DocInfo; save: SaveResult; report: { before: number; after: number; images: number; imagesRecompressed: number } }>;
   /** Nettoie le document (informations cachées), sur place (`path` nul) ou dans une copie. */
@@ -800,10 +802,26 @@ export interface EngineClient {
   e2eEngineFault(kind: "crash" | "hang", doc: number | null): Promise<void>;
 }
 
-/** Compression : images réduites à `dpi` (taille de la plus grande page) et réencodées, ou
- *  rien que la structure (images null). */
+/** Compression : images réduites à `dpi` là où elles sont posées et réencodées, ou rien que la structure (images null). */
 export interface CompressOptions {
   images: { dpi: number; quality: number } | null;
+  /** Photos en niveaux de gris. */
+  gray?: boolean;
+  /** Retirer les vignettes et les données privées d'autres logiciels. */
+  private?: boolean;
+  /** Retirer les balises d'accessibilité. */
+  tags?: boolean;
+  attachments?: boolean;
+}
+
+export type SpaceKind = "images" | "fonts" | "content" | "annots" | "attachments" | "tags" | "metadata" | "leftovers" | "structure";
+
+/** Place prise par chaque famille d'objets (audit.rs), de la plus lourde à la plus légère. */
+export interface SpaceAudit {
+  total: number;
+  parts: { kind: SpaceKind; bytes: number; count: number }[];
+  /** Images les plus lourdes ; page à partir de 0. */
+  images: { page: number | null; width: number; height: number; bytes: number; dpi: number | null }[];
 }
 
 /** Ce qui reste permis sans le mot de passe des droits. */

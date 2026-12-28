@@ -380,6 +380,9 @@ pub fn main(lib_dir: PathBuf) {
             Request::Create { content, target } => {
                 out.reply(id, create(pdfium, content, data, &target));
             }
+            Request::Audit { doc } => {
+                out.reply(id, get(&docs, doc).and_then(audit_doc));
+            }
             Request::Compress { doc, options, target } => {
                 out.reply(id, compress_doc(pdfium, &mut docs, doc, options, target));
             }
@@ -1592,6 +1595,21 @@ fn protect_doc(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32,
     Ok(ProtectResult { info, save })
 }
 
+/// Fichier mesuré en entier en mémoire, au plus (octets) : le moteur a 4 Go pour tout.
+const AUDIT_MAX: u64 = 1 << 30;
+
+/// Mesure le fichier tel qu'il est enregistré.
+fn audit_doc(e: &Entry) -> Result<eng::audit::Audit, String> {
+    if eng::is_encrypted(&e.doc) {
+        return Err("encrypted".into());
+    }
+    if std::fs::metadata(&e.path).map_err(|e| e.to_string())?.len() > AUDIT_MAX {
+        return Err("too_big".into());
+    }
+    let bytes = std::fs::read(&e.path).map_err(|e| e.to_string())?;
+    eng::audit::audit(&bytes).map_err(|e| format!("{e:#}"))
+}
+
 /// Document compressé : enregistré et rouvert, avec les tailles avant et après.
 #[derive(Debug, Serialize)]
 struct CompressResult {
@@ -1611,8 +1629,9 @@ fn compress_doc(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32
     let mut report = eng::compress::CompressReport::default();
     let (info, save) = rewrite_doc(pdfium, docs, id, target, None, |plain| {
         let (out, r) = eng::compress::compress(&plain, &options, longest).map_err(|e| e.to_string())?;
-        // Rien à gagner (déjà compact) : on n'écrit rien.
-        if before > 0 && r.after >= before {
+        // Rien à gagner (déjà compact) : on n'écrit rien, sauf si un retrait ou le gris a été demandé pour lui-même.
+        let asked = options.tags || options.attachments || (options.gray && r.images_recompressed > 0);
+        if before > 0 && r.after >= before && !asked {
             return Err("no_gain".into());
         }
         report = r;

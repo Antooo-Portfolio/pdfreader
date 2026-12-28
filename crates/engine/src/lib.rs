@@ -216,6 +216,7 @@ pub fn process_memory() -> u64 {
 pub mod reading;
 pub use reading::*;
 pub mod annotations;
+pub mod audit;
 pub mod fonts;
 pub mod fill;
 pub mod properties;

@@ -182,6 +182,8 @@ pub enum Request {
     /// Protège le document par mot de passe (AES-256), ou retire la protection (`protection`
     /// absente), puis l'enregistre sur place ou sous `target` et le rouvre.
     Protect { doc: u32, protection: Option<eng::security::Protection>, target: Option<PathBuf> },
+    /// Ce qui prend de la place dans le fichier, tel qu'il est enregistré.
+    Audit { doc: u32 },
     /// Compresse le document (images réduites et réencodées, structure compacte), sur place ou sous
     /// `target`, puis le rouvre.
     Compress { doc: u32, options: eng::compress::CompressOptions, target: Option<PathBuf> },
@@ -247,6 +249,7 @@ impl Request {
             | SplitPages { doc, .. }
             | ExportImage { doc, .. }
             | Protect { doc, .. }
+            | Audit { doc }
             | Compress { doc, .. }
             | Clean { doc, .. }
             | ExportText { doc, .. }
@@ -278,6 +281,7 @@ impl Request {
                 | Bookmarks { .. }
                 | SetBookmarks { .. }
                 | Properties { .. }
+                | Audit { .. }
                 | PageEdges { .. }
                 | Attachments { .. }
                 | AttachmentBytes { .. }
@@ -337,7 +341,7 @@ impl Request {
             | Combine { .. }
             | Create { .. } => 600,
             // Lus sans que l'utilisateur le demande : un fichier qui bloque ne doit pas tout retenir.
-            Layers { .. } => 60,
+            Layers { .. } | Audit { .. } => 60,
             _ => 30,
         };
         std::time::Duration::from_secs(secs)
