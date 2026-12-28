@@ -50,6 +50,14 @@ fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
+/// Commentaires dont l'état de lecture est gardé, au plus (les plus récents).
+const READS_MAX: i64 = 200_000;
+
+fn comment_key(description: &str) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(description.as_bytes())[..16].to_vec()
+}
+
 impl Db {
     pub fn open(dir: &Path) -> rusqlite::Result<Self> {
         std::fs::create_dir_all(dir).ok();
@@ -62,6 +70,12 @@ impl Db {
         if version < 2 {
             conn.execute_batch(concat!("begin;", include_str!("../migrations/0002_stamps.sql"), "pragma user_version = 2; commit;"))?;
         }
+        if version < 3 {
+            conn.execute_batch(concat!("begin;", include_str!("../migrations/0003_comment_reads.sql"), "pragma user_version = 3; commit;"))?;
+            // Mise à jour : les commentaires d'avant ne deviennent pas tous « non lus ».
+            conn.execute("insert into comment_reads (key, read, updated_at) values (x'', 1, ?1)", [if version > 0 { now_ms() } else { 0 }])?;
+        }
+        conn.execute("delete from comment_reads where key in (select key from comment_reads where key <> x'' order by updated_at desc limit -1 offset ?1)", [READS_MAX])?;
         conn.execute_batch("pragma foreign_keys = on")?;
         Ok(Self(Mutex::new(conn)))
     }
@@ -259,6 +273,27 @@ impl Db {
         Ok(())
     }
 
+    /// Date depuis laquelle les nouveautés comptent, et état de chaque commentaire (`None` : jamais vu).
+    pub fn comment_reads(&self, comments: &[String]) -> rusqlite::Result<(i64, Vec<Option<bool>>)> {
+        let c = self.0.lock().unwrap();
+        let since = c.query_row("select updated_at from comment_reads where key = x''", [], |r| r.get(0)).optional()?.unwrap_or(0);
+        let mut st = c.prepare("select read from comment_reads where key = ?1")?;
+        let read = comments.iter().map(|k| st.query_row([comment_key(k)], |r| r.get(0)).optional()).collect::<rusqlite::Result<_>>()?;
+        Ok((since, read))
+    }
+
+    pub fn set_comment_reads(&self, comments: &[String], read: bool) -> rusqlite::Result<()> {
+        let mut c = self.0.lock().unwrap();
+        let tx = c.transaction()?;
+        {
+            let mut st = tx.prepare("insert into comment_reads (key, read, updated_at) values (?1, ?2, ?3) on conflict(key) do update set read = excluded.read, updated_at = excluded.updated_at")?;
+            for k in comments {
+                st.execute(params![comment_key(k), read, now_ms()])?;
+            }
+        }
+        tx.commit()
+    }
+
     pub fn reset_preferences(&self) -> rusqlite::Result<()> {
         self.0.lock().unwrap().execute("delete from preferences", [])?;
         Ok(())
@@ -335,6 +370,12 @@ mod tests {
         let db = Db::open(&dir).unwrap();
         assert_eq!(db.preferences().unwrap()["uiScale"], 125);
         assert!(db.stamps().unwrap().is_empty());
+        // Mise à jour : seuls les commentaires écrits à partir de maintenant compteront.
+        let keys = ["a".to_string(), "b".to_string()];
+        let (since, read) = db.comment_reads(&keys).unwrap();
+        assert!(since > 0 && read == [None, None]);
+        db.set_comment_reads(&keys, true).unwrap();
+        db.set_comment_reads(&keys[1..], false).unwrap();
         db.set_stamp(&CustomStamp { id: "a".into(), look: look("Reçu"), image: None }).unwrap();
         db.set_stamp(&CustomStamp { id: "b".into(), look: look("Logo"), image: Some("data:image/png;base64,AAAA".into()) }).unwrap();
         db.set_stamp(&CustomStamp { id: "a".into(), look: look("Vu"), image: None }).unwrap();
@@ -344,9 +385,13 @@ mod tests {
         let list = db.stamps().unwrap();
         assert_eq!(list.iter().map(|s| (s.id.as_str(), s.look.text.as_str(), s.image.is_some())).collect::<Vec<_>>(), [("a", "Vu", false), ("b", "Logo", true)]);
         assert_eq!(list[0].look.details, "{nom}\n{date}");
+        assert_eq!(db.comment_reads(&keys).unwrap(), (since, vec![Some(true), Some(false)]));
         db.delete_stamp("a").unwrap();
         assert_eq!(db.stamps().unwrap().len(), 1);
         drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+        // Première installation : tout commentaire jamais vu est nouveau.
+        assert_eq!(Db::open(&dir).unwrap().comment_reads(&keys).unwrap(), (0, vec![None, None]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

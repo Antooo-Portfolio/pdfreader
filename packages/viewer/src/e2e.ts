@@ -113,6 +113,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2spelling = await runPhase2Spelling(engine, actions, path);
     steps.phase2joined = await runPhase2Joined(engine, actions, path);
     steps.phase2bates = await runPhase2Bates(engine, actions, path);
+    steps.phase2reactions = await runPhase2Reactions(engine, actions, path);
     steps.phase2optimise = await runPhase2Optimise(engine, actions, path);
     steps.phase2scanner = await runPhase2Scanner(engine, actions, path);
     steps.phase2folder = await runPhase2Folder(engine, actions, path);
@@ -165,6 +166,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2spelling as { ok: boolean }).ok &&
       (steps.phase2joined as { ok: boolean }).ok &&
       (steps.phase2bates as { ok: boolean }).ok &&
+      (steps.phase2reactions as { ok: boolean }).ok &&
       (steps.phase2optimise as { ok: boolean }).ok &&
       (steps.phase2scanner as { ok: boolean }).ok &&
       (steps.phase2folder as { ok: boolean }).ok;
@@ -2499,6 +2501,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.office = await runPhase2Office(engine, actions, path, await engine.e2ePause());
       r.ok = (r.office as { ok: boolean }).ok;
+    } else if (stage === "reactions") {
+      // Seulement les réactions et les commentaires non lus.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.reactions = await runPhase2Reactions(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.reactions as { ok: boolean }).ok;
     } else if (stage === "bates") {
       // Seulement la numérotation Bates.
       const path = first?.path;
@@ -4706,6 +4714,124 @@ async function runPhase2Joined(engine: EngineClient, actions: AppActions, path: 
   }
   r.checks = checks;
   r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 9;
+  return r;
+}
+
+/** Réactions et commentaires non lus : remarques d'un collègue, lues, remises en « non lu », puis document renvoyé. */
+async function runPhase2Reactions(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  const visible = <E extends HTMLElement>(css: string, root: ParentNode = document) => Array.from(root.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]") && !e.closest(".hidden"));
+  const button = (label: string, root: ParentNode = document) => visible<HTMLButtonElement>("button", root).find((b) => (b.textContent?.trim() || b.getAttribute("aria-label")) === label);
+  const item = (id: string) => visible(`[data-comment="${id}"]`)[0];
+  const count = () => Number(visible("div[data-unread]")[0]?.dataset.unread ?? 0);
+  const dot = () => visible("[data-unread-dot]").length > 0;
+  const open = async (file: string) => {
+    const doc = await actions.openPath(dir + file);
+    if (!doc) throw new Error(`${file} non ouvert`);
+    const a = (await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null)))!;
+    return { doc, a };
+  };
+  const close = async (id: number) => {
+    await actions.closeDoc(id);
+    await sleep(200);
+  };
+  const me = await engine.author();
+  /** Écrit au nom d'un autre, sans passer par l'interface. */
+  const as = async <T,>(name: string, f: () => Promise<T>) => {
+    await engine.setPreference("author", name);
+    try {
+      return await f();
+    } finally {
+      await engine.setPreference("author", me);
+    }
+  };
+  const rename = async (name: string) => {
+    (await waitFor(() => visible<HTMLButtonElement>('button[aria-label="Changer le nom d\'auteur"]')[0], 3000)).click();
+    const f = await waitFor(() => visible("form").map((x) => x.querySelector<HTMLInputElement>("input")).find((x) => x), 3000);
+    setNativeValue(f, name);
+    await sleep(50);
+    button("OK")!.click();
+    await waitFor(() => (visible("strong").some((s) => s.textContent === name) ? true : null), 3000);
+  };
+  let step = "préparer";
+  try {
+    const one = await open("a-commenter.pdf");
+    const [first, second] = await as("Paul Martin", async () => {
+      const x = (await engine.addNote(one.doc.id, 0, 300, 60, "Ce titre est-il définitif ?", [255, 225, 77])).id!;
+      const y = (await engine.addNote(one.doc.id, 1, 300, 60, "Date à vérifier.", [255, 225, 77])).id!;
+      await engine.addReply(one.doc.id, 0, x, "Je propose « Rapport ».");
+      return [x, y];
+    });
+    await engine.addNote(one.doc.id, 2, 300, 60, "Ma propre note", [255, 225, 77]);
+    await actions.save(one.doc.id);
+    await close(one.doc.id);
+
+    step = "non lus";
+    let { doc, a } = await open("a-commenter.pdf");
+    a.openPanel("comments");
+    await waitFor(() => (count() === 2 ? true : null), 10000);
+    checks.unread = dot() && item(first!)?.dataset.unread === "true" && item(second!)?.dataset.unread === "true" && visible("li[data-unread]").length === 2;
+    await sleep(pauseMs);
+
+    step = "lire";
+    item(first!)!.querySelector<HTMLButtonElement>("button[aria-current], button")!.click();
+    await waitFor(() => (count() === 1 ? true : null), 3000);
+    checks.read = !item(first!)!.dataset.unread && !!item(second!)!.dataset.unread;
+    (await waitFor(() => button("Marquer comme non lu", item(first!)), 3000)).click();
+    await waitFor(() => (count() === 2 ? true : null), 3000);
+    (await waitFor(() => button("Marquer comme lu", item(first!)), 3000)).click();
+    checks.again = await waitFor(() => (count() === 1 ? true : null), 3000).then(() => true, () => false);
+
+    step = "réagir";
+    const react = async (label: string) => {
+      (await waitFor(() => button("Réagir", item(first!)), 3000)).click();
+      const entry = await waitFor(() => visible('[role="menuitem"]').find((m) => m.textContent?.includes(label)), 3000);
+      await sleep(pauseMs);
+      entry.click();
+    };
+    await react("J'aime");
+    const chip = (await waitFor(() => item(first!)?.querySelector<HTMLButtonElement>('[data-reaction="like"]'), 4000))!;
+    r.chip = { text: chip.textContent, label: chip.getAttribute("aria-label"), pressed: chip.getAttribute("aria-pressed") };
+    const mine = (await engine.annotations(doc.id, 0)).annots.find((x) => x.reaction);
+    checks.reaction = chip.getAttribute("aria-pressed") === "true" && mine?.reaction === "like" && mine.contents === "👍" && mine.author === me && mine.replyTo === first && item(first!)!.querySelectorAll("[data-reply]").length === 1;
+    await sleep(pauseMs);
+    chip.click();
+    checks.withdrawn = await waitFor(() => (item(first!)?.querySelector("[data-reaction]") ? null : true), 4000).then(() => true, () => false);
+    await react("Bravo");
+    await waitFor(() => item(first!)?.querySelector('[data-reaction="celebrate"]'), 4000);
+    await sleep(pauseMs);
+
+    step = "changer de nom";
+    await rename("Un autre nom");
+    await sleep(200);
+    checks.renamed = count() === 1;
+    await rename(me);
+
+    step = "document renvoyé";
+    const third = await as("Paul Martin", async () => (await engine.addNote(doc.id, 3, 300, 60, "Nouvelle remarque", [255, 225, 77])).id!);
+    await actions.save(doc.id, dir + "a-commenter-renvoye.pdf");
+    await close(actions.openDocs().find((d) => d.path?.includes("a-commenter-renvoye"))?.id ?? doc.id);
+    ({ doc, a } = await open("a-commenter-renvoye.pdf"));
+    a.openPanel("comments");
+    await waitFor(() => item(third) && item(first!)?.querySelector('[data-reaction="celebrate"]') && count() > 0, 10000);
+    await sleep(200);
+    r.back = { count: count() };
+    checks.back = count() === 2 && !item(first!)!.dataset.unread && !!item(third)!.dataset.unread;
+
+    step = "tout lire";
+    button("Tout marquer comme lu")!.click();
+    checks.all = await waitFor(() => (count() === 0 && !dot() ? true : null), 3000).then(() => true, () => false);
+    await sleep(pauseMs);
+    await close(doc.id);
+  } catch (e) {
+    r.error = `${step} : ${e}`;
+  } finally {
+    await engine.setPreference("author", me).catch(() => undefined);
+  }
+  r.checks = checks;
+  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 8;
   return r;
 }
 

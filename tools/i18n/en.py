@@ -1648,6 +1648,23 @@ EN = {
     "illisible": "unreadable",
     "modification interdite par l'auteur": "changes not allowed by the author",
     "protégé par un mot de passe": "password-protected",
+    "Bravo": "Well done",
+    "Commentaires (il y en a de non lus)": "Comments (some are unread)",
+    "J'adore": "Love",
+    "J'aime": "Like",
+    "Je n'aime pas": "Dislike",
+    "La réaction n'a pas pu être enregistrée": "The reaction could not be saved",
+    "Marquer comme lu": "Mark as read",
+    "Marquer comme non lu": "Mark as unread",
+    "Non lu": "Unread",
+    "Non lus": "Unread",
+    "Non lus : {count}": "Unread: {count}",
+    "Question": "Question",
+    "Réactions": "Reactions",
+    "Réagir": "React",
+    "Tout marquer comme lu": "Mark all as read",
+    "Vu": "Seen",
+    "{reaction} : {names}": "{reaction}: {names}",
 }
 
 

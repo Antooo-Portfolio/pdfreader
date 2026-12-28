@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { locale, msg, t } from "@pdfreader/ui";
 /** Outils de commentaire, styles par outil et fonctions utilitaires (libellés, couleurs, dates,
  *  détection du commentaire sous le pointeur). */
-import type { Annot, AnnotKind, MarkupKind, ReviewStatus, Rgb, ShapeKind, StampPreset } from "./engine";
+import type { Annot, AnnotKind, MarkupKind, Reaction, ReviewStatus, Rgb, ShapeKind, StampPreset } from "./engine";
 
 export type Tool = "select" | MarkupKind | "note" | "file" | "ink" | "eraser" | "text" | "textbox" | "callout" | "check" | "sign" | "certsign" | "shape" | "stamp" | "pagetext" | "edittext" | "redact" | "link" | "image" | "form";
 export const MARKUP_TOOLS: MarkupKind[] = ["highlight", "underline", "strikeout"];
@@ -47,6 +47,16 @@ export const STAMP_LABELS: Record<StampPreset, string> = {
   notForPublicRelease: msg("Diffusion interne"),
   expired: msg("Expiré"),
 };
+
+/** Réactions : caractère affiché et nom lu à voix haute. */
+export const REACTIONS: { id: Reaction; sign: string; label: string }[] = [
+  { id: "like", sign: "👍", label: msg("J'aime") },
+  { id: "dislike", sign: "👎", label: msg("Je n'aime pas") },
+  { id: "love", sign: "❤️", label: msg("J'adore") },
+  { id: "celebrate", sign: "🎉", label: msg("Bravo") },
+  { id: "question", sign: "❓", label: msg("Question") },
+  { id: "seen", sign: "👀", label: msg("Vu") },
+];
 
 export const STATUS_LABELS: Record<ReviewStatus, string> = {
   accepted: msg("Accepté"),

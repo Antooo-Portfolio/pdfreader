@@ -83,6 +83,8 @@ pub enum AnnotOp {
     /// Fichier joint ; son contenu voyage dans les données binaires.
     File { x: f32, y: f32, name: String, color: [u8; 3], author: String },
     Reply { parent: String, contents: String, author: String },
+    /// Ajoute une réaction, ou retire la même du même auteur.
+    React { parent: String, reaction: String, author: String },
     Status { id: String, status: Option<String>, marked: Option<bool> },
 }
 

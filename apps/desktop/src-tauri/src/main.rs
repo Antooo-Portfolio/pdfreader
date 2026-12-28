@@ -213,6 +213,24 @@ async fn annot_reply(doc: u32, page: i32, parent: String, contents: String, engi
 }
 
 #[tauri::command]
+async fn annot_react(doc: u32, page: i32, parent: String, reaction: String, engine: State<'_, Engine>, db: State<'_, db::Db>) -> Result<Value, String> {
+    let author = comment_author(&db);
+    engine.ask(Request::Annot { doc, page, op: AnnotOp::React { parent, reaction, author } }).await
+}
+
+/// Commentaires lus ? `keys` les décrit ; seule leur empreinte est comparée et gardée.
+#[tauri::command]
+fn comments_read(keys: Vec<String>, db: State<'_, db::Db>) -> Result<Value, String> {
+    let (since, read) = db.comment_reads(&keys).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "since": since, "read": read }))
+}
+
+#[tauri::command]
+fn comments_set_read(keys: Vec<String>, read: bool, db: State<'_, db::Db>) -> Result<(), String> {
+    db.set_comment_reads(&keys, read).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn annot_set_status(doc: u32, page: i32, id: String, status: Option<String>, marked: Option<bool>, engine: State<'_, Engine>) -> Result<Value, String> {
     engine.ask(Request::Annot { doc, page, op: AnnotOp::Status { id, status, marked } }).await
 }
@@ -1451,6 +1469,9 @@ fn main() {
             stamp_delete,
             annot_reply,
             annot_set_status,
+            annot_react,
+            comments_read,
+            comments_set_read,
             annot_update,
             annot_delete,
             recent_star,

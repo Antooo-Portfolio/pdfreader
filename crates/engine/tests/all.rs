@@ -15,6 +15,7 @@ mod detect;
 mod export;
 mod fileannot;
 mod bates;
+mod reactions;
 mod fill;
 mod formedit;
 mod images;

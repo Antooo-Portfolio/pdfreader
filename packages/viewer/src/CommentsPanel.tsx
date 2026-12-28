@@ -1,10 +1,11 @@
 import { t, PanelHeader, Button, Checkbox, IconButton, EmptyState, Menu, MenuItem, MenuTrigger, ProgressBar, SearchField, Select, TextField, locale, msg } from "@pdfreader/ui";
 import { clsx } from "clsx";
-import { CircleCheck, MessageSquare, Pencil, Reply, Trash2, X } from "lucide-react";
+import { CircleCheck, Mail, MailOpen, MessageSquare, Pencil, Reply, SmilePlus, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { formatDate, KIND_LABELS, parsePdfDate, STATUS_LABELS, toHex, useDraft } from "./annot";
+import { formatDate, KIND_LABELS, parsePdfDate, REACTIONS, STATUS_LABELS, toHex, useDraft } from "./annot";
 import { JoinedFile } from "./AnnotTools";
-import type { Annot, AnnotKind, ReviewStatus } from "./engine";
+import type { Annot, AnnotKind, Reaction, ReviewStatus } from "./engine";
+import type { Unread } from "./unread";
 
 type Sort = "page" | "newest" | "oldest" | "author";
 
@@ -22,6 +23,7 @@ const TYPE_FILTERS: { id: string; label: string; kinds?: AnnotKind[] }[] = [
 
 const STATUS_FILTERS: { id: string; label: string }[] = [
   { id: "all", label: msg("Tous les statuts") },
+  { id: "unread", label: msg("Non lus") },
   { id: "none", label: msg("Sans statut") },
   { id: "accepted", label: STATUS_LABELS.accepted },
   { id: "rejected", label: STATUS_LABELS.rejected },
@@ -50,6 +52,8 @@ export function CommentsPanel({
   onReply,
   onStatus,
   onMarked,
+  onReact,
+  unread,
   onOpenFile,
   onSaveFile,
   onClose,
@@ -67,6 +71,8 @@ export function CommentsPanel({
   onReply: (a: Annot, text: string) => void;
   onStatus: (a: Annot, status: ReviewStatus | "") => void;
   onMarked: (a: Annot, marked: boolean) => void;
+  onReact: (a: Annot, reaction: Reaction) => void;
+  unread: Unread;
   onOpenFile: (a: Annot) => void;
   onSaveFile: (a: Annot) => void;
   onClose: () => void;
@@ -91,6 +97,8 @@ export function CommentsPanel({
     m.forEach((list) => list.sort((x, y) => time(x) - time(y)));
     return m;
   }, [flat]);
+  const thread = (a: Annot) => [a, ...(replies.get(`${a.page}:${a.id}`) ?? [])];
+  const waiting = all.filter((a) => thread(a).some(unread.has));
   const authors = useMemo(() => [...new Set(all.map((a) => a.author || unknownAuthor()))].sort((a, b) => a.localeCompare(b, locale())), [all]);
   const shown = useMemo(() => {
     const kinds = TYPE_FILTERS.find((f) => f.id === type)?.kinds;
@@ -100,14 +108,18 @@ export function CommentsPanel({
       (a) =>
         (!kinds || kinds.includes(a.kind)) &&
         (who === "all" || (a.author || unknownAuthor()) === who) &&
-        (status === "all" || (status === "none" ? !a.status : status === "marked" ? a.marked : a.status === status)) &&
+        (status === "all" ||
+          // Celui qu'on lit reste dans la liste.
+          (status === "unread"
+            ? (selected?.page === a.page && selected.id === a.id) || [a, ...(replies.get(`${a.page}:${a.id}`) ?? [])].some(unread.has)
+            : status === "none" ? !a.status : status === "marked" ? a.marked : a.status === status)) &&
         (!q || matches(a) || (replies.get(`${a.page}:${a.id}`) ?? []).some(matches)),
     );
     const byPage = (a: Annot, b: Annot) => a.page - b.page || a.rect[1] - b.rect[1] || a.rect[0] - b.rect[0];
     return list.sort((a, b) =>
       sort === "page" ? byPage(a, b) : sort === "newest" ? time(b) - time(a) : sort === "oldest" ? time(a) - time(b) : a.author.localeCompare(b.author, locale()) || byPage(a, b),
     );
-  }, [all, replies, type, who, status, sort, query]);
+  }, [all, replies, type, who, status, sort, query, unread, selected]);
 
   const loading = pagesLoaded < pageCount;
 
@@ -167,6 +179,15 @@ export function CommentsPanel({
           selectedKey={sort}
           onSelectionChange={(k) => setSort(String(k) as Sort)}
         />
+        {waiting.length > 0 && (
+          <div className="flex items-center justify-between gap-2 text-sm" data-unread={waiting.length}>
+            <span className="flex items-center gap-1.5 font-medium">
+              <span aria-hidden className="size-2 rounded-pill bg-accent" />
+              {t("Non lus : {count}", { count: waiting.length })}
+            </span>
+            <IconButton label={t("Tout marquer comme lu")} size="sm" icon={<MailOpen size={14} />} onPress={() => unread.mark(waiting.flatMap(thread), true)} />
+          </div>
+        )}
         {loading && <ProgressBar label={t("Lecture des commentaires : page {done} sur {total}", { done: pagesLoaded, total: pageCount })} value={(pagesLoaded / pageCount) * 100} />}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
@@ -206,6 +227,10 @@ export function CommentsPanel({
                 onReply={(text) => onReply(a, text)}
                 onStatus={(s) => onStatus(a, s)}
                 onMarked={(m) => onMarked(a, m)}
+                me={author}
+                onReact={(r) => onReact(a, r)}
+                isUnread={unread.has}
+                onRead={(read) => unread.mark(read ? thread(a) : [a], read)}
                 onOpenFile={() => onOpenFile(a)}
                 onSaveFile={() => onSaveFile(a)}
                 onSaveReply={(r, text) => onSave(r, text)}
@@ -261,7 +286,9 @@ function Draft({ label, initial, onSave, onCancel }: { label: string; initial: s
 
 function CommentItem({
   a,
-  replies,
+  replies: answers,
+  me,
+  isUnread,
   selected,
   canEdit,
   canReply,
@@ -271,13 +298,18 @@ function CommentItem({
   onReply,
   onStatus,
   onMarked,
+  onReact,
+  onRead,
   onOpenFile,
   onSaveFile,
   onSaveReply,
   onDeleteReply,
 }: {
   a: Annot;
+  /** Réponses, réactions comprises. */
   replies: Annot[];
+  me: string;
+  isUnread: (a: Annot) => boolean;
   selected: boolean;
   canEdit: boolean;
   canReply: boolean;
@@ -287,6 +319,8 @@ function CommentItem({
   onReply: (t: string) => void;
   onStatus: (s: ReviewStatus | "") => void;
   onMarked: (m: boolean) => void;
+  onReact: (r: Reaction) => void;
+  onRead: (read: boolean) => void;
   onOpenFile: () => void;
   onSaveFile: () => void;
   onSaveReply: (r: Annot, t: string) => void;
@@ -295,10 +329,14 @@ function CommentItem({
   const [mode, setMode] = useState<"edit" | "reply" | null>(null);
   const [editingReply, setEditingReply] = useState<string | null>(null);
   const date = formatDate(parsePdfDate(a.modified ?? a.created));
+  const replies = answers.filter((r) => !r.reaction);
+  const reactions = REACTIONS.map((x) => ({ ...x, names: answers.filter((r) => r.reaction === x.id).map((r) => r.author || unknownAuthor()) })).filter((x) => x.names.length > 0);
+  const unread = isUnread(a) || replies.some(isUnread);
   return (
     <li
       className={clsx("flex flex-col gap-1.5 rounded-lg border bg-bg p-2.5 transition-control", selected ? "border-accent shadow-raised" : "border-border")}
       data-comment={a.id}
+      data-unread={unread || undefined}
     >
       <div className="flex items-start gap-1.5">
         <Checkbox isSelected={a.marked} isDisabled={!canReply} onChange={onMarked} aria-label={t("Cocher ce commentaire")} className="mt-0.5 min-h-0">
@@ -314,6 +352,7 @@ function CommentItem({
           </span>
           <span className="flex flex-wrap items-center gap-2 text-xs text-muted">
             {date}
+            {unread && <span className="rounded-pill bg-accent px-1.5 py-0.5 font-medium text-on-accent">{t("Non lu")}</span>}
             {a.status && (
               <span data-status={a.status} className="inline-flex items-center gap-1 rounded-pill bg-surface px-1.5 py-0.5 font-medium text-fg">
                 <CircleCheck size={12} aria-hidden />
@@ -341,6 +380,7 @@ function CommentItem({
           {replies.map((r) => (
             <li key={r.id} data-reply={r.id} className="flex flex-col gap-0.5">
               <span className="flex items-center gap-2 text-xs">
+                {isUnread(r) && <span aria-hidden className="size-2 shrink-0 rounded-pill bg-accent" />}
                 <span className="font-semibold">{r.author || unknownAuthor()}</span>
                 <span className="text-muted">{formatDate(parsePdfDate(r.modified ?? r.created))}</span>
               </span>
@@ -367,6 +407,29 @@ function CommentItem({
           ))}
         </ul>
       )}
+      {reactions.length > 0 && (
+        <div className="flex flex-wrap gap-1" role="group" aria-label={t("Réactions")}>
+          {reactions.map((x) => {
+            const mine = x.names.includes(me || unknownAuthor());
+            return (
+              <button
+                key={x.id}
+                type="button"
+                data-reaction={x.id}
+                aria-pressed={mine}
+                aria-label={t("{reaction} : {names}", { reaction: t(x.label), names: x.names.join(", ") })}
+                title={x.names.join(", ")}
+                disabled={!canReply}
+                onClick={() => onReact(x.id)}
+                className={clsx("focus-ring inline-flex h-6 items-center gap-1 rounded-pill border px-2 text-xs tabular-nums", mine ? "border-accent bg-surface-selected" : "border-border bg-surface enabled:hover:bg-surface-hover")}
+              >
+                <span aria-hidden>{x.sign}</span>
+                {x.names.length}
+              </button>
+            );
+          })}
+        </div>
+      )}
       {mode === "reply" && (
         <Draft
           label={t("Votre réponse")}
@@ -378,12 +441,26 @@ function CommentItem({
           onCancel={() => setMode(null)}
         />
       )}
-      {selected && mode === null && (canEdit || canReply) && (
+      {selected && mode === null && (
         <div className="flex flex-wrap gap-1">
           {canReply && (
             <Button size="sm" variant="ghost" icon={<Reply size={14} />} onPress={() => setMode("reply")}>
               {t("Répondre")}
             </Button>
+          )}
+          {canReply && (
+            <MenuTrigger>
+              <Button size="sm" variant="ghost" icon={<SmilePlus size={14} />}>
+                {t("Réagir")}
+              </Button>
+              <Menu aria-label={t("Réagir")} onAction={(k) => onReact(k as Reaction)}>
+                {REACTIONS.map((x) => (
+                  <MenuItem key={x.id} id={x.id} icon={<span className="text-base leading-none">{x.sign}</span>}>
+                    {t(x.label)}
+                  </MenuItem>
+                ))}
+              </Menu>
+            </MenuTrigger>
           )}
           {canReply && (
             <MenuTrigger>
@@ -410,6 +487,9 @@ function CommentItem({
               {t("Supprimer")}
             </Button>
           )}
+          <Button size="sm" variant="ghost" icon={unread ? <MailOpen size={14} /> : <Mail size={14} />} onPress={() => onRead(unread)}>
+            {unread ? t("Marquer comme lu") : t("Marquer comme non lu")}
+          </Button>
         </div>
       )}
     </li>

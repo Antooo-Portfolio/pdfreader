@@ -118,12 +118,17 @@ pub struct Annot {
     pub fill: Option<[u8; 3]>,
     /// Fichier joint : son nom, sans chemin.
     pub file: Option<String>,
+    /// Réponse qui n'est qu'une réaction : laquelle ([`REACTIONS`]).
+    pub reaction: Option<&'static str>,
 }
 
 /// Clés privées de PDFReader.
 const REPLY_KEY: &str = "PDFReaderReplyTo";
 const STATE_KEY: &str = "PDFReaderState";
 const MARKED_KEY: &str = "PDFReaderMarked";
+const REACTION_KEY: &str = "PDFReaderReaction";
+/// Réactions, et le caractère écrit comme texte de la réponse : lisible dans les autres lecteurs.
+pub const REACTIONS: [(&str, &str); 6] = [("like", "👍"), ("dislike", "👎"), ("love", "❤️"), ("celebrate", "🎉"), ("question", "❓"), ("seen", "👀")];
 pub const STATUSES: [&str; 4] = ["accepted", "rejected", "cancelled", "completed"];
 
 struct Raw<'a> {
@@ -354,6 +359,7 @@ fn info(raw: &Raw, index: i32, page_index: i32, frame: &crate::Frame) -> Option<
         marked: raw.string(MARKED_KEY).as_deref() == Some("1"),
         fill: if matches!(subtype, SQUARE | CIRCLE) { raw.interior() } else { None },
         file: if subtype == FILE { attached_name(raw) } else { None },
+        reaction: raw.string(REACTION_KEY).and_then(|k| REACTIONS.iter().find(|(name, _)| *name == k)).map(|(name, _)| *name),
     })
 }
 
@@ -851,6 +857,21 @@ pub fn add_reply(page: &mut PdfPage, parent: &str, contents: &str, author: &str)
     let empty: Vec<u16> = vec![0];
     unsafe { b.FPDFAnnot_SetAP(raw.annot, 0, empty.as_ptr()) };
     Ok(name)
+}
+
+/// Réagit à un commentaire, ou retire la même réaction du même auteur ; renvoie l'identifiant de la réaction ajoutée.
+pub fn react(page: &mut PdfPage, parent: &str, reaction: &str, author: &str) -> Result<Option<String>> {
+    let Some((name, sign)) = REACTIONS.iter().find(|(name, _)| *name == reaction) else { bail!("réaction inconnue : {reaction}") };
+    let mine = list(page, 0).into_iter().find(|a| a.reaction == Some(name) && a.author == author && a.reply_to.as_deref() == Some(parent));
+    if let Some(a) = mine {
+        delete(page, &a.id)?;
+        return Ok(None);
+    }
+    let id = add_reply(page, parent, sign, author)?;
+    if let Some((_, raw)) = find(raw_bindings(), page, &id) {
+        raw.set_string(REACTION_KEY, name);
+    }
+    Ok(Some(id))
 }
 
 /// Statut de révision (`Some("")` : aucun) et coche d'un commentaire.

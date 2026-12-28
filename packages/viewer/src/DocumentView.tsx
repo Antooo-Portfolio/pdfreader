@@ -80,10 +80,11 @@ import { DEFAULT_STYLES, hitTest, isMarkupTool, isMultiPoint, KIND_LABELS, SHAPE
 import { JoinedFile, PropertyBar, SIGN_SIZE } from "./AnnotTools";
 import { FieldPropsDialog, FORM_KINDS, FormBar, useFormEditor } from "./FormEditor";
 import { CommentsPanel } from "./CommentsPanel";
+import { useUnread } from "./unread";
 import { CertSignDialog, type SignPlace } from "./CertSignDialog";
 import { CustomStampDialog, fillStamp } from "./CustomStampDialog";
 import { SignatureDialog } from "./FillTools";
-import type { CustomStamp, DocInfo, DocOp, SignatureReport, FormFieldKind, LinkTarget, PdfRect, FontFamily, ImageKey, ImageOp, PageImage, SaveResult, TextBlock, TextEditResult, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, AttachmentSource, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, Wanted, ZoomMode } from "./engine";
+import type { CustomStamp, DocInfo, DocOp, SignatureReport, FormFieldKind, LinkTarget, PdfRect, FontFamily, ImageKey, ImageOp, PageImage, SaveResult, TextBlock, TextEditResult, TextLine, TextStyle, Reaction, ReviewStatus, ShapeKind, StampPreset, AttachmentSource, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, Wanted, ZoomMode } from "./engine";
 import { PT_TO_CSS } from "./engine";
 import { clampZoom, computeLayout, type DocLayout, fitZoom, groupRows, isContinuous, isSpread, PAGE_GAP, rotateBox, rowAt, unrotatePoint } from "./layout";
 import { CompressDialog } from "./CompressDialog";
@@ -1354,6 +1355,15 @@ export function DocumentView({
     [attempt, engine, info.id, apply],
   );
 
+  const react = useCallback(
+    async (p: number, parent: string, reaction: Reaction): Promise<boolean> => {
+      const r = await attempt(() => engine.react(info.id, p, parent, reaction), t("La réaction n'a pas pu être enregistrée"));
+      if (r) apply(p, r);
+      return !!r;
+    },
+    [attempt, engine, info.id, apply],
+  );
+
   const markCrossRef = useRef(markCross);
   markCrossRef.current = markCross;
   const addMark = useCallback(
@@ -1464,6 +1474,17 @@ export function DocumentView({
     (document.activeElement as HTMLElement | null)?.blur();
     setSpelling(true);
   }, []);
+  const unread = useUnread(engine, annots, author, info.generation);
+  // Choisi, dans la liste ou sur la page, un commentaire est lu, avec ses réponses.
+  const chosen = selected && `${selected.page}:${selected.id}`;
+  useEffect(() => {
+    if (!selected) return;
+    const list = annotsRef.current.get(selected.page) ?? [];
+    unread.mark(list.filter((a) => a.id === selected.id || a.replyTo === selected.id), true);
+    // Seulement au moment du choix : on peut ensuite le remettre en « non lu ».
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chosen]);
+  const anyUnread = useMemo(() => [...annots.values()].some((list) => list.some(unread.has)), [annots, unread]);
   /** Commentaires et champs que l'utilisateur peut corriger, page par page. */
   const spellItems = async (alive: () => boolean): Promise<SpellItem[]> => {
     await writing.current;
@@ -1473,7 +1494,7 @@ export function DocumentView({
     for (let p = 0; p < info.pageCount && alive(); p++) {
       if (canAnnotate) {
         for (const a of await loadAnnots(p)) {
-          if (a.locked || !a.contents.trim() || UNSPELLED.has(a.kind)) continue;
+          if (a.locked || a.reaction || !a.contents.trim() || UNSPELLED.has(a.kind)) continue;
           const kind = a.replyTo ? t("Réponse") : t(KIND_LABELS[a.kind]);
           items.push({
             text: a.contents,
@@ -3672,6 +3693,8 @@ export function DocumentView({
                 onReply={(a, text) => void replyTo(a.page, a.id, text)}
                 onStatus={(a, status) => void setStatus(a.page, a.id, status, null)}
                 onMarked={(a, marked) => void setStatus(a.page, a.id, null, marked)}
+                onReact={(a, reaction) => void react(a.page, a.id, reaction)}
+                unread={unread}
                 onOpenFile={(a) => void openAttachment(a)}
                 onSaveFile={(a) => void saveAttachment(a, a.file ?? "")}
                 onClose={() => setPanel(null)}
@@ -3688,7 +3711,15 @@ export function DocumentView({
             onChange={(on) => setPanel(on ? "thumbnails" : null)}
           />
           <ToolButton label={t("Signets")} icon={<BookmarkIcon size={18} />} isSelected={panel === "bookmarks"} onChange={(on) => setPanel(on ? "bookmarks" : null)} />
-          <ToolButton label={t("Commentaires")} icon={<MessageSquare size={18} />} isSelected={panel === "comments"} onChange={(on) => setPanel(on ? "comments" : null)} />
+          <ToolButton
+            label={anyUnread ? t("Commentaires (il y en a de non lus)") : t("Commentaires")}
+            icon={
+              <span className="relative">
+                <MessageSquare size={18} />
+                {anyUnread && <span aria-hidden data-unread-dot className="absolute -top-1 -right-1 size-2 rounded-pill bg-accent ring-2 ring-bg" />}
+              </span>
+            }
+            isSelected={panel === "comments"} onChange={(on) => setPanel(on ? "comments" : null)} />
           {(info.attachmentCount > 0 || panel === "attachments") && (
             <ToolButton label={t("Pièces jointes ({count})", { count: info.attachmentCount })} icon={<Paperclip size={18} />} isSelected={panel === "attachments"} onChange={(on) => setPanel(on ? "attachments" : null)} />
           )}

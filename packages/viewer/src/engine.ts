@@ -214,8 +214,11 @@ export interface Annot {
   fill: Rgb | null;
   /** Nom du fichier joint. */
   file: string | null;
+  /** Réponse qui n'est qu'une réaction. */
+  reaction: Reaction | null;
 }
 
+export type Reaction = "like" | "dislike" | "love" | "celebrate" | "question" | "seen";
 export type ReviewStatus = "accepted" | "rejected" | "cancelled" | "completed";
 export type ShapeKind = "square" | "circle" | "line" | "arrow" | "polygon" | "polyline" | "cloud";
 export type StampPreset = "approved" | "notApproved" | "draft" | "final" | "confidential" | "forComment" | "forPublicRelease" | "notForPublicRelease" | "expired";
@@ -573,6 +576,12 @@ export interface EngineClient {
   addCustomStamp(doc: number, page: number, x: number, y: number, id: string, text: string, details: string): Promise<AnnotResult>;
   addReply(doc: number, page: number, parent: string, contents: string): Promise<AnnotResult>;
   /** Statut ("" : aucun) et coche ; null : inchangé. */
+  /** Ajoute une réaction, ou retire la même si elle est déjà de l'utilisateur. */
+  react(doc: number, page: number, parent: string, reaction: Reaction): Promise<AnnotResult>;
+  /** Lecture des commentaires, gardée sur l'ordinateur (jamais dans le document). `keys` décrit chaque commentaire ;
+   *  `read` : lu, remis en « non lu », ou null s'il n'a jamais été vu ; `since` : date (ms) depuis laquelle ils comptent. */
+  commentsRead(keys: string[]): Promise<{ since: number; read: (boolean | null)[] }>;
+  setCommentsRead(keys: string[], read: boolean): Promise<void>;
   setStatus(doc: number, page: number, id: string, status: ReviewStatus | "" | null, marked: boolean | null): Promise<AnnotResult>;
   updateAnnot(doc: number, page: number, id: string, patch: AnnotPatch): Promise<AnnotResult>;
   fields(doc: number, page: number): Promise<Field[]>;
