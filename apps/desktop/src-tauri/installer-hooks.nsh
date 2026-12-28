@@ -11,7 +11,26 @@
 !define PDFREADER_PROGID "PDFReader.Document"
 !define PDFREADER_CAPS "Software\PDFReader\Capabilities"
 
+; Imprimante « PDFReader » : son veilleur est le même programme, lancé à l'ouverture de session.
+!define PDFREADER_RUN "Software\Microsoft\Windows\CurrentVersion\Run"
+!define PDFREADER_RUN_VALUE "PDFReader Imprimante"
+
+!macro PDFREADER_PRINT_WATCH action
+  ReadRegStr $R0 HKCU "${PDFREADER_RUN}" "${PDFREADER_RUN_VALUE}"
+  ${If} $R0 != ""
+  ${AndIf} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" ${action}'
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_PREINSTALL
+  ; Il libère le programme le temps de la mise à jour, sinon l'installeur croirait PDFReader ouvert.
+  !insertmacro PDFREADER_PRINT_WATCH "--print-pause"
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
+  !insertmacro PDFREADER_PRINT_WATCH "--print-resume"
+
   ; 1. Lecteur PDF précédent remis tel quel (rien si aucun n'était choisi).
   ReadRegStr $R0 SHELL_CONTEXT "Software\Classes\.pdf" "${PDFREADER_PROGID}_backup"
   ${If} $R0 != ""
@@ -54,6 +73,12 @@
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
+  ; L'imprimante part avec PDFReader (Windows demande l'accord d'un administrateur) ; elle reste pour une mise à jour.
+  ${If} $UpdateMode = 1
+    !insertmacro PDFREADER_PRINT_WATCH "--print-pause"
+  ${Else}
+    !insertmacro PDFREADER_PRINT_WATCH "--print-forget"
+  ${EndIf}
   DeleteRegValue SHELL_CONTEXT "Software\Classes\.pdf\OpenWithProgids" "${PDFREADER_PROGID}"
   DeleteRegValue SHELL_CONTEXT "Software\RegisteredApplications" "PDFReader"
   DeleteRegKey SHELL_CONTEXT "Software\PDFReader"

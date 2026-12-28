@@ -562,6 +562,19 @@ export interface CompareLooks {
   newPictures: ComparePicture[];
 }
 
+export interface PrinterState {
+  /** Faux si cette version ne peut pas ajouter d'imprimante (Microsoft Store). */
+  offered: boolean;
+  installed: boolean;
+  name: string;
+}
+
+export interface Printed {
+  id: string;
+  /** Nom de fichier proposé, sans extension ; vide si le document n'en avait pas. */
+  name: string;
+}
+
 export interface EngineClient {
   launchFiles(): Promise<string[]>;
   /** Rejette avec un OpenError typé. */
@@ -769,6 +782,18 @@ export interface EngineClient {
   /** Charge une page web à part et la met en PDF. Erreurs : « web_… », « cancelled ». */
   createFromWeb(page: WebPage, path: string): Promise<CreatedPdf>;
   cancelWeb(): Promise<void>;
+  /** Imprimante « PDFReader » de Windows. */
+  printerState(): Promise<PrinterState>;
+  /** L'ajoute ou la retire ; Windows demande l'accord d'un administrateur. Erreurs : « printer_… ». */
+  printerSet(on: boolean): Promise<void>;
+  /** Impressions reçues, pas encore enregistrées. */
+  printedList(): Promise<Printed[]>;
+  /** Enregistre une impression et la retire de l'attente. Erreur « file_locked » si le fichier est ouvert ailleurs. */
+  printedSave(id: string, path: string): Promise<void>;
+  printedDrop(id: string): Promise<void>;
+  onPrinted(cb: () => void): Promise<() => void>;
+  /** Tests seulement : envoie un fichier comme le ferait le service d'impression. */
+  e2ePrint(path: string): Promise<void>;
   /** Tests seulement : adresse d'un petit site servi par l'application. */
   e2eSite(): Promise<string>;
   /** Langues que le correcteur de Windows sait vérifier (« fr-FR »…). */

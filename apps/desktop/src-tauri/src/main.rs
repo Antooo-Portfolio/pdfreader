@@ -7,6 +7,7 @@ mod folder;
 mod host;
 mod protocol;
 mod office;
+mod printer;
 mod webpage;
 mod scan;
 mod spelling;
@@ -1488,6 +1489,13 @@ fn main() {
         webpage::main();
         return;
     }
+    // Imprimante « PDFReader » : voir `printer.rs`.
+    match args.get(1).map(String::as_str) {
+        Some("--printer-add" | "--printer-remove") => std::process::exit(printer::elevated(&args[1..])),
+        Some("--print-watch") => return printer::watch(),
+        Some(what @ ("--print-pause" | "--print-resume" | "--print-forget")) => return printer::setup(what),
+        _ => {}
+    }
     if !webview_ready() {
         return;
     }
@@ -1497,10 +1505,16 @@ fn main() {
     if !e2e_enabled() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             // Deuxième lancement (double-clic sur un autre PDF) : on l'ouvre dans la fenêtre existante.
+            let printed = args.iter().any(|a| a == "--printed");
             let files = pdf_args(args, Path::new(&cwd));
             let _ = app.emit("open-files", files);
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
+                if printed {
+                    // Réveillée par une impression, la fenêtre n'a pas le droit de passer devant : ce détour l'y amène.
+                    let _ = w.set_always_on_top(true).and_then(|()| w.set_always_on_top(false));
+                    let _ = app.emit("printed", ());
+                }
                 let _ = w.set_focus();
             }
         }));
@@ -1529,6 +1543,9 @@ fn main() {
             app.manage(office::OfficeDesk::new(dir.join("conversion")));
             app.manage(webpage::WebDesk::new(dir.join("page-web")));
             app.manage(DataDir(dir));
+            if !e2e_enabled() {
+                std::thread::spawn(printer::wake);
+            }
             app.manage(PendingUpdate::default());
             app.manage(OfficeFiles::default());
             app.manage(ClipboardImage::default());
@@ -1651,6 +1668,12 @@ fn main() {
             webpage::web_create,
             webpage::web_cancel,
             webpage::e2e_site,
+            printer::printer_state,
+            printer::printer_set,
+            printer::printed_list,
+            printer::printed_save,
+            printer::printed_drop,
+            printer::e2e_print,
             spelling::spell_languages,
             spelling::spell_check,
             spelling::spell_suggest,

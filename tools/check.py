@@ -225,7 +225,7 @@ def main():
     a.add_argument("--runs", type=int, default=3)
     a.add_argument("--serial", action="store_true")
     a.add_argument("--contraste", action="store_true", help="scénario en contraste élevé (couleurs imposées à la page seulement, sans toucher aux réglages de Windows)")
-    a.add_argument("--stage", default="", help="une seule étape du scénario, à répéter (« annotations », « filigrane », « lecture », « paragraphe », « champs », « articles », « certificat », « word », « excel », « powerpoint », « rogner », « numeros », « impression », « tampons », « creer », « dossier », « scan », « calques », « certifier », « numeriser », « defilement », « office », « web », « store », « orthographe », « optimiser », « joindre », « bates », « reactions »)")
+    a.add_argument("--stage", default="", help="une seule étape du scénario, à répéter (« annotations », « filigrane », « lecture », « paragraphe », « champs », « articles », « certificat », « word », « excel », « powerpoint », « rogner », « numeros », « impression », « tampons », « creer », « dossier », « scan », « calques », « certifier », « numeriser », « defilement », « office », « web », « store », « imprimante », « orthographe », « optimiser », « joindre », « bates », « reactions »)")
     a = a.parse_args()
     if a.contraste:
         CONTRAST["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--force-high-contrast"

@@ -72,6 +72,8 @@ export interface AppActions {
   immersive(): Immersive;
   /** Boîte Propriétés du document actif : ouverte ou fermée. */
   setPropertiesOpen(open: boolean): void;
+  /** Enregistre les impressions reçues ; `pick` remplace la boîte d'enregistrement de Windows. */
+  receivePrinted(pick: (name: string) => Promise<string | null>): Promise<void>;
   /** Recharge les préférences enregistrées (après un import). */
   reloadPreferences(): Promise<void>;
 }
@@ -283,6 +285,47 @@ export function App({ engine }: { engine: EngineClient }) {
       }
     },
     [engine, toast],
+  );
+
+  /** Impressions reçues par l'imprimante « PDFReader » : pour chacune, demander où l'enregistrer, puis l'ouvrir.
+   *  Boîte annulée : l'impression est abandonnée. Une seule boîte à la fois. */
+  const receiving = useRef<Promise<void>>(Promise.resolve());
+  const receivePrinted = useCallback(
+    (pick: (name: string) => Promise<string | null>) => {
+      const next = receiving.current.then(async () => {
+        const seen = new Set<string>();
+        for (;;) {
+          const one = (await engine.printedList()).find((p) => !seen.has(p.id));
+          if (!one) return;
+          seen.add(one.id);
+          for (;;) {
+            const target = await pick(`${one.name || t("Impression")}.pdf`);
+            if (!target) {
+              await engine.printedDrop(one.id).catch(() => {});
+              break;
+            }
+            const failure = await engine.printedSave(one.id, target).then(
+              () => null,
+              (e: unknown) => String(e),
+            );
+            if (failure === null) {
+              await openPath(target);
+              break;
+            }
+            // Rien n'est perdu : la question est posée de nouveau.
+            toast({
+              tone: "error",
+              message: failure.includes("file_locked")
+                ? t("Le fichier est ouvert dans un autre programme.")
+                : t("L'enregistrement a échoué : {detail}", { detail: failure }),
+            });
+          }
+        }
+      });
+      receiving.current = next.catch(() => {});
+      return next;
+    },
+    [engine, openPath, toast],
   );
 
   /** Fichier trouvé dans un dossier : ouvert, au résultat choisi. */
@@ -608,8 +651,15 @@ export function App({ engine }: { engine: EngineClient }) {
         setOfficeFile(office);
         if (others.length) toast({ tone: "info", message: t("Les documents Word, Excel et PowerPoint sont convertis un par un : seul le premier est repris.") });
       });
-      const launch = await engine.launchFiles();
       const e2e = await engine.e2eEnabled();
+      const offPrinted = e2e ? null : await engine.onPrinted(() => void receivePrinted(engine.pickSavePath));
+      const offFiles = off;
+      off = () => {
+        offFiles();
+        offPrinted?.();
+      };
+      if (cancelled) return off();
+      const launch = await engine.launchFiles();
       if (e2e) setE2eMode(true);
       // Copies laissées par une fermeture inattendue.
       const left = await engine.recoveryList().catch(() => [] as RecoveryItem[]);
@@ -619,6 +669,8 @@ export function App({ engine }: { engine: EngineClient }) {
         const info = await openPath(p);
         first ??= info;
       }
+      // PDFReader ouvert par une impression, ou fermé avant qu'elle ait été enregistrée.
+      if (!e2e && !cancelled) void receivePrinted(engine.pickSavePath);
       if (e2e && !cancelled) {
         const actions: AppActions = {
           openPath,
@@ -639,6 +691,7 @@ export function App({ engine }: { engine: EngineClient }) {
           setImmersive,
           immersive: () => immersiveRef.current,
           setPropertiesOpen: (open) => setPropertiesFor(open ? Number(activeRef.current) || null : null),
+          receivePrinted,
           reloadPreferences: () => loadPreferences(),
         };
         const stage = await engine.e2eStage();

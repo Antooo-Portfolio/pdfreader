@@ -5,6 +5,7 @@ import { Download, ExternalLink, Upload } from "lucide-react";
 import { useState } from "react";
 import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
 import type { EngineClient, Layout, Theme } from "./engine";
+import { PrinterSection } from "./PrinterSection";
 import { type DefaultZoom, type Prefs, RECOVERY_MINUTES, UI_SCALES } from "./prefs";
 
 type Category = "general" | "display" | "comments" | "documents" | "accessibility";
@@ -227,6 +228,7 @@ export function PreferencesDialog({
               "Si PDFReader se ferme sans prévenir (panne, coupure de courant), il propose au démarrage suivant de récupérer ces documents. Les copies restent sur cet ordinateur et sont effacées dès que vous enregistrez ou fermez le document.",
             )}
           </p>
+          <PrinterSection engine={engine} />
         </TabPanel>
 
         <TabPanel id="accessibility" className="flex flex-1 flex-col gap-5 outline-none">

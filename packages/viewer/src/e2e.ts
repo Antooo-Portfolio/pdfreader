@@ -116,6 +116,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2autoscroll = await runPhase2AutoScroll(engine, actions, path);
     steps.phase2office = await runPhase2Office(engine, actions, path);
     steps.phase2web = await runPhase2Web(engine, actions, path);
+    steps.phase2printer = await runPhase2Printer(engine, actions, path);
     steps.phase2spelling = await runPhase2Spelling(engine, actions, path);
     steps.phase2joined = await runPhase2Joined(engine, actions, path);
     steps.phase2bates = await runPhase2Bates(engine, actions, path);
@@ -176,6 +177,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2autoscroll as { ok: boolean }).ok &&
       (steps.phase2office as { ok: boolean }).ok &&
       (steps.phase2web as { ok: boolean }).ok &&
+      (steps.phase2printer as { ok: boolean }).ok &&
       (steps.phase2spelling as { ok: boolean }).ok &&
       (steps.phase2joined as { ok: boolean }).ok &&
       (steps.phase2bates as { ok: boolean }).ok &&
@@ -2579,6 +2581,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.web = await runPhase2Web(engine, actions, path, await engine.e2ePause());
       r.ok = (r.web as { ok: boolean }).ok;
+    } else if (stage === "imprimante") {
+      // Seulement l'imprimante « PDFReader ».
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.printer = await runPhase2Printer(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.printer as { ok: boolean }).ok;
     } else if (stage === "fiche") {
       // Écrans à photographier pour une fiche de présentation (outil externe), sur le document donné.
       const pause = (await engine.e2ePause()) || 2500;
@@ -2767,6 +2775,81 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
     r.error = String(e);
     r.ok = false;
   }
+  return r;
+}
+
+/** Phase 2, imprimante « PDFReader » : des documents passent par le même tuyau que ceux du service d'impression ; le premier
+ *  est enregistré sous le nom proposé et ouvert, le deuxième remplacé au second essai, le troisième abandonné. Le réglage est
+ *  proposé dans les préférences. L'ajout à Windows, qui demande un administrateur, n'est pas fait ici. */
+async function runPhase2Printer(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  let step = "début";
+  try {
+    const titled = await engine.open(dir + "01-texte-10p.pdf");
+    const title = titled.title ?? "";
+    await engine.close(titled.id);
+
+    step = "recevoir";
+    await engine.e2ePrint(dir + "01-texte-10p.pdf");
+    await engine.e2ePrint(dir + "01-texte-10p.pdf");
+    const waiting = await engine.printedList();
+    checks.received = waiting.length === 2 && waiting.every((p) => /^[0-9a-f]{32}$/.test(p.id));
+
+    step = "enregistrer";
+    const asked: string[] = [];
+    const target = dir + "imprime.pdf";
+    // Deux demandes en même temps : une seule boîte à la fois, chaque impression proposée une fois.
+    let open = 0;
+    let together = 0;
+    const pick = async (name: string) => {
+      together = Math.max(together, ++open);
+      asked.push(name);
+      await sleep(80);
+      open--;
+      return asked.length === 1 ? target : asked.length === 2 ? dir + "absent\\impression.pdf" : null;
+    };
+    await Promise.all([actions.receivePrinted(pick), actions.receivePrinted(pick)]);
+    const doc = await waitFor(() => actions.openDocs().find((d) => d.path === target), 8000);
+    r.asked = asked;
+    checks.saved = doc.pages.length === 10 && actions.activeId() === doc.id;
+    checks.oneAtATime = together === 1;
+    // Dossier introuvable : la question revient, et l'annulation abandonne l'impression.
+    checks.askedAgain = asked.length === 3 && asked[1] === asked[2];
+    checks.name = asked[0] === (title ? asked[1] : "Impression.pdf") && !!asked[0]?.endsWith(".pdf");
+    checks.empty = (await engine.printedList()).length === 0;
+
+    step = "nom inventé";
+    checks.confined = await engine.printedSave("../../secret", dir + "non.pdf").then(
+      () => false,
+      () => true,
+    );
+
+    step = "préférences";
+    actions.openPreferences();
+    const tab = await waitFor(() => Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"] [role="tab"]')).find((x) => x.textContent === "Documents"), 5000);
+    for (const type of ["pointerdown", "pointerup"]) tab.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerType: "mouse", pointerId: 1 }));
+    tab.click();
+    const section = await waitFor(() => document.querySelector<HTMLElement>("[data-printer]"), 5000);
+    checks.offered = section.dataset.printer === "off" && !!section.textContent?.includes("Ajouter l'imprimante");
+    section.scrollIntoView({ block: "end" });
+    await sleep(200 + pauseMs);
+    // Pendant les tests, rien n'est ajouté à Windows : le refus s'affiche.
+    section.querySelector("button")!.click();
+    checks.explained = await waitFor(() => section.querySelector('[role="alert"]')?.textContent?.includes("Windows"), 5000).then(
+      () => true,
+      () => false,
+    );
+    await sleep(pauseMs);
+    Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"] button')).find((x) => x.textContent === "Fermer")?.click();
+    await waitFor(() => (document.querySelector('[role="dialog"]') ? null : true), 4000);
+    await actions.closeDoc(doc.id);
+  } catch (e) {
+    r.error = `${step} : ${String(e)}`;
+  }
+  r.checks = checks;
+  r.ok = !r.error && Object.values(checks).length > 0 && Object.values(checks).every(Boolean);
   return r;
 }
 

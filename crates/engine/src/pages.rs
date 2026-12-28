@@ -15,6 +15,13 @@ pub fn count(bytes: &[u8]) -> usize {
     lopdf::Document::load_mem(bytes).map_or(0, |d| d.get_pages().len())
 }
 
+/// Titre inscrit dans les propriétés d'un fichier.
+pub fn title(bytes: &[u8]) -> Option<String> {
+    let doc = lopdf::Document::load_mem(bytes).ok()?;
+    let info = doc.dereference(doc.trailer.get(b"Info").ok()?).ok()?.1.as_dict().ok()?;
+    lopdf::decode_text_string(doc.dereference(info.get(b"Title").ok()?).ok()?.1).ok()
+}
+
 /// Index valides, triés, sans doublon.
 pub(crate) fn checked(doc: &PdfDocument, pages: &[i32]) -> Result<Vec<i32>> {
     let n = doc.pages().len();

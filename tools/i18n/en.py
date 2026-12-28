@@ -1781,6 +1781,17 @@ EN = {
     "{kind} : {text}": "{kind}: {text}",
     "{kind} de {author} : {text}": "{kind} by {author}: {text}",
     "Mises à jour par le Microsoft Store.": "Updated by the Microsoft Store.",
+    "Ajoute à Windows une imprimante « {name} ». Ce que vous imprimez dessus devient un PDF, que PDFReader propose d'enregistrer. Un petit programme sans fenêtre démarre avec Windows pour recevoir ces impressions. L'imprimante ne sert qu'à votre compte.": "Adds a “{name}” printer to Windows. Whatever you print on it becomes a PDF, which PDFReader offers to save. A small program with no window starts with Windows to receive these print jobs. The printer only works for your account.",
+    "Ajouter l'imprimante": "Add the printer",
+    "Dans n'importe quel logiciel, choisissez l'imprimante « {name} » : PDFReader demande où enregistrer le PDF, puis l'ouvre.": "In any program, choose the “{name}” printer: PDFReader asks where to save the PDF, then opens it.",
+    "En attente de l'autorisation de Windows…": "Waiting for permission from Windows…",
+    "Il manque un élément de Windows : dans « Fonctionnalités de Windows », activez « Impression au format PDF de Microsoft », puis réessayez.": "A Windows component is missing: in “Windows Features”, turn on “Microsoft Print to PDF”, then try again.",
+    "Imprimer en PDF depuis un autre logiciel": "Print to PDF from another program",
+    "Retirer l'imprimante": "Remove the printer",
+    "Rien n'a changé : l'autorisation n'a pas été donnée.": "Nothing changed: permission was not given.",
+    "Une autre imprimante porte déjà ce nom, ou un autre compte de cet ordinateur l'a ajoutée.": "Another printer already has this name, or another account on this computer added it.",
+    "Windows demande l'accord d'un administrateur.": "Windows asks for an administrator's permission.",
+    "Windows n'a pas pu modifier les imprimantes.": "Windows could not change the printers.",
 }
 
 
