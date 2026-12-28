@@ -51,7 +51,12 @@ pub fn attachment_bytes(doc: &PdfDocument, index: u16) -> Result<Vec<u8>> {
     if a.len() > MAX_ATTACHMENT_BYTES {
         bail!("pièce jointe trop volumineuse");
     }
-    a.save_to_bytes().map_err(|e| anyhow!("lecture impossible : {e:?}"))
+    a.save_to_bytes().map(real_bytes).map_err(|e| anyhow!("lecture impossible : {e:?}"))
+}
+
+/// Pour un fichier vide, PDFium rend le flux compressé tel quel (« rien », en zlib).
+pub(crate) fn real_bytes(data: Vec<u8>) -> Vec<u8> {
+    if data == [0x78, 0x9c, 3, 0, 0, 0, 0, 1] { Vec::new() } else { data }
 }
 
 // ------------------------------------------------------------------ recherche avec extraits

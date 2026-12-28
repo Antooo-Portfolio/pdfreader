@@ -1,6 +1,6 @@
 import { t, Button, ColorSwatches, IconButton, Toolbar, ToolbarSeparator, Slider } from "@pdfreader/ui";
 import { clsx } from "clsx";
-import { Trash2 } from "lucide-react";
+import { Download, Paperclip, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { formatDate, fromHex, hitTest, isMultiPoint, KIND_LABELS, parsePdfDate, tint, type Tool, type ToolStyle, toHex, useDraft } from "./annot";
 import type { Annot, Box, Field, PageLink, PdfRect, Rotation, ShapeKind } from "./engine";
@@ -121,7 +121,7 @@ export function AnnotLayer(p: LayerProps) {
     }
   };
 
-  const placing = p.tool === "note" || p.tool === "text" || p.tool === "textbox" || p.tool === "callout" || p.tool === "check" || p.tool === "sign" || p.tool === "stamp" || p.tool === "pagetext" || p.tool === "edittext";
+  const placing = p.tool === "note" || p.tool === "file" || p.tool === "text" || p.tool === "textbox" || p.tool === "callout" || p.tool === "check" || p.tool === "sign" || p.tool === "stamp" || p.tool === "pagetext" || p.tool === "edittext";
   const active = placing || p.tool === "ink" || p.tool === "eraser" || shaping || boxing;
   const cssW = pw * p.k;
   const cssH = ph * p.k;
@@ -527,3 +527,23 @@ export function PropertyBar({
 }
 
 export const kindLabel = (a: Annot) => t(KIND_LABELS[a.kind]);
+
+/** Fichier joint à un commentaire : l'ouvrir (PDF seulement) ou l'enregistrer. */
+export function JoinedFile({ name, onOpen, onSave }: { name: string; onOpen: () => void; onSave: () => void }) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-1" data-joined-file={name}>
+      <Paperclip size={14} aria-hidden className="shrink-0 text-muted" />
+      <span className="mr-1 max-w-72 min-w-0 truncate text-sm font-medium" title={name}>
+        {name}
+      </span>
+      {name.toLowerCase().endsWith(".pdf") && (
+        <Button size="sm" onPress={onOpen}>
+          {t("Ouvrir")}
+        </Button>
+      )}
+      <Button size="sm" variant="ghost" icon={<Download size={14} />} onPress={onSave}>
+        {t("Enregistrer sous…")}
+      </Button>
+    </div>
+  );
+}

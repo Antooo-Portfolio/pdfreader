@@ -174,6 +174,7 @@ export type AnnotKind =
   | "signature"
   | "textbox"
   | "callout"
+  | "file"
   | "other";
 
 export type Rgb = [number, number, number];
@@ -211,6 +212,8 @@ export interface Annot {
   marked: boolean;
   /** Intérieur d'un rectangle ou d'une ellipse. */
   fill: Rgb | null;
+  /** Nom du fichier joint. */
+  file: string | null;
 }
 
 export type ReviewStatus = "accepted" | "rejected" | "cancelled" | "completed";
@@ -424,6 +427,9 @@ export interface RecentFile {
 }
 
 /** Pièce jointe du document (nom déjà nettoyé : jamais de chemin). */
+/** Fichier joint : rang dans la liste du document, ou commentaire qui le porte. */
+export type AttachmentSource = number | { page: number; id: string };
+
 export interface Attachment {
   index: number;
   name: string;
@@ -551,6 +557,8 @@ export interface EngineClient {
   /** Rectangles en points PDF (origine en bas à gauche), un par ligne. */
   addMarkup(doc: number, page: number, kind: MarkupKind, rects: PdfRect[], color: Rgb, opacity: number): Promise<AnnotResult>;
   /** Note dont le coin haut gauche est en (x, y), points depuis le haut. */
+  /** Joint un fichier du disque à la page. Erreurs : « too_big » (plus de 100 Mo), « not_file ». */
+  addFile(doc: number, page: number, x: number, y: number, path: string, color: Rgb): Promise<AnnotResult>;
   addNote(doc: number, page: number, x: number, y: number, contents: string, color: Rgb): Promise<AnnotResult>;
   addInk(doc: number, page: number, strokes: [number, number][][], color: Rgb, opacity: number, width: number): Promise<AnnotResult>;
   /** Forme : points depuis le haut à gauche (deux coins pour un rectangle ou une ellipse). */
@@ -592,10 +600,10 @@ export interface EngineClient {
   pageEdges(doc: number, page: number): Promise<[number, number, number, number] | null>;
   attachments(doc: number): Promise<Attachment[]>;
   /** Enregistre une pièce jointe (emplacement choisi par l'utilisateur, ou `path`) ; null si annulé. */
-  saveAttachment(doc: number, index: number, name: string, path?: string): Promise<number | null>;
+  saveAttachment(doc: number, source: AttachmentSource, name: string, path?: string): Promise<number | null>;
   /** Copie une pièce jointe PDF pour l'ouvrir dans PDFReader ; renvoie son chemin. Rejette avec
    *  « not_pdf » pour tout autre fichier. */
-  attachmentPdfPath(doc: number, index: number): Promise<string>;
+  attachmentPdfPath(doc: number, source: AttachmentSource): Promise<string>;
   /** Recherche avec extraits, pages from..from+count ; `already` : résultats déjà trouvés. */
   searchSnippets(doc: number, from: number, count: number, query: string, matchCase: boolean, wholeWord: boolean, already: number): Promise<{ hits: SnippetHit[]; truncated: boolean }>;
   /** Recherche dans un dossier : liste ses PDF et donne le numéro de cette recherche ; la précédente
@@ -644,7 +652,7 @@ export interface EngineClient {
   author(): Promise<string>;
   tileUrl(doc: number, generation: number, version: number, page: number, scale: number, x: number, y: number): string;
   thumbUrl(id: string, bust: number): string;
-  /** Choix de fichiers : PDF (par défaut), images, ou les deux. */
+  /** Choix de fichiers : PDF (par défaut), images, les deux, ou n'importe lesquels. */
   pickFiles(kind?: FileKind): Promise<string[]>;
   pickSavePath(defaultPath: string): Promise<string | null>;
   /** Choix d'un dossier (null : annulé). */
@@ -839,7 +847,7 @@ export interface Protection {
   restrictions: [string, Allowed] | null;
 }
 
-export type FileKind = "pdf" | "images" | "pdfAndImages" | "office";
+export type FileKind = "pdf" | "images" | "pdfAndImages" | "office" | "any";
 /** Extensions des images acceptées pour créer des pages. */
 export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "jfif", "webp", "bmp", "gif", "tif", "tiff"];
 /** Fichiers qu'un Office ou un LibreOffice installé sait mettre en PDF (mêmes extensions dans office.rs). */

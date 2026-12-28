@@ -208,6 +208,15 @@ pub fn save(doc: &PdfDocument, target: &Path, incremental: bool) -> Result<()> {
     })
 }
 
+/// Enregistrement complet sans aucun reste. PDFium n'écrit pas les objets inutilisés du fichier d'origine, mais écrit
+/// ceux créés depuis l'ouverture, même retirés (un fichier joint par erreur puis supprimé) : une relecture en fait des
+/// objets d'origine, que le second passage laisse de côté.
+pub fn save_scrubbed(pdfium: &Pdfium, doc: &PdfDocument, target: &Path, password: Option<&str>) -> Result<()> {
+    let bytes = doc.save_to_bytes().map_err(|e| anyhow::anyhow!("échec de la sauvegarde : {e:?}"))?;
+    let again = pdfium.load_pdf_from_byte_vec(bytes, password).map_err(|e| anyhow::anyhow!("relecture impossible : {e:?}"))?;
+    save(&again, target, false)
+}
+
 /// Mémoire du processus (octets), pour les mesures.
 pub fn process_memory() -> u64 {
     memory_stats::memory_stats().map(|m| m.physical_mem as u64).unwrap_or(0)

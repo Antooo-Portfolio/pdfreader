@@ -1602,6 +1602,15 @@ EN = {
     "{size} en tout": "{size} in total",
     "{width} × {height} pixels": "{width} × {height} pixels",
     "« {name} » : {before} → {after}.": "“{name}”: {before} → {after}.",
+    "Ce fichier dépasse 100 Mo : il ne peut pas être joint.": "This file is larger than 100 MB: it cannot be attached.",
+    "Fichier joint": "Attached file",
+    "Fichiers joints": "Attached files",
+    "Joindre un fichier": "Attach a file",
+    "Joindre un fichier (cliquez sur la page)": "Attach a file (click on the page)",
+    "Joints à une page": "Attached to a page",
+    "Le fichier n'a pas pu être joint ({detail}).": "The file could not be attached ({detail}).",
+    "Un dossier ne peut pas être joint.": "A folder cannot be attached.",
+    "Voir page {page}": "Go to page {page}",
 }
 
 

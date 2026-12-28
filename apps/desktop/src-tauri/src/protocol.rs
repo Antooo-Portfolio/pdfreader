@@ -80,8 +80,18 @@ pub enum AnnotOp {
     Stamp { x: f32, y: f32, preset: String, label: String, subtitle: Option<String>, author: String },
     /// Tampon personnalisé ; son image PNG, s'il en a une, voyage dans les données binaires.
     CustomStamp { x: f32, y: f32, look: eng::fill::StampLook, author: String },
+    /// Fichier joint ; son contenu voyage dans les données binaires.
+    File { x: f32, y: f32, name: String, color: [u8; 3], author: String },
     Reply { parent: String, contents: String, author: String },
     Status { id: String, status: Option<String>, marked: Option<bool> },
+}
+
+/// Où est un fichier joint : dans la liste du document (rang), ou sur un commentaire.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AttachmentSource {
+    Document(u16),
+    Comment { page: i32, id: String },
 }
 
 /// Demande envoyée au moteur. Les numéros de document sont choisis par l'application : après un
@@ -120,7 +130,7 @@ pub enum Request {
     /// Remplace les signets (écrits au prochain enregistrement).
     SetBookmarks { doc: u32, items: Vec<eng::outline::OutlineItem> },
     Attachments { doc: u32 },
-    AttachmentBytes { doc: u32, index: u16 },
+    AttachmentBytes { doc: u32, source: AttachmentSource },
     SearchSnippets { doc: u32, from: i32, count: i32, query: String, match_case: bool, whole_word: bool, already: usize },
     Search { doc: u32, from: i32, count: i32, query: String, match_case: bool, whole_word: bool },
     Close { doc: u32 },

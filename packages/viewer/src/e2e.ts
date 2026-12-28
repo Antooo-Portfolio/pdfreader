@@ -111,6 +111,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2autoscroll = await runPhase2AutoScroll(engine, actions, path);
     steps.phase2office = await runPhase2Office(engine, actions, path);
     steps.phase2spelling = await runPhase2Spelling(engine, actions, path);
+    steps.phase2joined = await runPhase2Joined(engine, actions, path);
     steps.phase2optimise = await runPhase2Optimise(engine, actions, path);
     steps.phase2scanner = await runPhase2Scanner(engine, actions, path);
     steps.phase2folder = await runPhase2Folder(engine, actions, path);
@@ -161,6 +162,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2autoscroll as { ok: boolean }).ok &&
       (steps.phase2office as { ok: boolean }).ok &&
       (steps.phase2spelling as { ok: boolean }).ok &&
+      (steps.phase2joined as { ok: boolean }).ok &&
       (steps.phase2optimise as { ok: boolean }).ok &&
       (steps.phase2scanner as { ok: boolean }).ok &&
       (steps.phase2folder as { ok: boolean }).ok;
@@ -2495,6 +2497,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.office = await runPhase2Office(engine, actions, path, await engine.e2ePause());
       r.ok = (r.office as { ok: boolean }).ok;
+    } else if (stage === "joindre") {
+      // Seulement les fichiers joints à une page.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.joined = await runPhase2Joined(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.joined as { ok: boolean }).ok;
     } else if (stage === "optimiser") {
       // Seulement l'audit de l'espace et la compression personnalisée.
       const path = first?.path;
@@ -4622,6 +4630,77 @@ async function runPhase2Create(engine: EngineClient, actions: AppActions, path: 
 }
 
 /** Correcteur orthographique : le vrai correcteur de Windows, sans jamais écrire dans son dictionnaire. */
+async function runPhase2Joined(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  const visible = <E extends HTMLElement>(css: string, root: ParentNode = document) => Array.from(root.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]") && !e.closest(".hidden"));
+  const press = (root: ParentNode, label: string) => visible<HTMLButtonElement>("button", root).find((b) => b.textContent?.trim() === label)!.click();
+  const file = (name: string, root: ParentNode = document) => visible(`[data-joined-file="${name}"]`, root)[0];
+  let step = "préparer";
+  try {
+    const doc = await actions.openPath(dir + "a-joindre.pdf");
+    if (!doc) throw new Error("copie introuvable");
+    const a = (await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null)))!;
+    await waitFor(() => visible('[data-page-index="0"] img')[0], 8000);
+
+    step = "outil";
+    visible<HTMLButtonElement>('button[aria-label^="Joindre un fichier"]')[0]!.click();
+    checks.tool = await waitFor(() => visible("*").some((e) => e.children.length === 0 && e.textContent === "Joindre un fichier"), 3000).then(() => true, () => false);
+    await sleep(pauseMs);
+
+    step = "joindre";
+    const pdf = await a.joinFile(0, 60, 40, dir + "16-contrat-v1.pdf");
+    const text = await a.joinFile(0, 100, 40, dir + "dossier\\notes.txt");
+    const wrong = await a.joinFile(1, 60, 40, dir + "17-contrat-v2.pdf");
+    if (!pdf || !text || !wrong) throw new Error("fichier non joint");
+    const list = (await engine.annotations(doc.id, 0)).annots;
+    r.names = list.map((x) => [x.kind, x.file]);
+    checks.joined = list.find((x) => x.id === pdf)?.file === "16-contrat-v1.pdf" && list.find((x) => x.id === text)?.file === "notes.txt" && list.every((x) => x.id !== pdf || x.kind === "file");
+    checks.folder = await engine.addFile(doc.id, 0, 10, 10, dir + "dossier", [0, 0, 0]).then(() => false, (e) => String(e).includes("not_file"));
+
+    step = "commentaires";
+    a.openPanel("comments");
+    const items = () => visible("[data-comment]").filter((li) => li.querySelector("[data-joined-file]"));
+    await waitFor(() => items().length === 3, 10000);
+    // Seul un PDF peut être ouvert.
+    checks.actions = !!file("16-contrat-v1.pdf")?.textContent?.includes("Ouvrir") && !file("notes.txt")!.textContent!.includes("Ouvrir");
+    await sleep(pauseMs);
+    checks.saved = (await engine.saveAttachment(doc.id, { page: 0, id: text }, "notes.txt", dir + "notes-joint.txt")) === 7;
+    checks.refused = await engine.attachmentPdfPath(doc.id, { page: 0, id: text }).then(() => false, (e) => String(e).includes("not_pdf"));
+
+    step = "supprimer";
+    await a.deleteAnnot(1, wrong);
+    await waitFor(() => items().length === 2, 5000);
+    a.openPanel("attachments");
+    await waitFor(() => visible("[data-joined] li").length === 2, 8000);
+    checks.panel = !!file("notes.txt", visible("[data-joined]")[0]);
+    await sleep(pauseMs);
+    const gen = actions.openDocs().find((d) => d.id === doc.id)?.generation ?? 0;
+    await actions.save(doc.id);
+    await waitFor(() => (actions.openDocs().find((d) => d.id === doc.id)?.generation ?? 0) > gen, 15000);
+    const held = (await engine.audit(doc.id)).parts.find((p) => p.kind === "attachments");
+    const leftovers = (await engine.audit(doc.id)).parts.find((p) => p.kind === "leftovers")?.bytes ?? 0;
+    r.held = { held, leftovers };
+    checks.scrubbed = held?.count === 2 && leftovers < 300;
+
+    step = "ouvrir";
+    press(await waitFor(() => file("16-contrat-v1.pdf"), 8000), "Ouvrir");
+    const opened = await waitFor(() => actions.openDocs().find((d) => d.path.includes("16-contrat-v1") && d.id !== doc.id), 10000);
+    checks.opened = opened.pages.length > 0;
+    await sleep(pauseMs);
+    await actions.closeDoc(opened.id);
+    await sleep(200);
+    await actions.closeDoc(doc.id);
+    await sleep(200);
+  } catch (err) {
+    r.error = `${step} : ${String(err)}`;
+  }
+  r.checks = checks;
+  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 9;
+  return r;
+}
+
 async function runPhase2Optimise(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
   const r: Record<string, unknown> = {};
   const checks: Record<string, boolean> = {};

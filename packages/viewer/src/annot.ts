@@ -4,7 +4,7 @@ import { locale, msg, t } from "@pdfreader/ui";
  *  détection du commentaire sous le pointeur). */
 import type { Annot, AnnotKind, MarkupKind, ReviewStatus, Rgb, ShapeKind, StampPreset } from "./engine";
 
-export type Tool = "select" | MarkupKind | "note" | "ink" | "eraser" | "text" | "textbox" | "callout" | "check" | "sign" | "certsign" | "shape" | "stamp" | "pagetext" | "edittext" | "redact" | "link" | "image" | "form";
+export type Tool = "select" | MarkupKind | "note" | "file" | "ink" | "eraser" | "text" | "textbox" | "callout" | "check" | "sign" | "certsign" | "shape" | "stamp" | "pagetext" | "edittext" | "redact" | "link" | "image" | "form";
 export const MARKUP_TOOLS: MarkupKind[] = ["highlight", "underline", "strikeout"];
 export const isMarkupTool = (t: Tool): t is MarkupKind => (MARKUP_TOOLS as string[]).includes(t);
 
@@ -15,13 +15,14 @@ export interface ToolStyle {
   width: number;
 }
 
-export type ToolStyles = Record<MarkupKind | "note" | "ink" | "text" | "check" | "shape", ToolStyle>;
+export type ToolStyles = Record<MarkupKind | "note" | "file" | "ink" | "text" | "check" | "shape", ToolStyle>;
 
 export const DEFAULT_STYLES: ToolStyles = {
   highlight: { color: [255, 225, 77], opacity: 1, width: 1 },
   underline: { color: [229, 72, 77], opacity: 1, width: 1 },
   strikeout: { color: [229, 72, 77], opacity: 1, width: 1 },
   note: { color: [255, 225, 77], opacity: 1, width: 1 },
+  file: { color: [140, 200, 255], opacity: 1, width: 1 },
   ink: { color: [22, 24, 28], opacity: 1, width: 2 },
   // Texte et coche : « width » est la taille en points.
   text: { color: [22, 24, 28], opacity: 1, width: 12 },
@@ -76,6 +77,7 @@ export const KIND_LABELS: Record<AnnotKind, string> = {
   strikeout: msg("Barré"),
   squiggly: msg("Ondulé"),
   note: msg("Note"),
+  file: msg("Fichier joint"),
   ink: msg("Dessin"),
   freetext: msg("Zone de texte"),
   line: msg("Ligne"),

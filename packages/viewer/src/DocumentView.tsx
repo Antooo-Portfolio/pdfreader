@@ -77,13 +77,13 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_STYLES, hitTest, isMarkupTool, isMultiPoint, KIND_LABELS, SHAPE_KINDS, STAMP_LABELS, STROKE_KINDS, type Tool, type ToolStyle, type ToolStyles, tint, toHex } from "./annot";
-import { PropertyBar, SIGN_SIZE } from "./AnnotTools";
+import { JoinedFile, PropertyBar, SIGN_SIZE } from "./AnnotTools";
 import { FieldPropsDialog, FORM_KINDS, FormBar, useFormEditor } from "./FormEditor";
 import { CommentsPanel } from "./CommentsPanel";
 import { CertSignDialog, type SignPlace } from "./CertSignDialog";
 import { CustomStampDialog, fillStamp } from "./CustomStampDialog";
 import { SignatureDialog } from "./FillTools";
-import type { CustomStamp, DocInfo, DocOp, SignatureReport, FormFieldKind, LinkTarget, PdfRect, FontFamily, ImageKey, ImageOp, PageImage, SaveResult, TextBlock, TextEditResult, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, Attachment, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, Wanted, ZoomMode } from "./engine";
+import type { CustomStamp, DocInfo, DocOp, SignatureReport, FormFieldKind, LinkTarget, PdfRect, FontFamily, ImageKey, ImageOp, PageImage, SaveResult, TextBlock, TextEditResult, TextLine, TextStyle, ReviewStatus, ShapeKind, StampPreset, AttachmentSource, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, Wanted, ZoomMode } from "./engine";
 import { PT_TO_CSS } from "./engine";
 import { clampZoom, computeLayout, type DocLayout, fitZoom, groupRows, isContinuous, isSpread, PAGE_GAP, rotateBox, rowAt, unrotatePoint } from "./layout";
 import { CompressDialog } from "./CompressDialog";
@@ -167,6 +167,7 @@ const TOOLBAR_TOOLS: [Exclude<Tool, "select">, string][] = [
   ["underline", msg("Souligner")],
   ["strikeout", msg("Barrer")],
   ["note", msg("Note")],
+  ["file", msg("Joindre un fichier")],
   ["ink", msg("Dessin")],
   ["eraser", msg("Gomme")],
   ["text", msg("Texte")],
@@ -202,6 +203,8 @@ export interface DocActions {
   saveSignature: (kind: SignatureKind, data: string) => Promise<void>;
   placeSignature: (page: number, x: number, y: number, kind: SignatureKind) => Promise<string | null>;
   createNote: (page: number, x: number, y: number, text: string) => Promise<string | null>;
+  /** Joint un fichier à la page ; sans `path`, l'utilisateur le choisit. */
+  joinFile: (page: number, x: number, y: number, path?: string) => Promise<string | null>;
   createInk: (page: number, strokes: [number, number][][]) => Promise<string | null>;
   updateAnnot: (page: number, id: string, patch: AnnotPatch) => Promise<boolean>;
   deleteAnnot: (page: number, id: string) => Promise<boolean>;
@@ -289,6 +292,7 @@ const TOOL_LABELS: Record<Exclude<Tool, "select" | "eraser">, string> = {
   underline: msg("Souligner"),
   strikeout: msg("Barrer"),
   note: msg("Note"),
+  file: msg("Joindre un fichier"),
   ink: msg("Dessin"),
   text: msg("Texte"),
   textbox: msg("Zone de texte"),
@@ -949,7 +953,7 @@ export function DocumentView({
 
   // Panneau Commentaires : lecture de toutes les pages, par lots, sans bloquer le rendu.
   useEffect(() => {
-    if (panel !== "comments") return;
+    if (panel !== "comments" && panel !== "attachments") return;
     let cancelled = false;
     (async () => {
       for (let p = 0; p < info.pageCount; p++) {
@@ -1019,6 +1023,32 @@ export function DocumentView({
       return r.id;
     },
     [attempt, engine, info.id, apply, onToolChange],
+  );
+
+  /** Fichier joint : choisi après le clic sur la page, comme dans les autres lecteurs. */
+  const joinFile = useCallback(
+    async (p: number, x: number, y: number, path?: string): Promise<string | null> => {
+      const chosen = path ?? (await engine.pickFiles("any"))[0];
+      if (!chosen) return null;
+      const r = await engine.addFile(info.id, p, x, y, chosen, stylesRef.current.file.color).catch((e) => {
+        const m = String(e);
+        toast({
+          tone: "error",
+          message: m.includes("too_big")
+            ? t("Ce fichier dépasse 100 Mo : il ne peut pas être joint.")
+            : m.includes("not_file")
+              ? t("Un dossier ne peut pas être joint.")
+              : t("Le fichier n'a pas pu être joint ({detail}).", { detail: m }),
+        });
+        return null;
+      });
+      if (!r?.id) return null;
+      apply(p, r);
+      setSelected({ page: p, id: r.id });
+      onToolChange("select");
+      return r.id;
+    },
+    [engine, info.id, apply, onToolChange, toast],
   );
 
   const createInk = useCallback(
@@ -2022,6 +2052,7 @@ export function DocumentView({
         return;
       }
       if (t === "note") void createNote(p, Math.max(0, x - 10), Math.max(0, y - 10));
+      else if (t === "file") void joinFile(p, Math.max(0, x - 10), Math.max(0, y - 10));
       else if (t === "text") setTextDraft({ page: p, x, y });
       else if (t === "textbox") setTextDraft({ page: p, x, y, box: true });
       else if (t === "callout") {
@@ -2036,7 +2067,7 @@ export function DocumentView({
       else if (t === "sign") void signAt(p, x, y, sigKind);
       else if (t === "stamp") void (myStampRef.current ? placeMyStamp(p, x, y, myStampRef.current) : placeStamp(p, x, y));
     },
-    [createNote, addMark, signAt, sigKind, info.pages, placeStamp, placeMyStamp, pageTexts],
+    [createNote, joinFile, addMark, signAt, sigKind, info.pages, placeStamp, placeMyStamp, pageTexts],
   );
   placeRef.current = (p, x, y) => onPlace(p, tool, x, y);
 
@@ -2113,10 +2144,10 @@ export function DocumentView({
     setPanel("search");
   }, []);
   const saveAttachment = useCallback(
-    async (a: Attachment) => {
+    async (source: AttachmentSource, name: string) => {
       try {
-        const n = await engine.saveAttachment(info.id, a.index, a.name);
-        if (n !== null) toast({ tone: "success", message: t("« {name} » enregistré", { name: a.name }) });
+        const n = await engine.saveAttachment(info.id, source, name);
+        if (n !== null) toast({ tone: "success", message: t("« {name} » enregistré", { name }) });
       } catch (e) {
         toast({ tone: "error", message: t("La pièce jointe n'a pas pu être enregistrée ({detail}).", { detail: String(e) }) });
       }
@@ -2124,15 +2155,17 @@ export function DocumentView({
     [engine, info.id, toast],
   );
   const openAttachment = useCallback(
-    async (a: Attachment) => {
+    async (source: AttachmentSource) => {
       try {
-        onOpenPath(await engine.attachmentPdfPath(info.id, a.index));
+        onOpenPath(await engine.attachmentPdfPath(info.id, source));
       } catch (e) {
         toast({ tone: "error", message: t("La pièce jointe n'a pas pu être ouverte ({detail}).", { detail: String(e) }) });
       }
     },
     [engine, info.id, onOpenPath, toast],
   );
+
+  const joinedFiles = useMemo(() => [...annots.values()].flat().filter((a) => a.file), [annots]);
 
   // ------------------------------------------------------------ signatures numériques
   const signatures = useSignatures(engine, info);
@@ -2229,6 +2262,7 @@ export function DocumentView({
       placeSignature: (p, x, y, kind) => placeSignature(p, x, y, kind),
       markupSelection,
       createNote,
+      joinFile,
       createInk,
       updateAnnot,
       deleteAnnot,
@@ -2263,7 +2297,7 @@ export function DocumentView({
       addImages: (paths) => imgActions.current.addImages(paths),
       replaceImage: (path) => imgActions.current.replaceImage(path),
     });
-  }, [register, onToolChange, jump, goBack, goForward, openAdvanced, findHit, readPage, stopReading, createShape, placeStamp, replyTo, setStatus, markupSelection, createNote, createInk, updateAnnot, deleteAnnot, loadAnnots, loadFields, setField, addText, addMark, addTextBox, saveSignature, placeSignature]);
+  }, [register, onToolChange, jump, goBack, goForward, openAdvanced, findHit, readPage, stopReading, createShape, placeStamp, replyTo, setStatus, markupSelection, createNote, joinFile, createInk, updateAnnot, deleteAnnot, loadAnnots, loadFields, setField, addText, addMark, addTextBox, saveSignature, placeSignature]);
   useEffect(() => () => register?.(null), [register]);
 
   // ------------------------------------------------------------ défilement automatique
@@ -2619,6 +2653,10 @@ export function DocumentView({
           <ToolButton
             id="note" label={t("Ajouter une note (cliquez sur la page)")} shortcut="N" icon={<StickyNote size={18} />} isDisabled={!canAnnotate} />
           )}
+          {shown("file") && (
+          <ToolButton
+            id="file" label={t("Joindre un fichier (cliquez sur la page)")} icon={<Paperclip size={18} />} isDisabled={!canAnnotate} />
+          )}
           {shown("ink") && (
           <ToolButton
             id="ink" label={t("Dessiner à main levée")} shortcut="D" icon={<PenLine size={18} />} isDisabled={!canAnnotate} />
@@ -2930,10 +2968,11 @@ export function DocumentView({
           title={t("Sélection : {kind}", { kind: t(KIND_LABELS[selectedAnnot.kind]) })}
           style={{ color: selectedAnnot.color ?? DEFAULT_STYLES.highlight.color, opacity: selectedAnnot.opacity, width: selectedAnnot.width }}
           showColor={!STAMP_KINDS.has(selectedAnnot.kind)}
-          showOpacity={!STAMP_KINDS.has(selectedAnnot.kind) && selectedAnnot.kind !== "note"}
+          showOpacity={!STAMP_KINDS.has(selectedAnnot.kind) && selectedAnnot.kind !== "note" && selectedAnnot.kind !== "file"}
           showWidth={STROKE_KINDS.includes(selectedAnnot.kind) || selectedAnnot.kind === "square" || selectedAnnot.kind === "circle"}
           onChange={patchSelected}
           onDelete={() => void deleteAnnot(selectedAnnot.page, selectedAnnot.id)}
+          extra={selectedAnnot.file && <JoinedFile name={selectedAnnot.file} onOpen={() => void openAttachment(selectedAnnot)} onSave={() => void saveAttachment(selectedAnnot, selectedAnnot.file ?? "")} />}
         />
       ) : styleTool === "image" ? (
         canEditContent && (
@@ -3216,7 +3255,7 @@ export function DocumentView({
           <PropertyBar
             title={t(TOOL_LABELS[styleTool])}
             style={styles[styleTool === "textbox" || styleTool === "callout" ? "text" : styleTool]}
-            showOpacity={!["note", "text", "check", "textbox", "callout"].includes(styleTool)}
+            showOpacity={!["note", "file", "text", "check", "textbox", "callout"].includes(styleTool)}
             showWidth={["ink", "text", "check", "textbox", "callout", "shape"].includes(styleTool)}
             widthLabel={styleTool === "ink" || styleTool === "shape" ? t("Épaisseur") : t("Taille")}
             widthRange={styleTool === "ink" || styleTool === "shape" ? [0.5, 12, 0.5] : [6, 48, 1]}
@@ -3588,7 +3627,7 @@ export function DocumentView({
                 onClose={() => setPanel(null)}
               />
             ) : panel === "attachments" ? (
-              <AttachmentsPanel engine={engine} docId={info.id} onOpenPdf={(a) => void openAttachment(a)} onSave={(a) => void saveAttachment(a)} onClose={() => setPanel(null)} />
+              <AttachmentsPanel engine={engine} docId={info.id} joined={joinedFiles} reading={annots.size < info.pageCount} onOpenJoined={(a) => void openAttachment(a)} onSaveJoined={(a) => void saveAttachment(a, a.file ?? "")} onGoTo={selectAnnot} onOpenPdf={(a) => void openAttachment(a.index)} onSave={(a) => void saveAttachment(a.index, a.name)} onClose={() => setPanel(null)} />
             ) : panel === "layers" ? (
               <LayersPanel layers={layers} onClose={() => setPanel(null)} />
             ) : panel === "signatures" ? (
@@ -3631,6 +3670,8 @@ export function DocumentView({
                 onReply={(a, text) => void replyTo(a.page, a.id, text)}
                 onStatus={(a, status) => void setStatus(a.page, a.id, status, null)}
                 onMarked={(a, marked) => void setStatus(a.page, a.id, null, marked)}
+                onOpenFile={(a) => void openAttachment(a)}
+                onSaveFile={(a) => void saveAttachment(a, a.file ?? "")}
                 onClose={() => setPanel(null)}
               />
             )}

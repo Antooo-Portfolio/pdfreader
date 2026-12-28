@@ -13,6 +13,7 @@ mod create;
 mod crop;
 mod detect;
 mod export;
+mod fileannot;
 mod fill;
 mod formedit;
 mod images;

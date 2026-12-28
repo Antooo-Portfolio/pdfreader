@@ -142,7 +142,7 @@ def scenario(n, exe, stage=""):
     for f in os.listdir(CORPUS):
         if f.endswith(".pdf") and not f.startswith("11-gros"):
             shutil.copy(os.path.join(CORPUS, f), d)
-    for src, dst in (("01-texte-10p.pdf", "ext-a.pdf"), ("08-formulaire-acroform.pdf", "ext-b.pdf"), ("08-formulaire-acroform.pdf", "a-corriger.pdf"), ("01-texte-10p.pdf", "13-internet.pdf"), ("12-pieces-jointes.pdf", "a-alleger.pdf")):
+    for src, dst in (("01-texte-10p.pdf", "ext-a.pdf"), ("08-formulaire-acroform.pdf", "ext-b.pdf"), ("08-formulaire-acroform.pdf", "a-corriger.pdf"), ("01-texte-10p.pdf", "13-internet.pdf"), ("12-pieces-jointes.pdf", "a-alleger.pdf"), ("01-texte-10p.pdf", "a-joindre.pdf")):
         shutil.copy(os.path.join(CORPUS, src), os.path.join(d, dst))
     for f in ("calques-masques.pdf", "balise.pdf", "paragraphes.pdf", "tableaux.pdf", "scans.pdf", "plan.pdf"):
         shutil.copy(os.path.join(ROOT, "crates", "engine", "tests", "data", f), d)
@@ -206,7 +206,7 @@ def main():
     a.add_argument("--exe", default=os.path.join(ROOT, "target", "release", "PDFReader.exe"))
     a.add_argument("--runs", type=int, default=3)
     a.add_argument("--serial", action="store_true")
-    a.add_argument("--stage", default="", help="une seule étape du scénario, à répéter (« annotations », « filigrane », « lecture », « paragraphe », « word », « excel », « powerpoint », « rogner », « numeros », « impression », « tampons », « creer », « dossier », « scan », « calques », « certifier », « numeriser », « defilement », « office », « orthographe », « optimiser »)")
+    a.add_argument("--stage", default="", help="une seule étape du scénario, à répéter (« annotations », « filigrane », « lecture », « paragraphe », « word », « excel », « powerpoint », « rogner », « numeros », « impression », « tampons », « creer », « dossier », « scan », « calques », « certifier », « numeriser », « defilement », « office », « orthographe », « optimiser », « joindre »)")
     a = a.parse_args()
     if a.tests is not None:
         programs = test_programs()

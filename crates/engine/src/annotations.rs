@@ -36,6 +36,7 @@ const STRIKEOUT: i32 = 12;
 const STAMP: i32 = 13;
 const INK: i32 = 15;
 const POPUP: i32 = 16;
+const FILE: i32 = 17;
 const WIDGET: i32 = 20;
 const XFAWIDGET: i32 = 21;
 
@@ -61,6 +62,7 @@ pub fn kind_name(subtype: i32) -> &'static str {
         STRIKEOUT => "strikeout",
         STAMP => "stamp",
         INK => "ink",
+        FILE => "file",
         _ => "other",
     }
 }
@@ -114,6 +116,8 @@ pub struct Annot {
     pub marked: bool,
     /// Rectangle ou ellipse rempli.
     pub fill: Option<[u8; 3]>,
+    /// Fichier joint : son nom, sans chemin.
+    pub file: Option<String>,
 }
 
 /// Clés privées de PDFReader.
@@ -177,7 +181,7 @@ impl Raw<'_> {
             return Some([r as u8, g as u8, bl as u8]);
         }
         // Rectangle et ellipse : /C est la couleur du contour (l'intérieur est /IC).
-        let fill_first = matches!(self.subtype(), HIGHLIGHT | TEXT);
+        let fill_first = matches!(self.subtype(), HIGHLIGHT | TEXT | FILE);
         let n = unsafe { self.b.FPDFAnnot_GetObjectCount(self.annot) };
         for i in 0..n.min(64) {
             let obj = unsafe { self.b.FPDFAnnot_GetObject(self.annot, i) };
@@ -349,6 +353,7 @@ fn info(raw: &Raw, index: i32, page_index: i32, frame: &crate::Frame) -> Option<
         status: raw.string(STATE_KEY).filter(|s| STATUSES.contains(&s.as_str())),
         marked: raw.string(MARKED_KEY).as_deref() == Some("1"),
         fill: if matches!(subtype, SQUARE | CIRCLE) { raw.interior() } else { None },
+        file: if subtype == FILE { attached_name(raw) } else { None },
     })
 }
 
@@ -690,6 +695,135 @@ pub fn add_shape(page: &mut PdfPage, kind: &str, points: &[[f32; 2]], rgb: [u8; 
     }
 }
 
+/* ------------------------------------------------------------------ fichier joint en commentaire */
+
+/// Côté de l'icône, en points.
+const CLIP_SIZE: f32 = 20.0;
+
+/// Trombone sur un fond arrondi, dans le cadre de l'annotation : PDFium ne dessine pas ce type de commentaire.
+fn draw_clip(raw: &Raw, frame: &crate::Frame, rgb: [u8; 3]) {
+    let Some(r) = raw.rect() else { return };
+    let [x, y, w, h] = frame.rect_to_top(r.left.min(r.right), r.bottom.min(r.top), r.left.max(r.right), r.bottom.max(r.top));
+    let side = w.min(h);
+    let (x, y, k) = (x + (w - side) / 2.0, y + (h - side) / 2.0, side / CLIP_SIZE);
+    // Dessin sur une grille de 20 × 20, origine en haut à gauche, dans le sens de lecture de la page.
+    let at = |px: f32, py: f32| {
+        let (cx, cy) = frame.to_content(x + px * k, frame.height() - (y + py * k));
+        format!("{cx:.3} {cy:.3} ")
+    };
+    let mut s = String::new();
+    let level = |v: u8| v as f32 / 255.0;
+    let light = 0.299 * level(rgb[0]) + 0.587 * level(rgb[1]) + 0.114 * level(rgb[2]);
+    s.push_str(&format!("{:.3} {:.3} {:.3} rg ", level(rgb[0]), level(rgb[1]), level(rgb[2])));
+    // Quart de cercle : du point courant à (bx, by), tangent aux deux côtés du coin (cx, cy).
+    let arc = |s: &mut String, (ax, ay): (f32, f32), (cx, cy): (f32, f32), (bx, by): (f32, f32)| {
+        const K: f32 = 0.5523;
+        s.push_str(&at(ax + (cx - ax) * K, ay + (cy - ay) * K));
+        s.push_str(&at(bx + (cx - bx) * K, by + (cy - by) * K));
+        s.push_str(&at(bx, by));
+        s.push_str("c ");
+    };
+    let line = |s: &mut String, px: f32, py: f32, op: &str| {
+        s.push_str(&at(px, py));
+        s.push_str(op);
+        s.push(' ');
+    };
+    let (a, b, c) = (0.5, 19.5, 4.0);
+    line(&mut s, a + c, a, "m");
+    line(&mut s, b - c, a, "l");
+    arc(&mut s, (b - c, a), (b, a), (b, a + c));
+    line(&mut s, b, b - c, "l");
+    arc(&mut s, (b, b - c), (b, b), (b - c, b));
+    line(&mut s, a + c, b, "l");
+    arc(&mut s, (a + c, b), (a, b), (a, b - c));
+    line(&mut s, a, a + c, "l");
+    arc(&mut s, (a, a + c), (a, a), (a + c, a));
+    s.push_str("h f ");
+    let ink = if light > 0.55 { 0.12 } else { 1.0 };
+    s.push_str(&format!("{ink} G {:.3} w 1 J 1 j ", 1.5 * k));
+    // Demi-cercle de (x0, yy) à (x1, yy), bombé vers le bas (`way` = 1) ou vers le haut (-1).
+    let half = |s: &mut String, x0: f32, x1: f32, yy: f32, way: f32| {
+        let (mid, r) = ((x0 + x1) / 2.0, (x1 - x0).abs() / 2.0 * way);
+        arc(s, (x0, yy), (x0, yy + r), (mid, yy + r));
+        arc(s, (mid, yy + r), (x1, yy + r), (x1, yy));
+    };
+    line(&mut s, 14.2, 6.6, "m");
+    line(&mut s, 14.2, 12.4, "l");
+    half(&mut s, 14.2, 5.8, 12.4, 1.0);
+    line(&mut s, 5.8, 6.4, "l");
+    half(&mut s, 5.8, 11.4, 6.4, -1.0);
+    line(&mut s, 11.4, 12.2, "l");
+    half(&mut s, 11.4, 8.6, 12.2, 1.0);
+    line(&mut s, 8.6, 7.2, "l");
+    s.push('S');
+    let wide: Vec<u16> = s.encode_utf16().chain([0]).collect();
+    unsafe { raw.b.FPDFAnnot_SetAP(raw.annot, 0, wide.as_ptr()) };
+}
+
+/// Joint un fichier à la page, avec une icône dont le coin haut gauche est en (`x`, `y`) depuis le haut.
+#[allow(clippy::too_many_arguments)]
+pub fn add_file(doc: &PdfDocument, page: &mut PdfPage, x: f32, y: f32, name: &str, data: &[u8], rgb: [u8; 3], author: &str) -> Result<String> {
+    let b = raw_bindings();
+    let frame = crate::Frame::of(page);
+    let file = crate::navigation::safe_file_name(name);
+    let (id, index) = {
+        let raw = create(b, page, FILE)?;
+        let top = frame.height() - y;
+        let (l, bt, r, t) = frame.rect_to_content(x, top - CLIP_SIZE, x + CLIP_SIZE, top);
+        set_rect(&raw, l, bt, r, t);
+        raw.set_color(rgb, 1.0);
+        raw.set_string("Name", "Paperclip");
+        let id = stamp_new(&raw, author);
+        let wide: Vec<u16> = file.encode_utf16().chain([0]).collect();
+        let done = unsafe {
+            let joined = b.FPDFAnnot_AddFileAttachment(raw.annot, wide.as_ptr());
+            !joined.is_null() && b.FPDFAttachment_SetFile(joined, doc.raw_handle(), data.as_ptr() as *const _, data.len() as _) != 0
+        };
+        draw_clip(&raw, &frame, rgb);
+        (done.then_some(id), unsafe { b.FPDFPage_GetAnnotIndex(page.raw_handle(), raw.annot) })
+    };
+    let Some(id) = id else {
+        unsafe { b.FPDFPage_RemoveAnnot(page.raw_handle(), index) };
+        bail!("PDFium n'a pas pu joindre le fichier");
+    };
+    Ok(id)
+}
+
+fn attached(raw: &Raw) -> Option<FPDF_ATTACHMENT> {
+    let f = unsafe { raw.b.FPDFAnnot_GetFileAttachment(raw.annot) };
+    (!f.is_null()).then_some(f)
+}
+
+fn attached_name(raw: &Raw) -> Option<String> {
+    let f = attached(raw)?;
+    let len = unsafe { raw.b.FPDFAttachment_GetName(f, std::ptr::null_mut(), 0) };
+    let mut buf = vec![0u16; (len as usize).div_ceil(2)];
+    unsafe { raw.b.FPDFAttachment_GetName(f, buf.as_mut_ptr(), len) };
+    while buf.last() == Some(&0) {
+        buf.pop();
+    }
+    Some(crate::navigation::safe_file_name(&String::from_utf16_lossy(&buf)))
+}
+
+/// Nom (sans chemin) et contenu du fichier joint à un commentaire.
+pub fn file_bytes(page: &PdfPage, id: &str) -> Result<(String, Vec<u8>)> {
+    let b = raw_bindings();
+    let Some((_, raw)) = find(b, page, id) else { bail!("commentaire introuvable") };
+    let (Some(name), Some(f)) = (attached_name(&raw), attached(&raw)) else { bail!("pièce jointe introuvable") };
+    let mut len = 0;
+    if unsafe { b.FPDFAttachment_GetFile(f, std::ptr::null_mut(), 0, &mut len) } == 0 {
+        bail!("le contenu de ce fichier n'est pas dans le document");
+    }
+    if len as usize > crate::navigation::MAX_ATTACHMENT_BYTES {
+        bail!("pièce jointe trop volumineuse");
+    }
+    let mut data = vec![0u8; len as usize];
+    if len > 0 && unsafe { b.FPDFAttachment_GetFile(f, data.as_mut_ptr() as *mut _, len, &mut len) } == 0 {
+        bail!("lecture impossible");
+    }
+    Ok((name, crate::navigation::real_bytes(data)))
+}
+
 /* ------------------------------------------------------------------ réponses et statuts */
 
 /// Réponse à un commentaire : une note sans apparence (invisible sur la page, comme dans les
@@ -764,6 +898,9 @@ pub fn update(page: &mut PdfPage, id: &str, patch: &AnnotPatch) -> Result<()> {
             // PDFium refuse de changer la couleur tant qu'une apparence existe.
             regenerate(&raw);
             raw.set_color(rgb, opacity);
+            if raw.subtype() == FILE {
+                draw_clip(&raw, &crate::Frame::of(page), rgb);
+            }
             if let Some(w) = patch.width {
                 unsafe { b.FPDFAnnot_SetBorder(raw.annot, 0.0, 0.0, w.clamp(0.25, 48.0)) };
             }

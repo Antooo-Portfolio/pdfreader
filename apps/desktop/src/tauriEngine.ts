@@ -21,6 +21,7 @@ export const tauriEngine: EngineClient = {
   reading: (doc, page) => invoke<Reading | null>("doc_reading", { doc, page }),
   annotations: (doc, page) => invoke<AnnotResult>("doc_annotations", { doc, page }),
   addMarkup: (doc, page, kind, rects: PdfRect[], color, opacity) => invoke<AnnotResult>("annot_add_markup", { doc, page, kind, rects, color, opacity }),
+  addFile: (doc, page, x, y, path, color) => invoke<AnnotResult>("annot_add_file", { doc, page, x, y, path, color }),
   addNote: (doc, page, x, y, contents, color) => invoke<AnnotResult>("annot_add_note", { doc, page, x, y, contents, color }),
   addInk: (doc, page, strokes, color, opacity, width) => invoke<AnnotResult>("annot_add_ink", { doc, page, strokes, color, opacity, width }),
   addShape: (doc, page, kind, points, color, opacity, width, fill) => invoke<AnnotResult>("annot_add_shape", { doc, page, kind, points, color, opacity, width, fill }),
@@ -48,11 +49,11 @@ export const tauriEngine: EngineClient = {
   setBookmarks: (doc, items) => invoke<void>("doc_set_bookmarks", { doc, items }),
   properties: (doc) => invoke<DocProperties>("doc_properties", { doc }),
   attachments: (doc) => invoke<Attachment[]>("doc_attachments", { doc }),
-  async saveAttachment(doc, index, name, path) {
+  async saveAttachment(doc, source, name, path) {
     const target = path ?? (await save({ defaultPath: name }));
-    return target ? invoke<number>("attachment_save", { doc, index, path: target }) : null;
+    return target ? invoke<number>("attachment_save", { doc, source, path: target }) : null;
   },
-  attachmentPdfPath: (doc, index) => invoke<string>("attachment_open_pdf", { doc, index }),
+  attachmentPdfPath: (doc, source) => invoke<string>("attachment_open_pdf", { doc, source }),
   searchSnippets: (doc, from, count, query, matchCase, wholeWord, already) =>
     invoke<{ hits: SnippetHit[]; truncated: boolean }>("doc_search_snippets", { doc, from, count, query, matchCase, wholeWord, already }),
   folderSearchStart: (folder, deep) => invoke("folder_search_start", { folder, deep }),
@@ -96,7 +97,7 @@ export const tauriEngine: EngineClient = {
   async pickFiles(kind = "pdf") {
     const pdf = { name: t("Documents PDF"), extensions: ["pdf"] };
     const images = { name: t("Images"), extensions: IMAGE_EXTENSIONS };
-    const filters = kind === "pdf" ? [pdf] : kind === "images" ? [images] : kind === "office" ? [{ name: t("Word, Excel, PowerPoint et OpenDocument"), extensions: OFFICE_EXTENSIONS }] : [{ name: t("PDF et images"), extensions: ["pdf", ...IMAGE_EXTENSIONS] }, pdf, images];
+    const filters = kind === "any" ? [] : kind === "pdf" ? [pdf] : kind === "images" ? [images] : kind === "office" ? [{ name: t("Word, Excel, PowerPoint et OpenDocument"), extensions: OFFICE_EXTENSIONS }] : [{ name: t("PDF et images"), extensions: ["pdf", ...IMAGE_EXTENSIONS] }, pdf, images];
     const r = await open({ multiple: true, directory: false, filters });
     return r === null ? [] : Array.isArray(r) ? r : [r];
   },

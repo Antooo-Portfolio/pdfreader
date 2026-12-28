@@ -14,7 +14,7 @@ use pdfreader_engine as eng;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::protocol::{AnnotOp, Answer, CertOp, Created, DocInfo, DocOp, Envelope, LayerOp, NewContent, OpenResult, OcrOp, ScanOp, PageOp, PageTextOp, Request, SaveResult, SignRequest, StampOp, TextEditOp, OfficeStep, read_frame, write_frame};
+use crate::protocol::{AnnotOp, Answer, AttachmentSource, CertOp, Created, DocInfo, DocOp, Envelope, LayerOp, NewContent, OpenResult, OcrOp, ScanOp, PageOp, PageTextOp, Request, SaveResult, SignRequest, StampOp, TextEditOp, OfficeStep, read_frame, write_frame};
 
 /// Commentaire créé (s'il y en a un) et liste à jour des commentaires de la page.
 #[derive(Debug, Serialize)]
@@ -48,6 +48,8 @@ struct Entry {
     /// Des pages ont été supprimées : le prochain enregistrement réécrit tout le fichier, pour
     /// qu'elles n'y restent pas (un enregistrement incrémental garde l'ancienne version en tête).
     full_save: bool,
+    /// Un fichier joint a été supprimé : son contenu ne doit pas rester dans le fichier enregistré.
+    scrub: bool,
     /// Polices TrueType intégrées pour le texte ajouté dans les pages (une fois chacune).
     fonts: eng::pagetext::FontCache,
     /// Pages numérisées étudiées, pas encore écrites, et la génération du document qu'elles décrivent.
@@ -242,7 +244,7 @@ pub fn main(lib_dir: PathBuf) {
                     let (path, password, generation) = (e.path.clone(), e.password.clone(), e.generation + 1);
                     let fresh = eng::open_typed(pdfium, &path, password.as_deref()).map_err(|e| e.to_string())?;
                     let fingerprint = eng::fingerprint(&path).map_err(|e| e.to_string())?;
-                    let entry = Entry { doc: fresh, mtime: eng::file_mtime(&path), path, password, generation, fingerprint, outline: None, form_scripts: None, undo: Vec::new(), redo: Vec::new(), full_save: false, fonts: Default::default(), scans: Default::default(), edited: false, layers: Default::default() };
+                    let entry = Entry { doc: fresh, mtime: eng::file_mtime(&path), path, password, generation, fingerprint, outline: None, form_scripts: None, undo: Vec::new(), redo: Vec::new(), full_save: false, scrub: false, fonts: Default::default(), scans: Default::default(), edited: false, layers: Default::default() };
                     let info = info_of(doc, &entry);
                     docs.insert(doc, entry);
                     Ok(info)
@@ -258,7 +260,7 @@ pub fn main(lib_dir: PathBuf) {
                     // Copie de récupération : empreinte du fichier d'origine s'il existe encore.
                     let fingerprint = eng::fingerprint(&shown).or_else(|_| eng::fingerprint(&path)).map_err(|e| eng::OpenError::Other(e.to_string()))?;
                     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-                    let entry = Entry { doc, mtime: eng::file_mtime(&shown), path: shown, password: password.clone(), generation: generation.max(1), fingerprint, outline: None, form_scripts: None, undo: Vec::new(), redo: Vec::new(), full_save: false, fonts: Default::default(), scans: Default::default(), edited, layers: Default::default() };
+                    let entry = Entry { doc, mtime: eng::file_mtime(&shown), path: shown, password: password.clone(), generation: generation.max(1), fingerprint, outline: None, form_scripts: None, undo: Vec::new(), redo: Vec::new(), full_save: false, scrub: false, fonts: Default::default(), scans: Default::default(), edited, layers: Default::default() };
                     let info = info_of(doc_id, &entry);
                     docs.insert(doc_id, entry);
                     Ok((OpenResult { info, size }, thumbnail))
@@ -488,9 +490,8 @@ pub fn main(lib_dir: PathBuf) {
             Request::Attachments { doc } => {
                 out.reply(id, get(&docs, doc).map(|e| eng::navigation::attachments(&e.doc)));
             }
-            Request::AttachmentBytes { doc, index } => {
-                let r = get(&docs, doc).and_then(|e| eng::navigation::attachment_bytes(&e.doc, index).map_err(|e| e.to_string()));
-                out.reply_with(id, r.map(|bytes| ((), bytes)));
+            Request::AttachmentBytes { doc, source } => {
+                out.reply_with(id, get(&docs, doc).and_then(|e| attachment(e, &source).map_err(|e| e.to_string())));
             }
             Request::SearchSnippets { doc, from, count, query, match_case, whole_word, already } => {
                 let r = get(&docs, doc).and_then(|e| eng::navigation::search_snippets(&e.doc, from, count, &query, match_case, whole_word, already).map_err(|e| e.to_string()));
@@ -608,12 +609,18 @@ fn annot(docs: &mut HashMap<u32, Entry>, doc: u32, page: i32, op: AnnotOp, data:
             None
         }
         AnnotOp::Delete { id } => {
+            let joined = an::list(&p, page).iter().any(|a| a.id == id && a.kind == "file");
             an::delete(&mut p, &id).map_err(|e| e.to_string())?;
+            // Un document signé garde forcément ses versions précédentes : le réécrire casserait la signature.
+            if joined && signature_count(&e.doc) == 0 {
+                (e.full_save, e.scrub) = (true, true);
+            }
             None
         }
         AnnotOp::Shape { kind, points, color, opacity, width, fill, author } => Some(an::add_shape(&mut p, &kind, &points, color, opacity, width, fill, &author)),
         AnnotOp::Stamp { x, y, preset, label, subtitle, author } => Some(eng::fill::add_preset_stamp(&e.doc, &mut p, &mut e.fonts, x, y, &preset, &label, subtitle.as_deref(), &author)),
         AnnotOp::CustomStamp { x, y, look, author } => Some(eng::fill::add_custom_stamp(&e.doc, &mut p, &mut e.fonts, x, y, &look, &data, &author)),
+        AnnotOp::File { x, y, name, color, author } => Some(an::add_file(&e.doc, &mut p, x, y, &name, &data, color, &author)),
         AnnotOp::Reply { parent, contents, author } => Some(an::add_reply(&mut p, &parent, &contents, &author)),
         AnnotOp::Status { id, status, marked } => {
             an::set_status(&mut p, &id, status.as_deref(), marked).map_err(|e| e.to_string())?;
@@ -755,7 +762,8 @@ fn save(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, target
     }
     // Sur place : incrémental (préserve les signatures). Ailleurs : incrémental aussi, le fichier
     // d'origine est recopié en tête puis la mise à jour ajoutée.
-    eng::save(&e.doc, &target, !e.full_save).map_err(|err| {
+    let written = if e.scrub { eng::save_scrubbed(pdfium, &e.doc, &target, e.password.as_deref()) } else { eng::save(&e.doc, &target, !e.full_save) };
+    written.map_err(|err| {
         if err.to_string().contains("os error 32") || err.to_string().contains("os error 5") {
             "file_locked".to_string()
         } else {
@@ -775,7 +783,7 @@ fn save(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, target
     let doc = eng::open_typed(pdfium, &target, password.as_deref()).map_err(|e| e.to_string())?;
     let bytes = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
     let fingerprint = eng::fingerprint(&target).map_err(|e| e.to_string())?;
-    let entry = Entry { doc, path: target.clone(), password, mtime: eng::file_mtime(&target), generation, fingerprint: fingerprint.clone(), outline: None, form_scripts: None, undo: Vec::new(), redo: Vec::new(), full_save: false, fonts: Default::default(), scans: Default::default(), edited: false, layers };
+    let entry = Entry { doc, path: target.clone(), password, mtime: eng::file_mtime(&target), generation, fingerprint: fingerprint.clone(), outline: None, form_scripts: None, undo: Vec::new(), redo: Vec::new(), full_save: false, scrub: false, fonts: Default::default(), scans: Default::default(), edited: false, layers };
     docs.insert(id, entry);
     Ok(SaveResult { path: target.display().to_string(), bytes, generation, fingerprint, old_fingerprint })
 }
@@ -1595,6 +1603,17 @@ fn protect_doc(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32,
     Ok(ProtectResult { info, save })
 }
 
+/// Nom et contenu d'un fichier joint.
+fn attachment(e: &Entry, source: &AttachmentSource) -> anyhow::Result<(String, Vec<u8>)> {
+    match source {
+        AttachmentSource::Document(index) => {
+            let name = eng::navigation::attachments(&e.doc).into_iter().find(|a| a.index == *index).map(|a| a.name).unwrap_or_default();
+            Ok((name, eng::navigation::attachment_bytes(&e.doc, *index)?))
+        }
+        AttachmentSource::Comment { page, id } => eng::annotations::file_bytes(&e.doc.pages().get(*page)?, id),
+    }
+}
+
 /// Fichier mesuré en entier en mémoire, au plus (octets) : le moteur a 4 Go pour tout.
 const AUDIT_MAX: u64 = 1 << 30;
 
@@ -1732,7 +1751,7 @@ fn write_and_reopen(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id:
         form_scripts: None,
         undo: Vec::new(),
         redo: Vec::new(),
-        full_save: false,
+        full_save: false, scrub: false,
         fonts: Default::default(),
         scans: Default::default(),
         edited: false,

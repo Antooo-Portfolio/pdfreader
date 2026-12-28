@@ -2,8 +2,9 @@ import { t, PanelHeader, IconButton, EmptyState, Tree, type TreeNode, Spinner, B
 import { clsx } from "clsx";
 import { ArrowDown, ArrowUp, Bookmark as BookmarkIcon, BookmarkPlus, ChevronsDownUp, ChevronsUpDown, Download, FileText, IndentDecrease, IndentIncrease, LocateFixed, Paperclip, Pencil, Trash2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type Attachment, type Bookmark, type EngineClient, type LinkAction, type Rotation, THUMB_WIDTH, thumbScale } from "./engine";
+import { type Annot, type Attachment, type Bookmark, type EngineClient, type LinkAction, type Rotation, THUMB_WIDTH, thumbScale } from "./engine";
 import { getAt, idOf, indent, insertAfter, move, outdent, type Path, pathOf, remove, update } from "./bookmarks";
+import { JoinedFile } from "./AnnotTools";
 import { formatSize } from "./PropertiesDialog";
 import { displaySize, rotationTransform } from "./layout";
 import type { OpenDoc } from "./state";
@@ -399,12 +400,24 @@ export function BookmarksPanel({
 export function AttachmentsPanel({
   engine,
   docId,
+  joined,
+  reading,
+  onOpenJoined,
+  onSaveJoined,
+  onGoTo,
   onOpenPdf,
   onSave,
   onClose,
 }: {
   engine: EngineClient;
   docId: number;
+  /** Fichiers joints à des commentaires. */
+  joined: Annot[];
+  /** Des pages restent à lire : il peut y en avoir d'autres. */
+  reading: boolean;
+  onOpenJoined: (a: Annot) => void;
+  onSaveJoined: (a: Annot) => void;
+  onGoTo: (a: Annot) => void;
   /** Ouvre une pièce jointe PDF dans un nouvel onglet. */
   onOpenPdf: (a: Attachment) => void;
   onSave: (a: Attachment) => void;
@@ -429,11 +442,11 @@ export function AttachmentsPanel({
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {error ? (
           <p className="p-3 text-sm text-danger">{t("Les pièces jointes n'ont pas pu être lues.")}</p>
-        ) : !list ? (
+        ) : !list || (reading && list.length === 0 && joined.length === 0) ? (
           <div className="grid place-items-center p-6">
             <Spinner label={t("Lecture des pièces jointes")} />
           </div>
-        ) : list.length === 0 ? (
+        ) : list.length === 0 && joined.length === 0 ? (
           <EmptyState icon={<Paperclip size={24} />} title={t("Aucune pièce jointe")} />
         ) : (
           <>
@@ -463,6 +476,21 @@ export function AttachmentsPanel({
                 );
               })}
             </ul>
+            {joined.length > 0 && (
+              <>
+                <h3 className="mt-3 mb-1 px-1 text-sm font-semibold">{t("Joints à une page")}</h3>
+                <ul className="flex flex-col gap-1" data-joined>
+                  {joined.map((a) => (
+                    <li key={`${a.page}:${a.id}`} className="flex flex-col gap-1 rounded-md border border-border p-2">
+                      <JoinedFile name={a.file ?? ""} onOpen={() => onOpenJoined(a)} onSave={() => onSaveJoined(a)} />
+                      <Button size="sm" variant="ghost" className="self-start" onPress={() => onGoTo(a)}>
+                        {t("Voir page {page}", { page: a.page + 1 })}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
             <p className="mt-3 text-xs text-muted">
               {t("Par sécurité, PDFReader n'ouvre que les pièces jointes PDF. Enregistrez les autres et ouvrez-les vous-même si vous faites confiance à leur auteur.")}
             </p>

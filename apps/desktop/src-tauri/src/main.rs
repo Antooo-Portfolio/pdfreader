@@ -13,7 +13,7 @@ mod spelling;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use engine::{AnnotOp, CertOp, DocInfo, Engine, NewContent, OcrOp, ScanOp, PageOp, PageTextOp, RedactArea, Request, SaveResult, SignRequest, StampOp, TextEditOp, OfficeStep};
+use engine::{AnnotOp, AttachmentSource, CertOp, DocInfo, Engine, NewContent, OcrOp, ScanOp, PageOp, PageTextOp, RedactArea, Request, SaveResult, SignRequest, StampOp, TextEditOp, OfficeStep};
 use pdfreader_engine::OpenError;
 use serde_json::Value;
 use tauri::http::Response;
@@ -1036,14 +1036,35 @@ async fn doc_attachments(doc: u32, engine: State<'_, Engine>) -> Result<Value, S
     engine.ask(Request::Attachments { doc }).await
 }
 
-async fn attachment_bytes(engine: &Engine, doc: u32, index: u16) -> Result<Vec<u8>, String> {
-    engine.call(Request::AttachmentBytes { doc, index }, Vec::new()).await.map(|(_, b)| b).map_err(engine::Fail::message)
+async fn attachment_bytes(engine: &Engine, doc: u32, source: AttachmentSource) -> Result<(String, Vec<u8>), String> {
+    let (name, bytes) = engine.call(Request::AttachmentBytes { doc, source }, Vec::new()).await.map_err(engine::Fail::message)?;
+    Ok((name.as_str().unwrap_or_default().to_string(), bytes))
+}
+
+/// Taille d'un fichier qu'on joint à un commentaire, au plus (octets).
+const MAX_JOINED: u64 = 100 << 20;
+
+/// Joint un fichier du disque à une page.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn annot_add_file(doc: u32, page: i32, x: f32, y: f32, path: String, color: [u8; 3], engine: State<'_, Engine>, db: State<'_, db::Db>) -> Result<Value, String> {
+    let author = comment_author(&db);
+    let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).ok_or("nom de fichier invalide")?;
+    let data = scan::apart(move || {
+        let about = std::fs::metadata(&path)?;
+        anyhow::ensure!(about.is_file(), "not_file");
+        anyhow::ensure!(about.len() <= MAX_JOINED, "too_big");
+        Ok(std::fs::read(&path)?)
+    })
+    .await?;
+    let (v, _) = engine.call(Request::Annot { doc, page, op: AnnotOp::File { x, y, name, color, author } }, data).await.map_err(engine::Fail::message)?;
+    Ok(v)
 }
 
 /// Enregistre une pièce jointe là où l'utilisateur l'a choisi. Jamais exécutée.
 #[tauri::command]
-async fn attachment_save(doc: u32, index: u16, path: String, engine: State<'_, Engine>) -> Result<u64, String> {
-    let bytes = attachment_bytes(&engine, doc, index).await?;
+async fn attachment_save(doc: u32, source: AttachmentSource, path: String, engine: State<'_, Engine>) -> Result<u64, String> {
+    let (_, bytes) = attachment_bytes(&engine, doc, source).await?;
     pdfreader_engine::atomic_write(Path::new(&path), |f| {
         use std::io::Write;
         f.write_all(&bytes)?;
@@ -1056,15 +1077,8 @@ async fn attachment_save(doc: u32, index: u16, path: String, engine: State<'_, E
 /// Pièce jointe PDF : copiée dans le dossier de données de l'application, pour être ouverte dans
 /// PDFReader. Refusé pour tout autre type de fichier.
 #[tauri::command]
-async fn attachment_open_pdf(doc: u32, index: u16, engine: State<'_, Engine>, dir: State<'_, DataDir>) -> Result<String, String> {
-    let list: Vec<Value> = engine.ask(Request::Attachments { doc }).await?;
-    let name = list
-        .iter()
-        .find(|a| a.get("index").and_then(Value::as_u64) == Some(index as u64))
-        .and_then(|a| a.get("name").and_then(Value::as_str))
-        .ok_or("pièce jointe introuvable")?
-        .to_string();
-    let bytes = attachment_bytes(&engine, doc, index).await?;
+async fn attachment_open_pdf(doc: u32, source: AttachmentSource, engine: State<'_, Engine>, dir: State<'_, DataDir>) -> Result<String, String> {
+    let (name, bytes) = attachment_bytes(&engine, doc, source).await?;
     if !name.to_ascii_lowercase().ends_with(".pdf") || !bytes.starts_with(b"%PDF") {
         return Err("not_pdf".into());
     }
@@ -1506,6 +1520,7 @@ fn main() {
             doc_compress,
             doc_set_bookmarks,
             doc_attachments,
+            annot_add_file,
             attachment_save,
             scan::scanner_list,
             scan::scanner_sources,

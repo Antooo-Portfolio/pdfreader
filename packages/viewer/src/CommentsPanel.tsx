@@ -3,6 +3,7 @@ import { clsx } from "clsx";
 import { CircleCheck, MessageSquare, Pencil, Reply, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { formatDate, KIND_LABELS, parsePdfDate, STATUS_LABELS, toHex, useDraft } from "./annot";
+import { JoinedFile } from "./AnnotTools";
 import type { Annot, AnnotKind, ReviewStatus } from "./engine";
 
 type Sort = "page" | "newest" | "oldest" | "author";
@@ -12,6 +13,7 @@ const TYPE_FILTERS: { id: string; label: string; kinds?: AnnotKind[] }[] = [
   { id: "highlight", label: msg("Surlignages"), kinds: ["highlight"] },
   { id: "underline", label: msg("Soulignés et barrés"), kinds: ["underline", "strikeout", "squiggly"] },
   { id: "note", label: msg("Notes"), kinds: ["note"] },
+  { id: "file", label: msg("Fichiers joints"), kinds: ["file"] },
   { id: "ink", label: msg("Dessins"), kinds: ["ink"] },
   { id: "shapes", label: msg("Formes"), kinds: ["line", "arrow", "square", "circle", "polygon", "polyline", "cloud"] },
   { id: "stamp", label: msg("Tampons"), kinds: ["stamp"] },
@@ -48,6 +50,8 @@ export function CommentsPanel({
   onReply,
   onStatus,
   onMarked,
+  onOpenFile,
+  onSaveFile,
   onClose,
 }: {
   annots: Map<number, Annot[]>;
@@ -63,6 +67,8 @@ export function CommentsPanel({
   onReply: (a: Annot, text: string) => void;
   onStatus: (a: Annot, status: ReviewStatus | "") => void;
   onMarked: (a: Annot, marked: boolean) => void;
+  onOpenFile: (a: Annot) => void;
+  onSaveFile: (a: Annot) => void;
   onClose: () => void;
 }) {
   const [type, setType] = useState("all");
@@ -89,7 +95,7 @@ export function CommentsPanel({
   const shown = useMemo(() => {
     const kinds = TYPE_FILTERS.find((f) => f.id === type)?.kinds;
     const q = query.trim().toLocaleLowerCase(locale());
-    const matches = (a: Annot) => a.contents.toLocaleLowerCase(locale()).includes(q) || a.author.toLocaleLowerCase(locale()).includes(q);
+    const matches = (a: Annot) => a.contents.toLocaleLowerCase(locale()).includes(q) || !!a.file?.toLocaleLowerCase(locale()).includes(q) || a.author.toLocaleLowerCase(locale()).includes(q);
     const list = all.filter(
       (a) =>
         (!kinds || kinds.includes(a.kind)) &&
@@ -200,6 +206,8 @@ export function CommentsPanel({
                 onReply={(text) => onReply(a, text)}
                 onStatus={(s) => onStatus(a, s)}
                 onMarked={(m) => onMarked(a, m)}
+                onOpenFile={() => onOpenFile(a)}
+                onSaveFile={() => onSaveFile(a)}
                 onSaveReply={(r, text) => onSave(r, text)}
                 onDeleteReply={(r) => onDelete(r)}
               />
@@ -263,6 +271,8 @@ function CommentItem({
   onReply,
   onStatus,
   onMarked,
+  onOpenFile,
+  onSaveFile,
   onSaveReply,
   onDeleteReply,
 }: {
@@ -277,6 +287,8 @@ function CommentItem({
   onReply: (t: string) => void;
   onStatus: (s: ReviewStatus | "") => void;
   onMarked: (m: boolean) => void;
+  onOpenFile: () => void;
+  onSaveFile: () => void;
   onSaveReply: (r: Annot, t: string) => void;
   onDeleteReply: (r: Annot) => void;
 }) {
@@ -312,6 +324,7 @@ function CommentItem({
           {a.contents && mode !== "edit" && <span className="text-base break-words whitespace-pre-wrap">{a.contents}</span>}
         </button>
       </div>
+      {a.file && <JoinedFile name={a.file} onOpen={onOpenFile} onSave={onSaveFile} />}
       {mode === "edit" && (
         <Draft
           label={t("Texte du commentaire")}
