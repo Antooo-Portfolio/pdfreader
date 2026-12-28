@@ -13,7 +13,7 @@ fn temp(name: &str) -> PathBuf {
 }
 
 fn how(password: Option<&str>, incremental: bool, replies_from: u64) -> eng::Saving<'_> {
-    eng::Saving { incremental, scrub: false, password, replies_from }
+    eng::Saving { incremental, scrub: false, password, replies_from, seal: None }
 }
 
 /// Réponses telles qu'un autre lecteur les voit : (texte, texte du commentaire visé).

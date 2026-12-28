@@ -25,6 +25,8 @@ pub struct DocInfo {
     /// Numéros affichés, quand le document en a d'autres que 1, 2, 3… (i, ii, A-1).
     pub labels: Option<Vec<String>>,
     pub encrypted: bool,
+    /// Protégé par certificat (et non par mot de passe).
+    pub sealed: bool,
     pub has_form: bool,
     pub is_xfa: bool,
     /// Signatures numériques présentes : réécrire le fichier les rendrait non valides.
@@ -103,7 +105,7 @@ pub enum AttachmentSource {
 pub enum Request {
     /// `shown_as` : le fichier lu est une copie de récupération, présentée (et enregistrée) sous
     /// le chemin du document d'origine.
-    Open { doc: u32, path: PathBuf, shown_as: Option<PathBuf>, password: Option<String>, generation: u32 },
+    Open { doc: u32, path: PathBuf, shown_as: Option<PathBuf>, password: Option<String>, identity: Option<eng::certs::Source>, generation: u32 },
     TextLayer { doc: u32, page: i32 },
     /// Lecture par les balises (titres, listes, tableaux…) ; `null` si la page n'en a pas.
     Reading { doc: u32, page: i32 },
@@ -199,6 +201,8 @@ pub enum Request {
     /// Protège le document par mot de passe (AES-256), ou retire la protection (`protection`
     /// absente), puis l'enregistre sur place ou sous `target` et le rouvre.
     Protect { doc: u32, protection: Option<eng::security::Protection>, target: Option<PathBuf> },
+    /// Protège le document par certificat.
+    Seal { doc: u32, sealing: eng::pubsec::Sealing, target: Option<PathBuf> },
     /// Ce qui prend de la place dans le fichier, tel qu'il est enregistré.
     Audit { doc: u32 },
     /// Compresse le document (images réduites et réencodées, structure compacte), sur place ou sous
@@ -267,6 +271,7 @@ impl Request {
             | SplitPages { doc, .. }
             | ExportImage { doc, .. }
             | Protect { doc, .. }
+            | Seal { doc, .. }
             | Audit { doc }
             | Compress { doc, .. }
             | Clean { doc, .. }
@@ -354,6 +359,7 @@ impl Request {
             | SplitPages { .. }
             | ExportImage { .. }
             | Protect { .. }
+            | Seal { .. }
             | Compress { .. }
             | Clean { .. }
             | ExportText { .. }
@@ -404,6 +410,10 @@ pub enum CertOp {
     List,
     Check { source: eng::certs::Source },
     Create { new: eng::certs::NewIdentity },
+    /// Certificat d'une personne pour qui protéger un document.
+    Describe { recipient: eng::certs::Recipient },
+    /// Écrit le certificat d'une identité, sans sa clé.
+    SavePublic { source: eng::certs::Source, path: PathBuf },
 }
 
 /// Signature numérique demandée : où, avec quelle identité, et ce qu'on y lit.

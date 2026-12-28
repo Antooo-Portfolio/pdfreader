@@ -33,6 +33,20 @@ pub struct Protection {
     pub restrictions: Option<(String, Allowed)>,
 }
 
+impl Allowed {
+    pub(crate) fn flags(&self) -> Permissions {
+        let mut p = Permissions::COPYABLE_FOR_ACCESSIBILITY;
+        p.set(Permissions::PRINTABLE, self.print);
+        p.set(Permissions::PRINTABLE_IN_HIGH_QUALITY, self.print && self.print_high_quality);
+        p.set(Permissions::COPYABLE, self.copy);
+        p.set(Permissions::ANNOTABLE, self.annotate);
+        p.set(Permissions::FILLABLE, self.fill_forms || self.annotate);
+        p.set(Permissions::MODIFIABLE, self.modify);
+        p.set(Permissions::ASSEMBLABLE, self.modify);
+        p
+    }
+}
+
 /// Mot de passe accepté : 1 à 127 caractères (limite de la révision 6, en UTF-8).
 fn check(pw: &str) -> Result<()> {
     if pw.is_empty() || pw.len() > 127 {
@@ -61,15 +75,7 @@ impl Protection {
                         bail!("same_passwords");
                     }
                 }
-                let mut p = Permissions::COPYABLE_FOR_ACCESSIBILITY;
-                p.set(Permissions::PRINTABLE, allowed.print);
-                p.set(Permissions::PRINTABLE_IN_HIGH_QUALITY, allowed.print && allowed.print_high_quality);
-                p.set(Permissions::COPYABLE, allowed.copy);
-                p.set(Permissions::ANNOTABLE, allowed.annotate);
-                p.set(Permissions::FILLABLE, allowed.fill_forms || allowed.annotate);
-                p.set(Permissions::MODIFIABLE, allowed.modify);
-                p.set(Permissions::ASSEMBLABLE, allowed.modify);
-                Ok((open.clone().unwrap_or_default(), owner.clone(), p))
+                Ok((open.clone().unwrap_or_default(), owner.clone(), allowed.flags()))
             }
         }
     }
@@ -83,10 +89,14 @@ impl Protection {
 /// Chiffre en AES-256 un PDF en clair ; renvoie le PDF protégé.
 pub fn protect(plain: &[u8], prot: &Protection) -> Result<Vec<u8>> {
     let (user, owner, permissions) = prot.passwords()?;
-    let mut doc = lopdf::Document::load_mem(plain).context("lecture du document")?;
+    let doc = lopdf::Document::load_mem(plain).context("lecture du document")?;
     if doc.is_encrypted() {
         bail!("already_encrypted");
     }
+    protect_with(doc, &user, &owner, permissions)
+}
+
+pub(crate) fn protect_with(mut doc: lopdf::Document, user: &str, owner: &str, permissions: Permissions) -> Result<Vec<u8>> {
     let mut key = [0u8; 32];
     getrandom::fill(&mut key).map_err(|e| anyhow::anyhow!("aléa indisponible : {e}"))?;
     let aes: Arc<dyn CryptFilter> = Arc::new(Aes256CryptFilter);
@@ -96,8 +106,8 @@ pub fn protect(plain: &[u8], prot: &Protection) -> Result<Vec<u8>> {
         file_encryption_key: &key,
         stream_filter: b"StdCF".to_vec(),
         string_filter: b"StdCF".to_vec(),
-        owner_password: &owner,
-        user_password: &user,
+        owner_password: owner,
+        user_password: user,
         permissions,
     };
     let state = EncryptionState::try_from(version).map_err(|e| anyhow::anyhow!("{e}"))?;

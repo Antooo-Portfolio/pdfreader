@@ -44,6 +44,7 @@ mod replace;
 mod rotation;
 mod scanner;
 mod scans;
+mod pubsec;
 mod security;
 mod sign;
 mod signatures;

@@ -202,7 +202,7 @@ fn corrected_text_stays_in_place() {
         an::set_status(&mut page, &ids[1], Some("accepted"), Some(true), "Paul").unwrap();
         drop(page);
         // Réponse et statut reliés pour de bon, comme dans un document enregistré par l'application.
-        eng::save_as(&pdfium, &doc, &path, &eng::Saving { incremental: true, scrub: false, password: None, replies_from: 0 }).unwrap();
+        eng::save_as(&pdfium, &doc, &path, &eng::Saving { incremental: true, scrub: false, password: None, replies_from: 0, seal: None }).unwrap();
         ids.to_vec()
     };
     for turned in [0, 1, 3] {

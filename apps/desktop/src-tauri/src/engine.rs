@@ -71,6 +71,8 @@ struct DocRecord {
     /// Chemin présenté (et d'enregistrement), s'il diffère du fichier lu.
     shown: Option<PathBuf>,
     password: Option<String>,
+    /// Identité d'un fichier, pour un document protégé par certificat.
+    identity: Option<pdfreader_engine::certs::Source>,
     generation: u32,
 }
 
@@ -300,16 +302,16 @@ impl Engine {
     }
 
     /// Ouvre un document sous un nouveau numéro ; renvoie aussi la miniature (PNG).
-    pub async fn open(&self, path: PathBuf, shown_as: Option<PathBuf>, password: Option<String>) -> Result<(OpenResult, Vec<u8>), pdfreader_engine::OpenError> {
+    pub async fn open(&self, path: PathBuf, shown_as: Option<PathBuf>, password: Option<String>, identity: Option<pdfreader_engine::certs::Source>) -> Result<(OpenResult, Vec<u8>), pdfreader_engine::OpenError> {
         use pdfreader_engine::OpenError;
         let id = self.new_doc_id();
-        let req = Request::Open { doc: id, path: path.clone(), shown_as: shown_as.clone(), password: password.clone(), generation: 1 };
+        let req = Request::Open { doc: id, path: path.clone(), shown_as: shown_as.clone(), password: password.clone(), identity: identity.clone(), generation: 1 };
         let (v, thumb) = self.call(req, Vec::new()).await.map_err(|f| match f {
             Fail::Engine(v) => serde_json::from_value::<OpenError>(v.clone()).unwrap_or_else(|_| OpenError::Other(Fail::Engine(v).message())),
             other => OpenError::Other(other.message()),
         })?;
         let r: OpenResult = serde_json::from_value(v).map_err(|e| OpenError::Other(e.to_string()))?;
-        self.0.state.lock().unwrap().docs.insert(id, DocRecord { source: path, shown: shown_as, password, generation: r.info.generation });
+        self.0.state.lock().unwrap().docs.insert(id, DocRecord { source: path, shown: shown_as, password, identity, generation: r.info.generation });
         Ok((r, thumb))
     }
 
@@ -328,17 +330,24 @@ impl Engine {
     pub async fn protect(&self, doc: u32, protection: Option<pdfreader_engine::security::Protection>, target: Option<PathBuf>) -> Result<Value, String> {
         let password = protection.as_ref().and_then(|p| p.full_access_password());
         let v: Value = self.ask(Request::Protect { doc, protection, target }).await?;
-        if let Some(d) = self.0.state.lock().unwrap().docs.get_mut(&doc) {
-            if let Some(p) = v.pointer("/save/path").and_then(Value::as_str) {
-                d.source = PathBuf::from(p);
-            }
-            d.shown = None;
-            d.password = password;
-            if let Some(g) = v.pointer("/info/generation").and_then(Value::as_u64) {
-                d.generation = g as u32;
-            }
-        }
+        self.secured(doc, &v, password);
         Ok(v)
+    }
+
+    /// Protège le document par certificat ; après un plantage, une identité de Windows le rouvre.
+    pub async fn seal(&self, doc: u32, sealing: pdfreader_engine::pubsec::Sealing, target: Option<PathBuf>) -> Result<Value, String> {
+        let v: Value = self.ask(Request::Seal { doc, sealing, target }).await?;
+        self.secured(doc, &v, None);
+        Ok(v)
+    }
+
+    /// Document réécrit avec une autre protection.
+    fn secured(&self, doc: u32, v: &Value, password: Option<String>) {
+        self.rewritten(doc, v);
+        if let Some(d) = self.0.state.lock().unwrap().docs.get_mut(&doc) {
+            d.password = password;
+            d.identity = None;
+        }
     }
 
     /// Compresse le document, l'enregistre et le rouvre.
@@ -518,13 +527,13 @@ impl Engine {
                 None if rec.shown.is_some() && rec.source.exists() => (rec.source.clone(), rec.shown.clone(), "snapshot"),
                 None => (rec.shown().to_path_buf(), None, "file"),
             };
-            let req = Request::Open { doc: id, path: source.clone(), shown_as: shown.clone(), password: rec.password.clone(), generation: rec.generation + 1 };
+            let req = Request::Open { doc: id, path: source.clone(), shown_as: shown.clone(), password: rec.password.clone(), identity: rec.identity.clone(), generation: rec.generation + 1 };
             match self.call_blocking(req) {
                 Ok((v, _)) => {
                     let Ok(r) = serde_json::from_value::<OpenResult>(v) else { continue };
                     let mut s = self.0.state.lock().unwrap();
                     if let Some(d) = s.docs.get_mut(&id) {
-                        *d = DocRecord { source, shown, password: rec.password.clone(), generation: r.info.generation };
+                        *d = DocRecord { source, shown, password: rec.password.clone(), identity: rec.identity.clone(), generation: r.info.generation };
                     }
                     reopened.push(ReopenedDoc { id, info: r.info, from });
                 }

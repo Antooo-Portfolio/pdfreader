@@ -99,7 +99,7 @@ function reason(m: string): string {
   if (m.includes("signed_field")) return t("Ce champ contient une signature numérique : le modifier la rendrait non valide.");
   if (m.includes("unsupported_field")) return t("Les boutons d'action ne se règlent pas ici : ils peuvent seulement être déplacés ou supprimés.");
   if (m.includes("xfa")) return t("Ce formulaire est au format XFA : ses champs ne peuvent pas être modifiés ici.");
-  if (m.includes("encrypted")) return t("Ce document est protégé par un mot de passe : retirez d'abord la protection (Protéger), modifiez les champs, puis protégez-le de nouveau.");
+  if (m.includes("encrypted")) return t("Ce document est protégé : retirez d'abord la protection (Protéger), modifiez les champs, puis protégez-le de nouveau.");
   if (m.includes("modify_forbidden")) return t("L'auteur de ce document interdit d'en modifier le contenu.");
   if (m.includes("field_not_found")) return t("Ce champ n'a pas été retrouvé dans la page : choisissez-le de nouveau.");
   return t("Le champ n'a pas pu être modifié : {detail}", { detail: m });

@@ -21,6 +21,13 @@ function when(ms: number): string {
 type View = "list" | "grid";
 type Filter = "recent" | "starred";
 
+/** Miniature d'un fichier récent ; une icône s'il a disparu ou s'il est protégé. */
+function Thumb({ src, size }: { src: string | null; size: number }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!src || failed === src) return <FileText size={size} aria-hidden className="text-muted" />;
+  return <img src={src} alt="" className="h-full w-full object-cover object-top" onError={() => setFailed(src)} />;
+}
+
 /** S01 Accueil : fichiers récents et favoris, recherche, liste ou vignettes. */
 export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick, onCompare, onOffice, onSearchFolder }: { engine: EngineClient; isActive: boolean; refreshKey: number; onOpenPath: (path: string) => void; onPick: () => void; onCompare: () => void; onOffice: (path: string) => void; onSearchFolder: () => void }) {
   const [recents, setRecents] = useState<RecentFile[] | null>(null);
@@ -272,7 +279,7 @@ export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick, onC
             {(f) => (
               <GridListItem id={f.id} textValue={f.name} className="flex h-16 items-center gap-3 px-3">
                 <div className="grid h-12 w-9 shrink-0 place-items-center overflow-hidden rounded-[2px] bg-page shadow-raised">
-                  {f.exists ? <img src={engine.thumbUrl(f.id, f.lastOpenedAt)} alt="" className="h-full w-full object-cover object-top" /> : <FileText size={18} aria-hidden className="text-muted" />}
+                  <Thumb src={f.exists ? engine.thumbUrl(f.id, f.lastOpenedAt) : null} size={18} />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className={clsx("truncate text-base", !f.exists && "text-muted")}>{f.name}</div>
@@ -299,7 +306,7 @@ export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick, onC
             {(f) => (
               <GridListItem id={f.id} textValue={f.name} className="group flex flex-col gap-2 p-2">
                 <div className="relative grid aspect-[3/4] w-full place-items-center overflow-hidden rounded-[2px] bg-page shadow-raised">
-                  {f.exists ? <img src={engine.thumbUrl(f.id, f.lastOpenedAt)} alt="" className="h-full w-full object-cover object-top" /> : <FileText size={28} aria-hidden className="text-muted" />}
+                  <Thumb src={f.exists ? engine.thumbUrl(f.id, f.lastOpenedAt) : null} size={28} />
                   <div className="absolute top-1 right-1 rounded-pill bg-bg/90">
                     <StarButton f={f} onToggle={toggleStar} />
                   </div>

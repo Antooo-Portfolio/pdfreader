@@ -7,7 +7,7 @@ import { type Comparison, CompareView } from "./CompareView";
 import { DEFAULT_STYLES, type Tool, type ToolStyle, type ToolStyles } from "./annot";
 import { type DocActions, DocumentView, type Immersive } from "./DocumentView";
 import { runE2E, runStage } from "./e2e";
-import { type DocInfo, type EngineClient, isOfficePath, isOpenError, type RecoveryItem, type SnippetHit, type Theme, type Wanted } from "./engine";
+import { type CertSource, type DocInfo, type EngineClient, isOfficePath, isOpenError, type RecoveryItem, type SnippetHit, type Theme, type Wanted } from "./engine";
 import { type FolderSeed, FolderSearchView } from "./FolderSearchView";
 import { HomeView } from "./HomeView";
 import { OfficeDialog } from "./OfficeDialog";
@@ -16,6 +16,7 @@ import { PreferencesDialog } from "./PreferencesDialog";
 import { PrintDialog } from "./PrintDialog";
 import { PropertiesDialog } from "./PropertiesDialog";
 import { RecoveryDialog } from "./RecoveryDialog";
+import { CertificatePrompt } from "./SealSection";
 import { reducer } from "./state";
 
 
@@ -85,6 +86,8 @@ export function App({ engine }: { engine: EngineClient }) {
   const openFiles = useMemo(() => docs.map((d) => ({ path: d.info.path, name: d.info.name, dirty: d.dirty })), [docs]);
   const docActions = useRef(new Map<number, DocActions>());
   const [opening, setOpening] = useState<string | null>(null);
+  /** Document protégé par certificat à ouvrir ; `failure` : ce qui n'a pas marché avec l'identité essayée. */
+  const [sealed, setSealed] = useState<{ path: string; failure: string | null } | null>(null);
   const [password, setPassword] = useState<{ path: string; wrong: boolean; value: string } | null>(null);
   /** Enregistrement qui rendrait une signature numérique non valide, en attente d'accord. */
   const [confirmBreak, setConfirmBreak] = useState<{ id: number; asPath?: string; certified: boolean } | null>(null);
@@ -238,7 +241,7 @@ export function App({ engine }: { engine: EngineClient }) {
 
   // ------------------------------------------------------------ ouverture
   const openPath = useCallback(
-    async (path: string, pw?: string): Promise<DocInfo | null> => {
+    async (path: string, pw?: string, identity?: CertSource): Promise<DocInfo | null> => {
       const already = docsRef.current.find((d) => d.info.path.toLowerCase() === path.toLowerCase());
       if (already) {
         setActive(String(already.info.id));
@@ -246,15 +249,20 @@ export function App({ engine }: { engine: EngineClient }) {
       }
       setOpening(path.split(/[\\/]/).pop() ?? path);
       try {
-        const info = await engine.open(path, pw);
+        const info = await engine.open(path, pw, identity);
         dispatch({ type: "opened", info });
         setActive(String(info.id));
         setPassword(null);
+        setSealed(null);
         setHomeRefresh((n) => n + 1);
         return info;
       } catch (e) {
         if (isOpenError(e) && (e.kind === "password_required" || e.kind === "wrong_password")) {
           setPassword({ path, wrong: e.kind === "wrong_password", value: "" });
+        } else if (isOpenError(e) && e.kind === "certificate_required") {
+          setSealed({ path, failure: identity ? "other" : null });
+        } else if (isOpenError(e) && e.kind === "identity") {
+          setSealed({ path, failure: e.detail ?? "" });
         } else if (isOpenError(e) && e.kind === "not_found") {
           toast({ tone: "error", message: t("Ce fichier est introuvable : il a peut-être été déplacé ou supprimé.") });
         } else if (isOpenError(e) && e.detail === "engine_restarted") {
@@ -860,6 +868,16 @@ export function App({ engine }: { engine: EngineClient }) {
             setActive(String(info.id));
           }}
           onDone={() => setRecovery(null)}
+        />
+      )}
+      {sealed && (
+        <CertificatePrompt
+          key={sealed.path}
+          engine={engine}
+          name={sealed.path.split(/[\\/]/).pop() ?? ""}
+          failure={sealed.failure}
+          onOpen={(identity) => openPath(sealed.path, undefined, identity)}
+          onClose={() => setSealed(null)}
         />
       )}
       {password && (

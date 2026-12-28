@@ -16,7 +16,7 @@ const SESSION = `${Date.now().toString(36)}${Math.random().toString(36).slice(2,
 /** Implémentation du moteur par les commandes Tauri (Rust + PDFium). */
 export const tauriEngine: EngineClient = {
   launchFiles: () => invoke<string[]>("get_launch_files"),
-  open: (path, password) => invoke<DocInfo>("doc_open", { path, password: password ?? null }),
+  open: (path, password, identity) => invoke<DocInfo>("doc_open", { path, password: password ?? null, identity: identity ?? null }),
   textLayer: (doc, page) => invoke<TextWord[][]>("doc_text_layer", { doc, page }),
   reading: (doc, page) => invoke<Reading | null>("doc_reading", { doc, page }),
   annotations: (doc, page) => invoke<AnnotResult>("doc_annotations", { doc, page }),
@@ -83,6 +83,13 @@ export const tauriEngine: EngineClient = {
   signedVersionPath: (doc, end, stem) => invoke<string>("signed_version", { doc, end, stem }),
   certificates: () => invoke("certificates", { op: { kind: "list" } }),
   checkCertificate: (source) => invoke("certificates", { op: { kind: "check", source } }),
+  describeCertificate: (path) => invoke("certificates", { op: { kind: "describe", recipient: { kind: "file", path } } }),
+  savePublicCertificate: (source, path) => invoke("certificates", { op: { kind: "savePublic", source, path } }),
+  async pickRecipients() {
+    const r = await open({ multiple: true, directory: false, filters: [{ name: t("Certificats"), extensions: ["cer", "crt", "pem", "der"] }] });
+    return r === null ? [] : Array.isArray(r) ? r : [r];
+  },
+  pickCertificateCopy: (defaultPath) => save({ defaultPath, filters: [{ name: t("Certificat"), extensions: ["cer"] }] }),
   createCertificate: (identity) => invoke("certificates", { op: { kind: "create", new: identity } }),
   certSign: (doc, req, drawn, textImage, path) => invoke("doc_sign", { doc, req, drawn, textImage, path }),
   async pickCertificate() {
@@ -118,6 +125,7 @@ export const tauriEngine: EngineClient = {
   audit: (doc) => invoke("doc_audit", { doc }),
   compress: (doc, options, path) => invoke("doc_compress", { doc, options, path }),
   protect: (doc, protection, path) => invoke<{ info: DocInfo; save: SaveResult }>("doc_protect", { doc, protection, path }),
+  seal: (doc, sealing, path) => invoke<{ info: DocInfo; save: SaveResult }>("doc_seal", { doc, sealing, path }),
   exportImage: (doc, page, options, path, unique) => invoke("doc_export_image", { doc, page, options, path, unique }),
   pageEdges: (doc, page) => invoke<[number, number, number, number] | null>("doc_page_edges", { doc, page }),
   pages: (doc, op) => invoke<PagesResult>("doc_pages", { doc, op }),
@@ -192,7 +200,7 @@ export const tauriEngine: EngineClient = {
   recoverySnapshot: (doc, path, fingerprint) => invoke("recovery_snapshot", { doc, path, fingerprint }),
   recoveryClear: (path) => invoke("recovery_clear", { path }),
   recoveryList: () => invoke<RecoveryItem[]>("recovery_list"),
-  recoveryRestore: (id, password) => invoke<DocInfo>("recovery_restore", { id, password: password ?? null }),
+  recoveryRestore: (id, password, identity) => invoke<DocInfo>("recovery_restore", { id, password: password ?? null, identity: identity ?? null }),
   recoveryDiscard: (id) => invoke("recovery_discard", { id }),
   resetPreferences: () => invoke("pref_reset"),
   legalDocument: (name) => invoke<string>("legal_document", { name }),

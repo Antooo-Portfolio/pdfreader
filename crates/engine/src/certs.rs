@@ -264,6 +264,147 @@ fn chain_of(cert: &Cert, extra: &Store) -> Vec<Cert> {
     out
 }
 
+/* ------------------------------------------------------------------ enveloppes */
+
+/// Personne qui pourra ouvrir un document : son certificat, sans sa clé.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Recipient {
+    /// Identité de l'utilisateur, dans Windows.
+    Store { id: String },
+    /// Fichier .cer, .crt ou .pem.
+    File { path: PathBuf },
+}
+
+/// Certificat d'un fichier, en DER ou en texte (PEM). Erreur : « bad_certificate ».
+fn read_certificate(path: &Path) -> Result<Cert> {
+    if std::fs::metadata(path).context("bad_certificate")?.len() > 1_000_000 {
+        bail!("bad_certificate");
+    }
+    let bytes = std::fs::read(path).context("bad_certificate")?;
+    let der = if bytes.first() == Some(&0x30) {
+        bytes
+    } else {
+        // Texte, avec ou sans ses lignes « BEGIN CERTIFICATE ».
+        let text: Vec<u16> = String::from_utf8_lossy(&bytes).encode_utf16().collect();
+        let mut n = 0u32;
+        unsafe { CryptStringToBinaryW(&text, CRYPT_STRING_BASE64_ANY, None, &mut n, None, None) }.context("bad_certificate")?;
+        let mut out = vec![0u8; n as usize];
+        unsafe { CryptStringToBinaryW(&text, CRYPT_STRING_BASE64_ANY, Some(out.as_mut_ptr()), &mut n, None, None) }.context("bad_certificate")?;
+        out.truncate(n as usize);
+        out
+    };
+    let c = unsafe { CertCreateCertificateContext(X509_ASN_ENCODING, &der) };
+    if c.is_null() {
+        bail!("bad_certificate");
+    }
+    Ok(Cert(c))
+}
+
+/// Peut-on chiffrer pour ce certificat ? Clé RSA seulement : les autres ne s'ouvrent pas dans tous les lecteurs. Un
+/// certificat délivré pour signer seulement est refusé (la carte qui porte sa clé ne saurait pas ouvrir le document) ;
+/// auto-signé, il est accepté : les identités créées par PDFReader jusqu'à la 0.25 ne disaient que « signature ».
+fn receives(c: &Cert) -> Option<&'static str> {
+    let i = c.info();
+    let oid = i.SubjectPublicKeyInfo.Algorithm.pszObjId;
+    if oid.is_null() || unsafe { std::ffi::CStr::from_ptr(oid.0 as *const std::ffi::c_char) }.to_bytes() != b"1.2.840.113549.1.1.1" {
+        return Some("usage");
+    }
+    let mut usage = [0u8; 1];
+    let limited = unsafe { CertGetIntendedKeyUsage(X509_ASN_ENCODING, i, &mut usage) }.is_ok();
+    let who = c.identity();
+    match who.problem {
+        Some(p @ ("expired" | "not_yet")) => Some(p),
+        _ if limited && !who.self_signed && u32::from(usage[0]) & CERT_KEY_ENCIPHERMENT_KEY_USAGE == 0 => Some("usage"),
+        _ => None,
+    }
+}
+
+fn recipient(r: &Recipient) -> Result<Cert> {
+    match r {
+        Recipient::Store { id } => certs_in(&my_store()?).into_iter().find(|c| c.identity().id == *id).context("not_found"),
+        Recipient::File { path } => read_certificate(path),
+    }
+}
+
+/// Certificat d'un destinataire, et pourquoi il ne peut pas recevoir de document (« expired », « not_yet », « usage »).
+pub fn describe(r: &Recipient) -> Result<Identity> {
+    let c = recipient(r)?;
+    Ok(Identity { problem: receives(&c), ..c.identity() })
+}
+
+/// Ferme une enveloppe que seules ces personnes ouvriront.
+pub(crate) fn wrap(people: &[&Recipient], content: &[u8]) -> Result<Vec<u8>> {
+    let list = people.iter().map(|r| recipient(r)).collect::<Result<Vec<_>>>()?;
+    if let Some(p) = list.iter().find_map(receives) {
+        bail!("cannot_receive: {p}");
+    }
+    let to: Vec<*const CERT_CONTEXT> = list.iter().map(|c| c.0).collect();
+    let para = CRYPT_ENCRYPT_MESSAGE_PARA {
+        cbSize: size_of::<CRYPT_ENCRYPT_MESSAGE_PARA>() as u32,
+        dwMsgEncodingType: ENCODING.0,
+        ContentEncryptionAlgorithm: CRYPT_ALGORITHM_IDENTIFIER { pszObjId: PSTR(szOID_NIST_AES256_CBC.0 as *mut u8), ..Default::default() },
+        ..Default::default()
+    };
+    let mut n = 0u32;
+    unsafe { CryptEncryptMessage(&para, &to, Some(content), None, &mut n) }.context("enveloppe")?;
+    let mut out = vec![0u8; n as usize];
+    unsafe { CryptEncryptMessage(&para, &to, Some(content), Some(out.as_mut_ptr()), &mut n) }.context("enveloppe")?;
+    out.truncate(n as usize);
+    Ok(out)
+}
+
+/// Ouvre une enveloppe avec l'identité donnée, ou celles de Windows ; `None` : elle n'est destinée à aucune.
+/// Erreurs : « cancelled », « no_key », celles de [`open`].
+pub(crate) fn unwrap(envelope: &[u8], identity: Option<&Source>) -> Result<Option<Vec<u8>>> {
+    let held;
+    let mine;
+    let store = match identity {
+        Some(s) => {
+            held = open(s)?;
+            held._store.0
+        }
+        None => {
+            mine = my_store()?;
+            mine.0
+        }
+    };
+    let mut stores = [store];
+    let para = CRYPT_DECRYPT_MESSAGE_PARA { cbSize: size_of::<CRYPT_DECRYPT_MESSAGE_PARA>() as u32, dwMsgAndCertEncodingType: ENCODING.0, cCertStore: 1, rghCertStore: stores.as_mut_ptr() };
+    // Le contenu est plus court que l'enveloppe : un seul appel, une carte à puce ne demande son code qu'une fois.
+    let mut out = vec![0u8; envelope.len()];
+    let mut n = out.len() as u32;
+    match unsafe { CryptDecryptMessage(&para, envelope, Some(out.as_mut_ptr()), Some(&mut n), None) } {
+        Ok(()) => {
+            out.truncate(n as usize);
+            Ok(Some(out))
+        }
+        Err(e) => match code(&e) {
+            // CRYPT_E_NO_DECRYPT_CERT, CRYPT_E_RECIPIENT_NOT_FOUND
+            0x8009_200C | 0x8009_100B => Ok(None),
+            0x8010_006E | 0x8007_04C7 | 0x8009_0036 => bail!("cancelled"),
+            0x8009_000D | 0x8009_0016 | 0x8009_200B | 0x8010_000C | 0x8010_0069 => bail!("no_key"),
+            _ => bail!("enveloppe illisible : {e}"),
+        },
+    }
+}
+
+/// Enregistre le certificat d'une identité, sans sa clé : à donner à ceux qui veulent chiffrer pour elle.
+pub fn save_public(source: &Source, path: &Path) -> Result<()> {
+    let s = open(source)?;
+    crate::atomic_write(path, |f| {
+        use std::io::Write;
+        Ok(f.write_all(s.cert.der())?)
+    })
+}
+
+/// SHA-1, encore demandé par les documents protégés avant l'AES-256.
+pub(crate) fn sha1(data: &[u8]) -> Vec<u8> {
+    let mut out = [0u8; 20];
+    let _ = unsafe { BCryptHash(BCRYPT_SHA1_ALG_HANDLE, None, data, &mut out) };
+    out.to_vec()
+}
+
 /// Objet DER : étiquette, longueur, contenu.
 fn der(tag: u8, body: &[u8]) -> Vec<u8> {
     let n = body.len();
@@ -397,8 +538,8 @@ pub fn create(new: &NewIdentity) -> Result<Identity> {
     }
     key.1 = keep;
 
-    // Usage : signature et non-répudiation ; ce n'est pas une autorité.
-    let (mut usage, mut basic) = ([0x03u8, 0x02, 0x06, 0xC0], [0x30u8, 0x00]);
+    // Usage : signature, non-répudiation et chiffrement (recevoir des documents protégés) ; ce n'est pas une autorité.
+    let (mut usage, mut basic) = ([0x03u8, 0x02, 0x04, 0xF0], [0x30u8, 0x00]);
     let ext = |oid: *const u8, critical: bool, v: &mut [u8]| CERT_EXTENSION { pszObjId: PSTR(oid as *mut u8), fCritical: BOOL::from(critical), Value: CRYPT_INTEGER_BLOB { cbData: v.len() as u32, pbData: v.as_mut_ptr() } };
     let mut list = [ext(szOID_KEY_USAGE.0, true, &mut usage), ext(c"2.5.29.19".as_ptr() as *const u8, true, &mut basic)];
     let extensions = CERT_EXTENSIONS { cExtension: list.len() as u32, rgExtension: list.as_mut_ptr() };

@@ -46,8 +46,8 @@ fn get_launch_files() -> Vec<String> {
 }
 
 #[tauri::command]
-async fn doc_open(path: String, password: Option<String>, engine: State<'_, Engine>, db: State<'_, db::Db>) -> Result<DocInfo, OpenError> {
-    let (mut r, thumbnail) = engine.open(PathBuf::from(&path), None, password).await?;
+async fn doc_open(path: String, password: Option<String>, identity: Option<pdfreader_engine::certs::Source>, engine: State<'_, Engine>, db: State<'_, db::Db>) -> Result<DocInfo, OpenError> {
+    let (mut r, thumbnail) = engine.open(PathBuf::from(&path), None, password, identity).await?;
     let _ = db.touch(&r.info.fingerprint, &r.info.path, &r.info.name, r.size, r.info.page_count, &thumbnail);
     r.info.view_state = db.view_state(&r.info.fingerprint);
     Ok(r.info)
@@ -427,7 +427,7 @@ fn recovery_list(db: State<'_, db::Db>) -> Result<Vec<RecoveryItem>, String> {
 /// Rouvre une copie de récupération à la place du document d'origine : Ctrl+S l'enregistrera
 /// sous le chemin d'origine.
 #[tauri::command]
-async fn recovery_restore(id: String, password: Option<String>, engine: State<'_, Engine>, db: State<'_, db::Db>) -> Result<DocInfo, OpenError> {
+async fn recovery_restore(id: String, password: Option<String>, identity: Option<pdfreader_engine::certs::Source>, engine: State<'_, Engine>, db: State<'_, db::Db>) -> Result<DocInfo, OpenError> {
     let (original, snapshot) = db
         .snapshots()
         .map_err(|e| OpenError::Other(e.to_string()))?
@@ -435,7 +435,7 @@ async fn recovery_restore(id: String, password: Option<String>, engine: State<'_
         .find(|s| s.0 == id)
         .map(|s| (s.1, s.2))
         .ok_or(OpenError::NotFound)?;
-    let (mut r, _) = engine.open(PathBuf::from(&snapshot), Some(PathBuf::from(&original)), password).await?;
+    let (mut r, _) = engine.open(PathBuf::from(&snapshot), Some(PathBuf::from(&original)), password, identity).await?;
     r.info.view_state = db.view_state(&r.info.fingerprint);
     Ok(r.info)
 }
@@ -669,7 +669,7 @@ fn view_state_set(fingerprint: String, state: ViewStateIn, db: State<'_, db::Db>
         _ => "continuous",
     };
     let rotation = if [0, 90, 180, 270].contains(&state.rotation) { state.rotation } else { 0 };
-    let panel = state.panel.as_deref().filter(|p| ["thumbnails", "bookmarks", "comments", "attachments", "signatures", "layers"].contains(p));
+    let panel = state.panel.as_deref().filter(|p| ["thumbnails", "bookmarks", "comments", "attachments", "signatures", "layers", "articles"].contains(p));
     let zoom = state.zoom.map(|z| z.clamp(0.08, 64.0));
     db.set_view_state(&fingerprint, state.page, zoom_mode, zoom, layout, state.cover, rotation, panel).map_err(|e| e.to_string())
 }
@@ -806,9 +806,28 @@ async fn doc_protect(doc: u32, protection: Option<pdfreader_engine::security::Pr
     let in_place = target.is_none();
     let v = engine.protect(doc, protection, target).await?;
     if in_place {
-        let s = |k: &str| v.pointer(k).and_then(Value::as_str).unwrap_or_default().to_string();
-        let bytes = v.pointer("/save/bytes").and_then(Value::as_u64).unwrap_or(0);
-        let _ = db.rekey(&s("/save/oldFingerprint"), &s("/save/fingerprint"), bytes, None);
+        follow_file(&db, &v);
+    }
+    Ok(v)
+}
+
+/// Récents et état de vue suivent le fichier réécrit sur place.
+fn follow_file(db: &db::Db, v: &Value) {
+    let s = |k: &str| v.pointer(k).and_then(Value::as_str).unwrap_or_default().to_string();
+    let bytes = v.pointer("/save/bytes").and_then(Value::as_u64).unwrap_or(0);
+    // Protégé : la miniature déjà mémorisée est effacée.
+    let encrypted = v.pointer("/info/encrypted").and_then(Value::as_bool).unwrap_or(false);
+    let _ = db.rekey(&s("/save/oldFingerprint"), &s("/save/fingerprint"), bytes, encrypted.then_some(&[]));
+}
+
+/// Protège par certificat : seules les personnes choisies ouvriront le document.
+#[tauri::command]
+async fn doc_seal(doc: u32, sealing: pdfreader_engine::pubsec::Sealing, path: Option<String>, engine: State<'_, Engine>, db: State<'_, db::Db>) -> Result<Value, String> {
+    let target = path.as_deref().map(pdf_target).transpose()?;
+    let in_place = target.is_none();
+    let v = engine.seal(doc, sealing, target).await?;
+    if in_place {
+        follow_file(&db, &v);
     }
     Ok(v)
 }
@@ -820,6 +839,11 @@ async fn certificates(op: CertOp, engine: State<'_, Engine>) -> Result<Value, St
         && new.file.as_ref().is_some_and(|(p, _)| !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pfx") || e.eq_ignore_ascii_case("p12")))
     {
         return Err("fichier .pfx attendu".into());
+    }
+    if let CertOp::SavePublic { path, .. } = &op
+        && !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("cer"))
+    {
+        return Err("fichier .cer attendu".into());
     }
     engine.ask(Request::Certs { op }).await
 }
@@ -1548,6 +1572,7 @@ fn main() {
             e2e_clipboard,
             doc_export_image,
             doc_protect,
+            doc_seal,
             doc_sign,
             certificates,
             doc_signatures,

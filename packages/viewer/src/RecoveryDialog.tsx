@@ -2,7 +2,8 @@
 import { t, Button, Dialog, TextField, locale } from "@pdfreader/ui";
 import { FileWarning } from "lucide-react";
 import { useState } from "react";
-import { type DocInfo, type EngineClient, isOpenError, type RecoveryItem } from "./engine";
+import { type CertSource, type DocInfo, type EngineClient, isOpenError, type RecoveryItem } from "./engine";
+import { CertificatePrompt } from "./SealSection";
 
 export function RecoveryDialog({
   engine,
@@ -26,17 +27,23 @@ export function RecoveryDialog({
     if (next.length === 0) onDone();
   };
 
-  const restore = async (it: RecoveryItem, password?: string) => {
+  /** Protégé par certificat : identité d'un fichier à demander. */
+  const [sealed, setSealed] = useState<{ item: RecoveryItem; failure: string | null } | null>(null);
+
+  const restore = async (it: RecoveryItem, password?: string, identity?: CertSource) => {
     setBusy(it.id);
     setError(null);
     try {
-      const info = await engine.recoveryRestore(it.id, password);
+      const info = await engine.recoveryRestore(it.id, password, identity);
+      setSealed(null);
       setNeedPassword(null);
       onRestored(info);
       finish(it.id);
     } catch (e) {
       if (isOpenError(e) && (e.kind === "password_required" || e.kind === "wrong_password")) {
         setNeedPassword({ id: it.id, value: "", wrong: e.kind === "wrong_password" });
+      } else if (isOpenError(e) && (e.kind === "certificate_required" || e.kind === "identity")) {
+        setSealed({ item: it, failure: e.kind === "identity" ? (e.detail ?? "") : identity ? "other" : null });
       } else {
         setError(t("« {name} » n'a pas pu être récupéré ({detail}).", { name: it.name, detail: isOpenError(e) ? (e.detail ?? e.kind) : String(e) }));
       }
@@ -80,6 +87,16 @@ export function RecoveryDialog({
       )}
     >
       <div className="flex flex-col gap-3">
+        {sealed && (
+          <CertificatePrompt
+            key={sealed.item.id}
+            engine={engine}
+            name={sealed.item.name}
+            failure={sealed.failure}
+            onOpen={(identity) => restore(sealed.item, undefined, identity)}
+            onClose={() => setSealed(null)}
+          />
+        )}
         <p className="text-base">{t("PDFReader s'est fermé sans que ces documents soient enregistrés. Vos dernières modifications ont été gardées :")}</p>
         <ul className="flex flex-col gap-2" aria-label={t("Documents à récupérer")}>
           {left.map((it) => (

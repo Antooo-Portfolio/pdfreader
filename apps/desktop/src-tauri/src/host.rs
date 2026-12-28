@@ -35,6 +35,8 @@ struct Entry {
     doc: PdfDocument<'static>,
     path: PathBuf,
     password: Option<String>,
+    /// Protection par certificat ; `password` est alors celui de la copie de travail.
+    seal: Option<eng::pubsec::Seal>,
     mtime: Option<SystemTime>,
     generation: u32,
     fingerprint: String,
@@ -235,7 +237,11 @@ pub fn main(lib_dir: PathBuf) {
             }
             Request::Snapshot { doc, target } => {
                 let r = get(&docs, doc).and_then(|e| {
-                    eng::save(&e.doc, &target, true).map_err(|e| e.to_string())?;
+                    match &e.seal {
+                        None => eng::save(&e.doc, &target, true),
+                        Some(seal) => e.doc.save_to_bytes().map_err(|e| anyhow::anyhow!("{e:?}")).and_then(|b| seal.close(&b)).and_then(|b| write_bytes(&target, &b)),
+                    }
+                    .map_err(|e| e.to_string())?;
                     if let Some(items) = &e.outline {
                         let _ = eng::outline::write(&target, items, &frames(&e.doc));
                     }
@@ -249,26 +255,27 @@ pub fn main(lib_dir: PathBuf) {
             Request::Reload { doc } => {
                 let r = (|| {
                     let e = get(&docs, doc)?;
-                    let (path, password, generation) = (e.path.clone(), e.password.clone(), e.generation + 1);
-                    let fresh = eng::open_typed(pdfium, &path, password.as_deref()).map_err(|e| e.to_string())?;
+                    let (path, generation) = (e.path.clone(), e.generation + 1);
+                    let (fresh, password, seal) = load(pdfium, &path, e.password.as_deref(), None, e.seal.as_ref()).map_err(|e| e.to_string())?;
                     let fingerprint = eng::fingerprint(&path).map_err(|e| e.to_string())?;
-                    let entry = Entry { doc: fresh, mtime: eng::file_mtime(&path), path, password, generation, fingerprint, outline: None, form_scripts: None, barcodes: None, undo: Vec::new(), redo: Vec::new(), full_save: false, scrub: false, fonts: Default::default(), scans: Default::default(), edited: false, layers: Default::default() };
+                    let entry = Entry { doc: fresh, mtime: eng::file_mtime(&path), path, password, seal, generation, fingerprint, outline: None, form_scripts: None, barcodes: None, undo: Vec::new(), redo: Vec::new(), full_save: false, scrub: false, fonts: Default::default(), scans: Default::default(), edited: false, layers: Default::default() };
                     let info = info_of(doc, &entry);
                     docs.insert(doc, entry);
                     Ok(info)
                 })();
                 out.reply(id, r);
             }
-            Request::Open { doc: doc_id, path, shown_as, password, generation } => {
+            Request::Open { doc: doc_id, path, shown_as, password, identity, generation } => {
                 let result = (|| -> Result<(OpenResult, Vec<u8>), eng::OpenError> {
-                    let doc = eng::open_typed(pdfium, &path, password.as_deref())?;
-                    let thumbnail = eng::thumbnail_png(&doc, 160).unwrap_or_default();
+                    let (doc, password, seal) = load(pdfium, &path, password.as_deref(), identity.as_ref(), None)?;
+                    // Pas de miniature lisible dans les récents pour un document qu'il faut déverrouiller.
+                    let thumbnail = if password.is_some() { Vec::new() } else { eng::thumbnail_png(&doc, 160).unwrap_or_default() };
                     let edited = shown_as.is_some();
                     let shown = shown_as.unwrap_or_else(|| path.clone());
                     // Copie de récupération : empreinte du fichier d'origine s'il existe encore.
                     let fingerprint = eng::fingerprint(&shown).or_else(|_| eng::fingerprint(&path)).map_err(|e| eng::OpenError::Other(e.to_string()))?;
                     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-                    let entry = Entry { doc, mtime: eng::file_mtime(&shown), path: shown, password: password.clone(), generation: generation.max(1), fingerprint, outline: None, form_scripts: None, barcodes: None, undo: Vec::new(), redo: Vec::new(), full_save: false, scrub: false, fonts: Default::default(), scans: Default::default(), edited, layers: Default::default() };
+                    let entry = Entry { doc, mtime: eng::file_mtime(&shown), path: shown, password, seal, generation: generation.max(1), fingerprint, outline: None, form_scripts: None, barcodes: None, undo: Vec::new(), redo: Vec::new(), full_save: false, scrub: false, fonts: Default::default(), scans: Default::default(), edited, layers: Default::default() };
                     let info = info_of(doc_id, &entry);
                     docs.insert(doc_id, entry);
                     Ok((OpenResult { info, size }, thumbnail))
@@ -350,6 +357,8 @@ pub fn main(lib_dir: PathBuf) {
                     CertOp::List => eng::certs::list().and_then(|l| Ok(serde_json::to_value(l)?)),
                     CertOp::Check { source } => eng::certs::open(&source).and_then(|s| Ok(serde_json::to_value(s.identity())?)),
                     CertOp::Create { new } => eng::certs::create(&new).and_then(|i| Ok(serde_json::to_value(i)?)),
+                    CertOp::Describe { recipient } => eng::certs::describe(&recipient).and_then(|i| Ok(serde_json::to_value(i)?)),
+                    CertOp::SavePublic { source, path } => eng::certs::save_public(&source, &path).map(|()| Value::Null),
                 };
                 out.reply(id, r.map_err(|e| e.to_string()));
             }
@@ -427,6 +436,9 @@ pub fn main(lib_dir: PathBuf) {
             }
             Request::Protect { doc, protection, target } => {
                 out.reply(id, protect_doc(pdfium, &mut docs, doc, protection, target));
+            }
+            Request::Seal { doc, sealing, target } => {
+                out.reply(id, seal_doc(pdfium, &mut docs, doc, &sealing, target));
             }
             Request::ExportImage { doc, page, options, target, unique } => {
                 let r = docs.get_mut(&doc).ok_or("document fermé".to_string()).and_then(|e| {
@@ -584,6 +596,7 @@ fn info_of(id: u32, e: &Entry) -> DocInfo {
         pages,
         labels: eng::labels::shown(doc),
         encrypted: e.password.is_some(),
+        sealed: e.seal.is_some(),
         has_form: doc.form().is_some(),
         is_xfa: doc.form().map(|f| matches!(f.form_type(), PdfFormType::XfaFull | PdfFormType::XfaForeground)).unwrap_or(false),
         signature_count: signature_count(doc),
@@ -770,15 +783,15 @@ fn save(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, target
         return Err("file_changed".into());
     }
     // Fichier réécrit : ses signatures numériques ne seraient plus valides.
-    if e.full_save && !force && signature_count(&e.doc) > 0 {
+    if (e.full_save || e.seal.is_some()) && !force && signature_count(&e.doc) > 0 {
         return Err("breaks_signature".into());
     }
-    if !e.full_save && !force && breaks_certification(e) {
+    if !e.full_save && e.seal.is_none() && !force && breaks_certification(e) {
         return Err("breaks_certification".into());
     }
     // Sur place : incrémental (préserve les signatures). Ailleurs : incrémental aussi, le fichier
     // d'origine est recopié en tête puis la mise à jour ajoutée.
-    let how = eng::Saving { incremental: !e.full_save, scrub: e.scrub, password: e.password.as_deref(), replies_from: replies_from(e, !e.full_save) };
+    let how = eng::Saving { incremental: !e.full_save, scrub: e.scrub, password: e.password.as_deref(), replies_from: replies_from(e, !e.full_save), seal: e.seal.as_ref() };
     let written = eng::save_as(pdfium, &e.doc, &target, &how);
     written.map_err(|err| {
         if err.to_string().contains("os error 32") || err.to_string().contains("os error 5") {
@@ -793,14 +806,13 @@ fn save(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, target
             if m.contains("encrypted") || m.contains("file_too_big") { m } else { format!("bookmarks_failed: {m}") }
         })?;
     }
-    let password = e.password.clone();
     let generation = e.generation + 1;
     let old_fingerprint = e.fingerprint.clone();
     let layers = e.layers.carried();
-    let doc = eng::open_typed(pdfium, &target, password.as_deref()).map_err(|e| e.to_string())?;
+    let (doc, password, seal) = load(pdfium, &target, e.password.as_deref(), None, e.seal.as_ref()).map_err(|e| e.to_string())?;
     let bytes = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
     let fingerprint = eng::fingerprint(&target).map_err(|e| e.to_string())?;
-    let entry = Entry { doc, path: target.clone(), password, mtime: eng::file_mtime(&target), generation, fingerprint: fingerprint.clone(), outline: None, form_scripts: None, barcodes: None, undo: Vec::new(), redo: Vec::new(), full_save: false, scrub: false, fonts: Default::default(), scans: Default::default(), edited: false, layers };
+    let entry = Entry { doc, path: target.clone(), password, seal, mtime: eng::file_mtime(&target), generation, fingerprint: fingerprint.clone(), outline: None, form_scripts: None, barcodes: None, undo: Vec::new(), redo: Vec::new(), full_save: false, scrub: false, fonts: Default::default(), scans: Default::default(), edited: false, layers };
     docs.insert(id, entry);
     Ok(SaveResult { path: target.display().to_string(), bytes, generation, fingerprint, old_fingerprint })
 }
@@ -1531,7 +1543,8 @@ fn restore(pdfium: &'static Pdfium, e: &mut Entry, s: PageState) -> Result<(), S
 
 /// Autre PDF dont on prend des pages.
 fn open_source(pdfium: &'static Pdfium, path: &Path, password: Option<&str>) -> Result<PdfDocument<'static>, String> {
-    let src = eng::open_typed(pdfium, path, password).map_err(|err| match err {
+    let (src, ..) = load(pdfium, path, password, None, None).map_err(|err| match err {
+        eng::OpenError::CertificateRequired | eng::OpenError::Identity(_) => "source_sealed".to_string(),
         eng::OpenError::PasswordRequired | eng::OpenError::WrongPassword => "source_password".to_string(),
         other => format!("source_unreadable: {other}"),
     })?;
@@ -1682,11 +1695,46 @@ fn protect_doc(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32,
         return Err("not_protected".into());
     }
     let password = protection.as_ref().and_then(|p| p.full_access_password());
-    let (info, save) = rewrite_doc(pdfium, docs, id, target, password, |plain| match &protection {
+    let (info, save) = rewrite_doc(pdfium, docs, id, target, password, None, |plain| match &protection {
         Some(p) => security::protect(&plain, p).map_err(|e| e.to_string()),
         None => Ok(plain),
     })?;
     Ok(ProtectResult { info, save })
+}
+
+fn seal_doc(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, sealing: &eng::pubsec::Sealing, target: Option<PathBuf>) -> Result<ProtectResult, String> {
+    if !eng::security::full_rights(&get(docs, id)?.doc) {
+        return Err("owner_required".into());
+    }
+    let seal = eng::pubsec::Seal::new(sealing).map_err(|e| e.to_string())?;
+    let (info, save) = rewrite_doc(pdfium, docs, id, target, None, Some(&seal), |plain| seal.close(&plain).map_err(|e| e.to_string()))?;
+    Ok(ProtectResult { info, save })
+}
+
+/// Ouvre un fichier ; protégé par certificat, sa copie de travail, le mot de passe de celle-ci et la protection à
+/// remettre. `identity` : celle d'un fichier, sinon celles de Windows.
+fn load(pdfium: &'static Pdfium, path: &Path, password: Option<&str>, identity: Option<&eng::certs::Source>, known: Option<&eng::pubsec::Seal>) -> Result<(PdfDocument<'static>, Option<String>, Option<eng::pubsec::Seal>), eng::OpenError> {
+    use eng::OpenError as E;
+    let sealed = match eng::open_typed(pdfium, path, password.filter(|_| known.is_none())) {
+        Ok(doc) => return Ok((doc, password.filter(|_| known.is_none()).map(str::to_string), None)),
+        Err(e @ E::CertificateRequired) => e,
+        Err(e) => return Err(e),
+    };
+    let bytes = std::fs::read(path).map_err(|e| E::Other(e.to_string()))?;
+    let (work, seal) = eng::pubsec::open(bytes, identity, known).map_err(|e| match e.to_string() {
+        m if m == "certificate_required" => sealed,
+        m if ["wrong_password", "bad_file", "no_key", "not_found", "cancelled"].iter().any(|k| m.contains(k)) => E::Identity(m),
+        _ => E::Other(format!("{e:#}")),
+    })?;
+    let doc = pdfium.load_pdf_from_byte_vec(work, Some(&seal.password.clone())).map_err(|e| E::Corrupted(format!("{e:?}")))?;
+    Ok((doc, Some(seal.password.clone()), Some(seal)))
+}
+
+fn write_bytes(target: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    eng::atomic_write(target, |f| {
+        use std::io::Write;
+        Ok(f.write_all(bytes)?)
+    })
 }
 
 /// Nom et contenu d'un fichier joint.
@@ -1732,7 +1780,7 @@ fn compress_doc(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32
     let before = std::fs::metadata(&e.path).map(|m| m.len()).unwrap_or(0);
     let longest = e.doc.pages().iter().map(|p| p.width().value.max(p.height().value)).fold(0.0f32, f32::max);
     let mut report = eng::compress::CompressReport::default();
-    let (info, save) = rewrite_doc(pdfium, docs, id, target, None, |plain| {
+    let (info, save) = rewrite_doc(pdfium, docs, id, target, None, None, |plain| {
         let (out, r) = eng::compress::compress(&plain, &options, longest).map_err(|e| e.to_string())?;
         // Rien à gagner (déjà compact) : on n'écrit rien, sauf si un retrait ou le gris a été demandé pour lui-même.
         let asked = options.tags || options.attachments || (options.gray && r.images_recompressed > 0);
@@ -1763,7 +1811,7 @@ fn clean_doc(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, o
         return Err("modify_forbidden".into());
     }
     let mut report = eng::clean::CleanReport::default();
-    let (info, save) = rewrite_doc(pdfium, docs, id, target, None, |plain| {
+    let (info, save) = rewrite_doc(pdfium, docs, id, target, None, None, |plain| {
         let mut plain = plain;
         let (mut hidden, mut layers) = (0, 0);
         if options.hidden_layers {
@@ -1789,6 +1837,7 @@ fn rewrite_doc(
     id: u32,
     target: Option<PathBuf>,
     password: Option<String>,
+    seal: Option<&eng::pubsec::Seal>,
     transform: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, String>,
 ) -> Result<(DocInfo, SaveResult), String> {
     let e = get(docs, id)?;
@@ -1799,7 +1848,7 @@ fn rewrite_doc(
     }
     let plain = with_pending(e, eng::security::plain_bytes(&e.doc).map_err(|e| e.to_string())?, false)?;
     let bytes = transform(plain)?;
-    write_and_reopen(pdfium, docs, id, target, password, &bytes)
+    write_and_reopen(pdfium, docs, id, target, password, seal, &bytes)
 }
 
 /// D'où chercher des réponses à relier : dans un document signé et complété, seulement parmi ce qui vient d'être ajouté.
@@ -1822,21 +1871,17 @@ fn with_pending(e: &Entry, plain: Vec<u8>, incremental: bool) -> Result<Vec<u8>,
 }
 
 /// Écrit `bytes` dans `target`, puis rouvre le document depuis ce fichier.
-fn write_and_reopen(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, target: PathBuf, password: Option<String>, bytes: &[u8]) -> Result<(DocInfo, SaveResult), String> {
+fn write_and_reopen(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, target: PathBuf, password: Option<String>, seal: Option<&eng::pubsec::Seal>, bytes: &[u8]) -> Result<(DocInfo, SaveResult), String> {
     let e = get(docs, id)?;
-    eng::atomic_write(&target, |f| {
-        use std::io::Write;
-        f.write_all(bytes)?;
-        Ok(())
-    })
-    .map_err(|err| if err.to_string().contains("os error 32") || err.to_string().contains("os error 5") { "file_locked".to_string() } else { err.to_string() })?;
+    write_bytes(&target, bytes).map_err(|err| if err.to_string().contains("os error 32") || err.to_string().contains("os error 5") { "file_locked".to_string() } else { err.to_string() })?;
     let (generation, old_fingerprint, layers) = (e.generation + 1, e.fingerprint.clone(), e.layers.carried());
-    let doc = eng::open_typed(pdfium, &target, password.as_deref()).map_err(|e| e.to_string())?;
+    let (doc, password, seal) = load(pdfium, &target, password.as_deref(), None, seal).map_err(|e| e.to_string())?;
     let fingerprint = eng::fingerprint(&target).map_err(|e| e.to_string())?;
     let entry = Entry {
         doc,
         path: target.clone(),
         password,
+        seal,
         mtime: eng::file_mtime(&target),
         generation,
         fingerprint: fingerprint.clone(),
@@ -1872,6 +1917,9 @@ fn saved_file(docs: &HashMap<u32, Entry>, id: u32) -> Result<(&Entry, Vec<u8>), 
 /// Ce que valent les signatures du fichier enregistré (les modifications en cours n'y sont pas).
 fn signatures(pdfium: &'static Pdfium, docs: &HashMap<u32, Entry>, id: u32) -> Result<Vec<eng::signatures::Report>, String> {
     let (e, bytes) = saved_file(docs, id)?;
+    if e.seal.is_some() {
+        return Err("sealed".into());
+    }
     let pages = pdfium.load_pdf_from_byte_slice(&bytes, e.password.as_deref()).map_err(|e| e.to_string())?.pages().len();
     eng::signatures::check(&bytes, e.password.as_deref(), usize::try_from(pages).unwrap_or(0)).map_err(|e| e.to_string())
 }
@@ -1934,7 +1982,7 @@ fn sign_doc(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, re
     if certified(&e.doc) && std::fs::read(&e.path).is_ok_and(|before| eng::signatures::breaks_certification(&before, &bytes, None)) {
         return Err("breaks_certification".into());
     }
-    let (info, save) = write_and_reopen(pdfium, docs, id, target, None, &bytes)?;
+    let (info, save) = write_and_reopen(pdfium, docs, id, target, None, None, &bytes)?;
     Ok(ProtectResult { info, save })
 }
 
@@ -2002,7 +2050,7 @@ fn combine(pdfium: &'static Pdfium, sources: &[PathBuf], target: &Path, image_pa
             continue;
         }
         let d = eng::open_typed(pdfium, p, None).map_err(|err| match err {
-            eng::OpenError::PasswordRequired => format!("encrypted: {}", name(p)),
+            eng::OpenError::PasswordRequired | eng::OpenError::CertificateRequired => format!("encrypted: {}", name(p)),
             other => format!("source_unreadable: {} ({other})", name(p)),
         })?;
         may_copy_out(&d).map_err(|err| format!("{err}: {}", name(p)))?;
@@ -2034,7 +2082,7 @@ struct NumberedFile {
 
 fn number_file(pdfium: &'static Pdfium, path: &Path, numbering: Option<(eng::bates::Bates, PathBuf)>) -> Result<NumberedFile, String> {
     let doc = eng::open_typed(pdfium, path, None).map_err(|e| match e {
-        eng::OpenError::PasswordRequired => "encrypted".to_string(),
+        eng::OpenError::PasswordRequired | eng::OpenError::CertificateRequired => "encrypted".to_string(),
         other => format!("unreadable: {other}"),
     })?;
     may_copy_out(&doc)?;
@@ -2073,7 +2121,7 @@ fn find_in_file(pdfium: &'static Pdfium, open: &mut Option<(PathBuf, PdfDocument
     if open.as_ref().is_none_or(|(p, _)| *p != path) {
         *open = None;
         let doc = eng::open_typed(pdfium, &path, None).map_err(|e| match e {
-            eng::OpenError::PasswordRequired => "encrypted".to_string(),
+            eng::OpenError::PasswordRequired | eng::OpenError::CertificateRequired => "encrypted".to_string(),
             other => format!("unreadable: {other}"),
         })?;
         *open = Some((path, doc));

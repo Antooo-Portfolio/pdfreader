@@ -90,7 +90,7 @@ export function PropertiesDialog({ engine, info, actions, onClose }: { engine: E
   const yes = (b: boolean) => (b ? t("Oui") : t("Non"));
   const p = info.permissions;
   const locked = !info.bookmarksEditable
-    ? t("Ce document est protégé par un mot de passe : retirez d'abord la protection (Protéger) pour changer ses propriétés.")
+    ? t("Ce document est protégé : retirez d'abord la protection (Protéger) pour changer ses propriétés.")
     : !p.modify
       ? t("L'auteur de ce document interdit d'en modifier le contenu.")
       : !actions || actions.isProtected()

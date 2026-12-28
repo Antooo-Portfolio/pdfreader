@@ -25,7 +25,7 @@ export function signError(e: unknown): string {
   if (m.includes("breaks_certification")) return t("Vous avez fait des modifications que l'auteur de ce document ne permet pas : les enregistrer rendrait sa certification non valide. Rouvrez-le sans ces modifications pour le signer.");
   if (m.includes("already_signed")) return t("Ce document est déjà signé : seule la première signature peut le certifier.");
   if (m.includes("certified")) return t("L'auteur de ce document l'a certifié en interdisant toute modification, y compris une nouvelle signature.");
-  if (m.includes("encrypted")) return t("Ce document est protégé par un mot de passe : retirez d'abord la protection (Protéger), puis signez-le.");
+  if (m.includes("encrypted")) return t("Ce document est protégé : retirez d'abord la protection (Protéger), puis signez-le.");
   if (m.includes("xfa")) return t("Ce formulaire (XFA) ne peut pas être signé ici.");
   if (m.includes("signed_field")) return t("Ce champ est déjà signé.");
   if (m.includes("file_too_big")) return t("Ce fichier est trop gros pour être signé (512 Mo au plus).");

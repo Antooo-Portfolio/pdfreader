@@ -103,6 +103,8 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2sign = await runPhase2Sign(engine, actions, path);
     steps.phase2certify = await runPhase2Certify(engine, actions, path);
     steps.phase2verify = await runPhase2Verify(engine, actions, path);
+    // Après « signer », qui commence sans aucune identité.
+    steps.phase2seal = await runPhase2Seal(engine, actions, path);
     steps.phase2replace = await runPhase2Replace(engine, actions, path);
     steps.phase2crop = await runPhase2Crop(engine, actions, path);
     steps.phase2labels = await runPhase2Labels(engine, actions, path);
@@ -148,6 +150,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2pageimages as { ok: boolean }).ok &&
       (steps.phase2forms as { ok: boolean }).ok &&
       (steps.phase2articles as { ok: boolean }).ok &&
+      (steps.phase2seal as { ok: boolean }).ok &&
       (steps.phase2detect as { ok: boolean }).ok &&
       (steps.phase2compare as { ok: boolean }).ok &&
       (steps.phase2sign as { ok: boolean }).ok &&
@@ -1617,7 +1620,7 @@ async function runPhase2Password(engine: EngineClient, actions: AppActions, path
     const gen = () => actions.openDocs().find((d) => d.id === doc.id)?.generation ?? 0;
 
     step = "boîte";
-    (await waitFor(() => button("Protéger par mot de passe"), 6000)).click();
+    (await waitFor(() => button("Protéger le document"), 6000)).click();
     await waitFor(() => visible("[data-protect]"), 4000);
     step = "saisie";
     const pw = () => Array.from(document.querySelectorAll<HTMLInputElement>("[data-protect] input[type='password']"));
@@ -1649,7 +1652,7 @@ async function runPhase2Password(engine: EngineClient, actions: AppActions, path
 
     step = "retirer";
     const g1 = gen();
-    (await waitFor(() => button("Protéger par mot de passe"), 3000)).click();
+    (await waitFor(() => button("Protéger le document"), 3000)).click();
     await waitFor(() => visible("[data-protect]"), 4000);
     const banner = !!document.querySelector("[data-protect]")?.textContent?.includes("déjà protégé");
     (await waitFor(() => dialogButton("Retirer la protection"), 3000)).click();
@@ -2460,6 +2463,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.reading = await runPhase2Reading(engine, actions, path, await engine.e2ePause());
       r.ok = (r.reading as { ok: boolean }).ok;
+    } else if (stage === "certificat") {
+      // Seulement la protection par certificat.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.seal = await runPhase2Seal(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.seal as { ok: boolean }).ok;
     } else if (stage === "articles") {
       // Seulement les articles.
       const path = first?.path;
@@ -3941,6 +3950,126 @@ async function runPhase2Forms(engine: EngineClient, actions: AppActions, path: s
   }
   r.checks = checks;
   r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 11;
+  return r;
+}
+
+/** Phase 2, « Protéger par certificat » : identité créée et destinataire ajouté dans la boîte, droits de chacun,
+ *  enregistrement qui garde la protection, ouverture avec un fichier .pfx, retrait. */
+async function runPhase2Seal(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  const { pickRecipients, pickCertificate } = engine;
+  let step = "début";
+  try {
+    const visible = <E extends HTMLElement>(css: string) => Array.from(document.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]"));
+    const button = (label: string) =>
+      waitFor(() => visible<HTMLButtonElement>("button").find((b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === label && !b.disabled), 6000).catch(() => {
+        throw new Error(`bouton « ${label} » introuvable`);
+      });
+    const choose = async (scope: string, text: string) => {
+      const box = await waitFor(() => visible(`${scope} label`).find((l) => l.textContent?.trim().startsWith(text)), 5000);
+      (box.querySelector("input") ?? box).click();
+    };
+    const pfx = dir + "remi.pfx";
+    await engine.createCertificate({ name: "Rémi Receveur", organization: "", email: "", file: [pfx, "essai-e2e"] });
+    await engine.savePublicCertificate({ kind: "file", path: pfx, password: "essai-e2e" }, dir + "remi.cer");
+    const work = dir + "certificat.pdf";
+    await engine.combine([dir + "01-texte-10p.pdf"], work, { size: { kind: "a4" }, margin: 0 });
+    const doc = await actions.openPath(work);
+    if (!doc) throw new Error("copie introuvable");
+    await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
+    const now = () => actions.openDocs().find((d) => d.id === doc.id);
+
+    step = "boîte";
+    (await button("Protéger le document")).click();
+    await choose("[data-protect]", "Par certificat");
+    await waitFor(() => visible("[data-seal]")[0], 4000);
+    step = "mon identité";
+    if (!(await waitFor(() => visible<HTMLButtonElement>("[data-seal] button").some((b) => b.textContent?.trim() === "Enregistrer mon certificat…" && !b.disabled), 1500).catch(() => false))) {
+      const field = visible<HTMLInputElement>("[data-seal] input[type='text'], [data-seal] input:not([type])")[0]!;
+      setNativeValue(field, "Paule Protectrice");
+      (await button("Créer l'identité")).click();
+    }
+    await button("Enregistrer mon certificat…");
+    step = "destinataire";
+    engine.pickRecipients = async () => [path];
+    (await button("Ajouter un certificat…")).click();
+    const refused = await waitFor(() => visible("[data-seal] [role='alert']")[0]?.textContent ?? null, 4000);
+    engine.pickRecipients = async () => [dir + "remi.cer", dir + "remi.cer"];
+    (await button("Ajouter un certificat…")).click();
+    await waitFor(() => (visible("[data-recipient='Rémi Receveur']").length === 1 ? true : null), 4000);
+    await choose("[data-seal]", "Limiter l'impression");
+    await waitFor(() => visible("[data-seal] label").find((l) => l.textContent?.trim() === "Commenter"), 3000);
+    await sleep(pauseMs);
+    checks.refused = /pas un certificat lisible/.test(refused);
+    step = "protéger";
+    const g = now()!.generation;
+    (await button("Protéger et enregistrer")).click();
+    await waitFor(() => (now()!.generation > g && !visible("[data-protect]").length ? true : null), 10000);
+
+    step = "droits";
+    const open = async (identity?: { kind: "file"; path: string; password: string }) => {
+      const d = await engine.open(work, undefined, identity);
+      engine.close(d.id);
+      return d;
+    };
+    const remi = { kind: "file" as const, path: pfx, password: "essai-e2e" };
+    const [mine, his] = [await open(), await open(remi)];
+    r.rights = { mine: mine.permissions, his: his.permissions, sealed: mine.sealed };
+    checks.rights = mine.sealed && mine.encrypted && mine.permissions.copy && mine.permissions.assemble && his.permissions.print && !his.permissions.copy && !his.permissions.assemble;
+
+    step = "commenter et enregistrer";
+    await engine.addNote(doc.id, 0, 100, 700, "Remarque protégée", [255, 200, 0]);
+    const g1 = now()!.generation;
+    const saved = await engine.save(doc.id, undefined, false);
+    const after = await engine.open(work, undefined, remi);
+    const notes = (await engine.annotations(after.id, 0)).annots.map((a) => a.contents);
+    engine.close(after.id);
+    r.saved = { saved: saved.generation, g1, notes, copy: after.permissions.copy };
+    checks.saved = after.sealed && notes.includes("Remarque protégée") && !after.permissions.copy;
+    await actions.closeDoc(doc.id);
+
+    step = "ouvrir avec un fichier";
+    const his2 = dir + "pour-remi.pdf";
+    await engine.combine([dir + "01-texte-10p.pdf"], his2, { size: { kind: "a4" }, margin: 0 });
+    const d2 = await engine.open(his2);
+    await engine.seal(d2.id, { owners: [], readers: [{ kind: "file", path: dir + "remi.cer" }], allowed: null }, null);
+    engine.close(d2.id);
+    void actions.openPath(his2);
+    await waitFor(() => visible("[data-certificate-prompt]")[0], 6000);
+    engine.pickCertificate = async () => pfx;
+    (await button("Fichier .pfx…")).click();
+    const pw = () => visible<HTMLInputElement>("[data-certificate-prompt] input[type='password']")[0];
+    setNativeValue(await waitFor(pw, 4000), "faux");
+    await sleep(100);
+    (await button("Ouvrir")).click();
+    const wrong = await waitFor(() => visible("[data-certificate-prompt] [role='alert']")[0]?.textContent ?? null, 6000);
+    await sleep(pauseMs);
+    setNativeValue(pw()!, "essai-e2e");
+    await sleep(100);
+    (await button("Ouvrir")).click();
+    const opened = await waitFor(() => actions.openDocs().find((d) => d.path.endsWith("pour-remi.pdf")), 8000);
+    r.prompt = { wrong };
+    checks.prompt = /n'ouvre pas ce fichier/.test(wrong) && !visible("[data-certificate-prompt]").length;
+
+    step = "retirer";
+    await waitFor(() => (actions.activeId() === opened.id ? actions.doc() : null));
+    (await button("Protéger le document")).click();
+    (await button("Retirer la protection")).click();
+    await waitFor(() => (actions.openDocs().find((d) => d.id === opened.id)!.generation > opened.generation ? true : null), 8000);
+    const clear = await engine.open(his2);
+    engine.close(clear.id);
+    checks.removed = !clear.encrypted && !clear.sealed;
+    await actions.closeDoc(opened.id);
+  } catch (err) {
+    r.error = `${step} : ${String(err)}`;
+    r.notices = document.querySelector('[aria-label="Notifications"]')?.textContent?.slice(-300) ?? "";
+  } finally {
+    Object.assign(engine, { pickRecipients, pickCertificate });
+  }
+  r.checks = checks;
+  r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 5;
   return r;
 }
 

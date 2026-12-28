@@ -230,6 +230,8 @@ pub struct Saving<'a> {
     /// Relier les réponses seulement si l'une d'elles est écrite après cette position (document signé : ne pas toucher
     /// aux commentaires quand l'utilisateur n'y a pas touché).
     pub replies_from: u64,
+    /// Protection par certificat à remettre sur la copie de travail.
+    pub seal: Option<&'a pubsec::Seal>,
 }
 
 /// Enregistre le document de l'utilisateur, réponses reliées à leurs commentaires ([`threads`]).
@@ -240,7 +242,18 @@ pub fn save_as(pdfium: &Pdfium, doc: &PdfDocument, target: &Path, how: &Saving) 
             Some(d) => write_doc(d, f, false)?,
             None => write_doc(doc, f, how.incremental)?,
         }
-        threads::complete_file(pdfium, f, how.password, how.replies_from)
+        threads::complete_file(pdfium, f, how.password, how.replies_from)?;
+        if let Some(seal) = how.seal {
+            use std::io::{Read, Seek, SeekFrom, Write};
+            let mut work = Vec::new();
+            f.seek(SeekFrom::Start(0))?;
+            f.read_to_end(&mut work)?;
+            let sealed = seal.close(&work)?;
+            f.set_len(0)?;
+            f.seek(SeekFrom::Start(0))?;
+            f.write_all(&sealed)?;
+        }
+        Ok(())
     })
 }
 
@@ -287,6 +300,8 @@ pub mod textedit;
 mod embed;
 pub mod paragraph;
 pub mod articles;
+#[cfg(windows)]
+pub mod pubsec;
 pub mod barcode;
 mod follow;
 pub mod stamps;
@@ -328,6 +343,10 @@ pub mod print_win;
 pub enum OpenError {
     PasswordRequired,
     WrongPassword,
+    /// Protégé par certificat : aucune identité essayée ne l'ouvre.
+    CertificateRequired,
+    /// L'identité donnée ne peut pas servir (mot de passe du fichier, carte absente, annulation).
+    Identity(String),
     NotFound,
     Corrupted(String),
     Other(String),
@@ -337,6 +356,10 @@ impl std::fmt::Display for OpenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{self:?}")
     }
+}
+
+fn is_sealed(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.len() <= outline::MAX_FILE_BYTES) && std::fs::read(path).is_ok_and(|b| pubsec::is_sealed(&b))
 }
 
 /// Ouvre un PDF par blocs, avec une erreur typée.
@@ -349,6 +372,7 @@ pub fn open_typed<'a>(pdfium: &'a Pdfium, path: &Path, password: Option<&str>) -
         PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => {
             if password.is_some() { OpenError::WrongPassword } else { OpenError::PasswordRequired }
         }
+        PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::SecurityError) if is_sealed(path) => OpenError::CertificateRequired,
         PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::FormatError) => OpenError::Corrupted(format!("{e:?}")),
         other => OpenError::Other(format!("{other:?}")),
     })

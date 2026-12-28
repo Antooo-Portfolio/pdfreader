@@ -69,11 +69,15 @@ export function pagesError(e: unknown): string {
     return t(
       "Ce fichier est protégé par un mot de passe : ses pages ne peuvent pas être insérées.",
     );
+  if (m.includes("source_sealed"))
+    return t(
+      "Ce fichier est protégé par certificat, et aucune de vos identités ne l'ouvre : ses pages ne peuvent pas être insérées.",
+    );
   if (m.includes("source_forbidden"))
     return t("L'auteur de ce fichier interdit d'en réutiliser les pages.");
   if (m.includes("replace_encrypted"))
     return t(
-      "Ce document est protégé par un mot de passe : retirez d'abord la protection (Protéger), puis remplacez ses pages.",
+      "Ce document est protégé : retirez d'abord la protection (Protéger), puis remplacez ses pages.",
     );
   if (m.includes("encrypted"))
     return t(
@@ -246,7 +250,7 @@ export function OrganizeView({
       toast({
         tone: "error",
         message: m.includes("encrypted")
-          ? t("Ce document est protégé par un mot de passe : retirez d'abord la protection (Protéger), puis numérotez ses pages.")
+          ? t("Ce document est protégé : retirez d'abord la protection (Protéger), puis numérotez ses pages.")
           : m.includes("modify_forbidden")
             ? t("L'auteur de ce document interdit d'en modifier le contenu.")
             : t("L'opération a échoué : {detail}", { detail: m }),

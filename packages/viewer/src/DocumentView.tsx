@@ -1820,7 +1820,7 @@ export function DocumentView({
               : m.includes("image_too_big")
                 ? t("Cette image est trop grande (100 millions de pixels ou 256 Mo au plus).")
                 : m.includes("encrypted")
-                  ? t("Ce document est protégé par un mot de passe : retirez d'abord la protection (Protéger), modifiez les images, puis protégez-le de nouveau.")
+                  ? t("Ce document est protégé : retirez d'abord la protection (Protéger), modifiez les images, puis protégez-le de nouveau.")
                   : m.includes("modify_forbidden")
                     ? t("L'auteur de ce document interdit d'en modifier le contenu.")
                     : m.includes("stale") || m.includes("not_found")
@@ -2011,7 +2011,7 @@ export function DocumentView({
           toast({
             tone: "error",
             message: m.includes("encrypted")
-              ? t("Ce document est protégé par un mot de passe : retirez d'abord la protection (Protéger), modifiez les liens, puis protégez-le de nouveau.")
+              ? t("Ce document est protégé : retirez d'abord la protection (Protéger), modifiez les liens, puis protégez-le de nouveau.")
               : m.includes("modify_forbidden")
                 ? t("L'auteur de ce document interdit d'en modifier le contenu.")
                 : m.includes("link_not_found")
@@ -2070,7 +2070,7 @@ export function DocumentView({
       toast({
         tone: "error",
         message: m.includes("encrypted")
-          ? t("Ce document est protégé par un mot de passe : retirez d'abord la protection (Protéger), caviardez, puis protégez-le de nouveau.")
+          ? t("Ce document est protégé : retirez d'abord la protection (Protéger), caviardez, puis protégez-le de nouveau.")
           : m.includes("modify_forbidden")
             ? t("L'auteur de ce document interdit d'en modifier le contenu.")
             : t("Le caviardage a échoué : {detail}", { detail: m }),
@@ -3083,7 +3083,7 @@ export function DocumentView({
             isDisabled={!canEditContent}
           />
           <IconButton
-            label={protectedOn ? t("Vue protégée : activez la modification pour protéger le document") : t("Protéger par mot de passe")}
+            label={protectedOn ? t("Vue protégée : activez la modification pour protéger le document") : t("Protéger le document")}
             icon={<Lock size={18} />}
             onPress={() => setProtecting(true)}
             isDisabled={protectedOn}
@@ -4039,7 +4039,7 @@ export function DocumentView({
           onClose={() => setBates(false)}
         />
       )}
-      {protecting && <ProtectDialog engine={engine} info={info} onDone={onProtected} onClose={() => setProtecting(false)} />}
+      {protecting && <ProtectDialog engine={engine} info={info} author={author} onDone={onProtected} onClose={() => setProtecting(false)} />}
       {exportImage && <ExportImageDialog engine={engine} info={info} currentPage={page} chosen={exportImage.chosen} onClose={() => setExportImage(null)} />}
       {exportOffice && <ExportOfficeDialog format={exportOffice.format} engine={engine} info={info} currentPage={page} chosen={exportOffice.chosen} onRecognize={canEditContent ? () => setOcring(true) : undefined} onClose={() => setExportOffice(null)} />}
       {certPlace && (

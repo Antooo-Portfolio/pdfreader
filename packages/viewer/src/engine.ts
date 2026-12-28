@@ -1,7 +1,7 @@
 /** Contrat entre l'interface et le moteur. La coquille Tauri l'implémente (apps/desktop) ;
  *  un faux moteur peut l'implémenter pour les tests, sans toucher aux écrans. */
 
-export type OpenErrorKind = "password_required" | "wrong_password" | "not_found" | "corrupted" | "other";
+export type OpenErrorKind = "password_required" | "wrong_password" | "certificate_required" | "identity" | "not_found" | "corrupted" | "other";
 
 export interface OpenError {
   kind: OpenErrorKind;
@@ -23,6 +23,8 @@ export interface DocInfo {
   /** Numéros affichés, quand le document en a d'autres que 1, 2, 3… (i, ii, A-1) ; null sinon. */
   labels: string[] | null;
   encrypted: boolean;
+  /** Protégé par certificat (et non par mot de passe). */
+  sealed: boolean;
   hasForm: boolean;
   isXfa: boolean;
   /** Signatures numériques posées dans le document. */
@@ -561,7 +563,7 @@ export interface CompareLooks {
 export interface EngineClient {
   launchFiles(): Promise<string[]>;
   /** Rejette avec un OpenError typé. */
-  open(path: string, password?: string): Promise<DocInfo>;
+  open(path: string, password?: string, identity?: CertSource): Promise<DocInfo>;
   textLayer(doc: number, page: number): Promise<TextWord[][]>;
   /** Lecture par les balises du PDF ; null si la page n'en a pas (ou trop peu). */
   reading(doc: number, page: number): Promise<Reading | null>;
@@ -657,6 +659,12 @@ export interface EngineClient {
   certificates(): Promise<Identity[]>;
   /** Ouvre une identité (mot de passe d'un fichier .pfx compris) sans rien installer. */
   checkCertificate(source: CertSource): Promise<Identity>;
+  /** Certificat d'une personne (.cer, .crt, .pem) ; `problem` : pourquoi on ne peut rien protéger pour elle. */
+  describeCertificate(path: string): Promise<Identity>;
+  /** Écrit le certificat d'une identité, sans sa clé. */
+  savePublicCertificate(source: CertSource, path: string): Promise<void>;
+  pickRecipients(): Promise<string[]>;
+  pickCertificateCopy(defaultPath: string): Promise<string | null>;
   createCertificate(identity: { name: string; organization: string; email: string; file: [path: string, password: string] | null }): Promise<Identity>;
   /** Signe, enregistre (sur place si `path` est nul) et rouvre le document. */
   certSign(doc: number, request: CertSignRequest, drawn: boolean, textImage: string | null, path: string | null): Promise<{ info: DocInfo; save: SaveResult }>;
@@ -680,6 +688,8 @@ export interface EngineClient {
   /** Protège par mot de passe (null : retire la protection), sur place ou dans une copie (`path`) ;
    *  le document est enregistré puis rouvert. */
   protect(doc: number, protection: Protection | null, path: string | null): Promise<{ info: DocInfo; save: SaveResult }>;
+  /** Protège par certificat : seules ces personnes ouvriront le document. */
+  seal(doc: number, sealing: Sealing, path: string | null): Promise<{ info: DocInfo; save: SaveResult }>;
   /** Ce qui prend de la place dans le fichier enregistré. Erreurs : « encrypted », « too_big ». */
   audit(doc: number): Promise<SpaceAudit>;
   /** Compresse le document (sur place ou dans une copie `path`) ; il est enregistré puis rouvert. */
@@ -811,7 +821,7 @@ export interface EngineClient {
   recoveryClear(path: string): Promise<void>;
   recoveryList(): Promise<RecoveryItem[]>;
   /** Rouvre la copie à la place du document d'origine (rejette avec un OpenError typé). */
-  recoveryRestore(id: string, password?: string): Promise<DocInfo>;
+  recoveryRestore(id: string, password?: string, identity?: CertSource): Promise<DocInfo>;
   recoveryDiscard(id: string): Promise<void>;
 
   resetPreferences(): Promise<void>;
@@ -869,6 +879,16 @@ export interface Protection {
   openPassword: string | null;
   /** Mot de passe des droits et ce qui reste permis sans lui. */
   restrictions: [string, Allowed] | null;
+}
+
+/** Certificat pour lequel protéger un document : une identité de Windows ou un fichier. */
+export type CertRecipient = { kind: "store"; id: string } | { kind: "file"; path: string };
+export interface Sealing {
+  /** Tous les droits. */
+  owners: CertRecipient[];
+  readers: CertRecipient[];
+  /** Ce que peuvent faire les lecteurs (null : tout). */
+  allowed: Allowed | null;
 }
 
 export type FileKind = "pdf" | "images" | "pdfAndImages" | "office" | "any";

@@ -48,7 +48,7 @@ export function useArticles(engine: EngineClient, info: DocInfo, wanted: boolean
         toast({
           tone: "error",
           message: m.includes("encrypted")
-            ? t("Ce document est protégé par un mot de passe : retirez d'abord la protection (Protéger), modifiez les articles, puis protégez-le de nouveau.")
+            ? t("Ce document est protégé : retirez d'abord la protection (Protéger), modifiez les articles, puis protégez-le de nouveau.")
             : m.includes("modify_forbidden")
               ? t("L'auteur de ce document interdit d'en modifier le contenu.")
               : t("Les articles n'ont pas pu être enregistrés."),
