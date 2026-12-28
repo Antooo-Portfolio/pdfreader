@@ -1780,6 +1780,7 @@ EN = {
     "Signer ici : {name}": "Sign here: {name}",
     "{kind} : {text}": "{kind}: {text}",
     "{kind} de {author} : {text}": "{kind} by {author}: {text}",
+    "Mises à jour par le Microsoft Store.": "Updated by the Microsoft Store.",
 }
 
 

@@ -211,8 +211,8 @@ export const tauriEngine: EngineClient = {
   updateInstall: () => invoke("update_install"),
   onUpdateProgress: (cb) => listen<{ done: number; total: number | null }>("update-progress", (e) => cb(e.payload.done, e.payload.total)),
   appInfo: async () => {
-    const i = await invoke<{ name: string; version: string; pdfium: string; data_dir: string }>("app_info");
-    return { name: i.name, version: i.version, pdfium: i.pdfium, dataDir: i.data_dir };
+    const i = await invoke<{ name: string; version: string; pdfium: string; data_dir: string; store: boolean }>("app_info");
+    return { name: i.name, version: i.version, pdfium: i.pdfium, dataDir: i.data_dir, store: i.store };
   },
   openSettings: (page) => invoke("open_settings", { page }),
   onEngineRestarted: (cb) => listen<EngineRestart>("engine-restarted", (e) => cb(e.payload)),

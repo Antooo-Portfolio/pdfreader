@@ -110,6 +110,11 @@ export function App({ engine }: { engine: EngineClient }) {
   const [aboutOpen, setAboutOpen] = useState(false);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
+  /** Mises à jour faites par PDFReader lui-même ; inconnu (`null`) tant qu'on ignore d'où vient l'application. */
+  const [selfUpdate, setSelfUpdate] = useState<boolean | null>(null);
+  useEffect(() => {
+    engine.appInfo().then((i) => setSelfUpdate(!i.store)).catch(() => undefined);
+  }, [engine]);
   const [immersive, setImmersiveState] = useState<Immersive>(null);
   const immersiveRef = useRef(immersive);
   immersiveRef.current = immersive;
@@ -558,14 +563,14 @@ export function App({ engine }: { engine: EngineClient }) {
   // Vérification automatique : seulement si l'utilisateur l'a acceptée, au plus une fois par jour,
   // jamais pendant les tests de bout en bout.
   useEffect(() => {
-    if (!prefsLoaded || e2eMode || prefs.updates !== "auto") return;
+    if (!prefsLoaded || !selfUpdate || e2eMode || prefs.updates !== "auto") return;
     if (Date.now() - prefs.updatesLastCheck < 24 * 3600_000) return;
     setPref("updatesLastCheck", Date.now());
     engine
       .updateCheck()
       .then((u) => u && setUpdate(u))
       .catch(() => undefined); // hors ligne : on réessaiera demain
-  }, [prefsLoaded, e2eMode, prefs.updates, prefs.updatesLastCheck, engine, setPref]);
+  }, [prefsLoaded, selfUpdate, e2eMode, prefs.updates, prefs.updatesLastCheck, engine, setPref]);
 
   const setImmersive = useCallback(
     (mode: Immersive) => {
@@ -835,6 +840,7 @@ export function App({ engine }: { engine: EngineClient }) {
       {prefsOpen && (
         <PreferencesDialog
           engine={engine}
+          selfUpdate={selfUpdate !== false}
           prefs={prefs}
           author={author}
           onChange={setPref}
@@ -856,7 +862,7 @@ export function App({ engine }: { engine: EngineClient }) {
         />
       )}
       {update && !aboutOpen && <UpdateDialog engine={engine} update={update} onClose={() => setUpdate(null)} />}
-      {prefsLoaded && !e2eMode && prefs.updates === "ask" && !recovery?.length && !prefsOpen && !aboutOpen && (
+      {prefsLoaded && selfUpdate && !e2eMode && prefs.updates === "ask" && !recovery?.length && !prefsOpen && !aboutOpen && (
         <UpdateConsentDialog onAnswer={(auto) => setPref("updates", auto ? "auto" : "off")} />
       )}
       {recovery && recovery.length > 0 && (

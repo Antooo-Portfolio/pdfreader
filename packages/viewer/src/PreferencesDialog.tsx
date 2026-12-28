@@ -19,6 +19,7 @@ const CATEGORIES: [Category, string][] = [
 
 export function PreferencesDialog({
   engine,
+  selfUpdate,
   prefs,
   author,
   onChange,
@@ -29,6 +30,8 @@ export function PreferencesDialog({
   onClose,
 }: {
   engine: EngineClient;
+  /** Faux dans la version du Microsoft Store, qui fait lui-même les mises à jour. */
+  selfUpdate: boolean;
   prefs: Prefs;
   author: string;
   onChange: <K extends keyof Prefs>(key: K, value: Prefs[K]) => void;
@@ -121,9 +124,11 @@ export function PreferencesDialog({
             onSelectionChange={(k) => onChange("theme", k as Theme)}
             className="max-w-72"
           />
-          <Switch isSelected={prefs.updates === "auto"} onChange={(v) => onChange("updates", v ? "auto" : "off")}>
-            {t("Rechercher automatiquement les mises à jour (une fois par jour)")}
-          </Switch>
+          {selfUpdate && (
+            <Switch isSelected={prefs.updates === "auto"} onChange={(v) => onChange("updates", v ? "auto" : "off")}>
+              {t("Rechercher automatiquement les mises à jour (une fois par jour)")}
+            </Switch>
+          )}
           <section className="flex flex-col gap-2">
             <h3 className="text-base font-semibold">{t("Lecteur PDF par défaut")}</h3>
             <p className="text-sm text-muted">

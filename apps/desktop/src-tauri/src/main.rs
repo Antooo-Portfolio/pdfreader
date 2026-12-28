@@ -486,6 +486,25 @@ struct AppInfo {
     version: String,
     pdfium: String,
     data_dir: String,
+    /// Installée par le Microsoft Store : c'est lui qui la met à jour.
+    store: bool,
+}
+
+/// L'application tourne-t-elle depuis un paquet MSIX (Microsoft Store) ?
+fn from_store() -> bool {
+    use windows::Win32::Foundation::APPMODEL_ERROR_NO_PACKAGE;
+    use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+    if e2e_enabled() {
+        return std::env::var("PDFREADER_E2E_STAGE").is_ok_and(|s| s == "store");
+    }
+    let mut n = 0u32;
+    let said = unsafe { GetCurrentPackageFullName(&mut n, None) };
+    said != APPMODEL_ERROR_NO_PACKAGE && packaged_beside_exe()
+}
+
+/// Lancée par une application du Store, PDFReader hérite de son identité : seul un paquet qui le contient compte.
+fn packaged_beside_exe() -> bool {
+    std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("AppxManifest.xml").exists())).unwrap_or(false)
 }
 
 #[tauri::command]
@@ -497,6 +516,7 @@ fn app_info(app: AppHandle, data: State<'_, DataDir>) -> AppInfo {
         version: app.package_info().version.to_string(),
         pdfium: pdfium_version,
         data_dir: data.0.display().to_string(),
+        store: from_store(),
     }
 }
 
@@ -537,6 +557,9 @@ fn updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, String> {
 
 #[tauri::command]
 async fn update_check(app: AppHandle, pending: State<'_, PendingUpdate>) -> Result<Option<UpdateInfo>, String> {
+    if from_store() {
+        return Ok(None);
+    }
     let found = updater(&app)?.check().await.map_err(|e| e.to_string())?;
     let info = found.as_ref().map(|u| UpdateInfo { version: u.version.clone(), notes: u.body.clone(), date: u.date.map(|d| d.to_string()) });
     *pending.0.lock().unwrap() = found;
@@ -1430,6 +1453,29 @@ fn handle_protocol(app: &AppHandle, request: tauri::http::Request<Vec<u8>>, resp
     }
 }
 
+/// L'interface s'affiche avec WebView2. L'installateur le met s'il manque, pas le Microsoft Store : sur un Windows 10 qui ne
+/// l'a pas, le dire plutôt que se fermer sans un mot.
+fn webview_ready() -> bool {
+    use webview2_com::Microsoft::Web::WebView2::Win32::GetAvailableCoreWebView2BrowserVersionString;
+    use windows::core::{w, PWSTR};
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION};
+    let mut version = PWSTR::null();
+    let found = unsafe { GetAvailableCoreWebView2BrowserVersionString(None, &mut version) }.is_ok() && !version.is_null();
+    if found {
+        unsafe { windows::Win32::System::Com::CoTaskMemFree(Some(version.0 as *const _)) };
+    } else {
+        unsafe {
+            MessageBoxW(
+                None,
+                w!("Il manque à Windows un composant gratuit de Microsoft, « WebView2 Runtime ». Installez-le depuis le site de Microsoft, puis relancez PDFReader.\n\nWindows is missing a free Microsoft component, the “WebView2 Runtime”. Install it from the Microsoft website, then start PDFReader again.\n\nhttps://go.microsoft.com/fwlink/p/?LinkId=2124703"),
+                w!("PDFReader"),
+                MB_ICONINFORMATION,
+            )
+        };
+    }
+    found
+}
+
 fn main() {
     // Processus moteur (lancé par l'application elle-même) : pas d'interface.
     let args: Vec<String> = std::env::args().collect();
@@ -1440,6 +1486,9 @@ fn main() {
     // Page web mise en PDF : voir `webpage.rs`.
     if args.get(1).map(String::as_str) == Some("--web-page") {
         webpage::main();
+        return;
+    }
+    if !webview_ready() {
         return;
     }
     let mut builder = tauri::Builder::default();

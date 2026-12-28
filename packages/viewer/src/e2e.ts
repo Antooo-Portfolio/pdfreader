@@ -2579,6 +2579,57 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.web = await runPhase2Web(engine, actions, path, await engine.e2ePause());
       r.ok = (r.web as { ok: boolean }).ok;
+    } else if (stage === "fiche") {
+      // Écrans à photographier pour une fiche de présentation (outil externe), sur le document donné.
+      const pause = (await engine.e2ePause()) || 2500;
+      const d = await waitFor(() => actions.doc());
+      const words = await waitFor(() => {
+        const w = Array.from(document.querySelectorAll<HTMLElement>('[data-page-index="0"] .pdf-text-layer [data-w]'));
+        return w.length > 80 ? w : null;
+      });
+      await actions.setAuthor("Camille Martin");
+      const mark = async (from: string, count: number) => {
+        const i = words.findIndex((w) => w.textContent?.trim().startsWith(from));
+        const sel = window.getSelection()!;
+        sel.setBaseAndExtent(words[i]!.firstChild!, 0, words[i + count - 1]!.firstChild!, words[i + count - 1]!.textContent!.trimEnd().length);
+        await d.markupSelection("highlight");
+        sel.removeAllRanges();
+      };
+      await mark("184", 2);
+      await mark("70", 4);
+      const note = await d.createNote(0, 520, 330, "Ajouter le nombre de bénévoles ?");
+      (await waitFor(() => Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"] button')).find((b) => b.textContent === "Fermer"))).click();
+      if (note) await d.reply(0, note, "Oui : 46 cette année.");
+      await d.placeStamp(0, 470, 120, "approved", true);
+      key("Escape");
+      d.openPanel("comments");
+      await sleep(200);
+      document.querySelector('[role="document"]')!.scrollTo(0, 0);
+      await sleep(pause);
+      actions.setPref("theme", "dark");
+      d.openPanel("thumbnails");
+      d.jumpTo(2);
+      await sleep(pause);
+      actions.setPref("theme", "light");
+      d.openPanel(null);
+      (await waitFor(() => Array.from(document.querySelectorAll<HTMLElement>('button[aria-label^="Organiser"]')).find((b) => !b.closest("[hidden]")))).click();
+      await sleep(pause);
+      r.ok = true;
+    } else if (stage === "store") {
+      // Version du Microsoft Store : rien n'y propose de chercher des mises à jour, et personne n'en cherche.
+      const shown = (label: string) => Array.from(document.querySelectorAll("button, label, span")).some((e) => e.textContent?.trim() === label);
+      (await waitFor(() => document.querySelector<HTMLElement>('button[aria-label="À propos de PDFReader"]'))).click();
+      r.about = await waitFor(() => shown("Mises à jour par le Microsoft Store."), 5000).then(() => !shown("Rechercher des mises à jour"), () => false);
+      await sleep(await engine.e2ePause());
+      Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"] button')).find((x) => x.textContent === "Fermer")?.click();
+      await waitFor(() => (document.querySelector('[role="dialog"]') ? null : true), 4000);
+      key("k", { ctrlKey: true });
+      const prefs = await waitFor(() => Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).find((d) => d.textContent?.includes("Affichage des pages")), 5000);
+      await sleep(400 + (await engine.e2ePause()));
+      // Même onglet que d'habitude : celui où se trouve ce réglage dans l'autre version.
+      r.preferences = !!prefs.textContent?.includes("Accessibilité") && !prefs.textContent?.includes("Rechercher automatiquement les mises à jour");
+      r.none = (await engine.updateCheck().catch(String)) === null;
+      r.ok = r.about === true && r.preferences === true && r.none === true;
     } else if (stage === "office") {
       // Seulement la création depuis Word, Excel ou PowerPoint.
       const path = first?.path;

@@ -20,7 +20,7 @@ interface Component {
 }
 
 export function AboutDialog({ engine, onUpdateFound, onClose }: { engine: EngineClient; onUpdateFound: (u: UpdateInfo) => void; onClose: () => void }) {
-  const [info, setInfo] = useState<{ name: string; version: string; pdfium: string } | null>(null);
+  const [info, setInfo] = useState<{ name: string; version: string; pdfium: string; store: boolean } | null>(null);
   const [licence, setLicence] = useState<string | null>(null);
   const [components, setComponents] = useState<Component[] | null>(null);
   const [notices, setNotices] = useState<string | null>(null);
@@ -73,9 +73,13 @@ export function AboutDialog({ engine, onUpdateFound, onClose }: { engine: Engine
             <span aria-live="polite" className="text-sm text-muted">
               {check === "checking" ? t("Recherche…") : check === "uptodate" ? t("PDFReader est à jour.") : check === "error" ? t("Impossible de vérifier ({detail}).", { detail: checkError }) : ""}
             </span>
-            <Button onPress={() => void checkNow()} isDisabled={check === "checking"}>
-              {t("Rechercher des mises à jour")}
-            </Button>
+            {info?.store ? (
+              <span className="text-sm text-muted">{t("Mises à jour par le Microsoft Store.")}</span>
+            ) : (
+              <Button onPress={() => void checkNow()} isDisabled={check === "checking"}>
+                {t("Rechercher des mises à jour")}
+              </Button>
+            )}
           </div>
         </div>
         <p className="text-sm">{t("Gratuit, sans publicité, sans compte. Vos documents restent sur cet ordinateur.")}</p>
@@ -102,11 +106,13 @@ export function AboutDialog({ engine, onUpdateFound, onClose }: { engine: Engine
             <ul className="list-disc space-y-1 pl-5 text-sm">
               <li>{t("Vos documents, commentaires, signatures et réglages ne sont envoyés nulle part.")}</li>
               <li>{t("Aucune statistique d'utilisation, aucune publicité, aucun compte.")}</li>
-              <li>
-                {t(
-                  "La recherche de mises à jour n'a lieu que si vous l'avez acceptée ou si vous la demandez. Elle ne transmet que la version de PDFReader et le type de système, avec l'adresse IP que voit tout serveur.",
-                )}
-              </li>
+              {!info?.store && (
+                <li>
+                  {t(
+                    "La recherche de mises à jour n'a lieu que si vous l'avez acceptée ou si vous la demandez. Elle ne transmet que la version de PDFReader et le type de système, avec l'adresse IP que voit tout serveur.",
+                  )}
+                </li>
+              )}
               <li>
                 {t(
                   "Deux autres connexions, seulement quand vous les demandez : horodater une signature (le service choisi reçoit une empreinte, jamais le document) et créer un PDF depuis une page web (la page est chargée depuis son site).",
