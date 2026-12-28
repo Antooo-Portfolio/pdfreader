@@ -42,6 +42,8 @@ struct Entry {
     outline: Option<Vec<eng::outline::OutlineItem>>,
     /// Le formulaire porte-t-il des scripts (calcul, validation) ? Lu à la première saisie.
     form_scripts: Option<bool>,
+    /// Aspect des champs code-barres, lu au premier qui change.
+    barcodes: Option<HashMap<String, eng::barcode::Style>>,
     /// États précédents (et suivants) des opérations sur les pages, pour annuler et rétablir.
     undo: Vec<PageState>,
     redo: Vec<PageState>,
@@ -246,7 +248,7 @@ pub fn main(lib_dir: PathBuf) {
                     let (path, password, generation) = (e.path.clone(), e.password.clone(), e.generation + 1);
                     let fresh = eng::open_typed(pdfium, &path, password.as_deref()).map_err(|e| e.to_string())?;
                     let fingerprint = eng::fingerprint(&path).map_err(|e| e.to_string())?;
-                    let entry = Entry { doc: fresh, mtime: eng::file_mtime(&path), path, password, generation, fingerprint, outline: None, form_scripts: None, undo: Vec::new(), redo: Vec::new(), full_save: false, scrub: false, fonts: Default::default(), scans: Default::default(), edited: false, layers: Default::default() };
+                    let entry = Entry { doc: fresh, mtime: eng::file_mtime(&path), path, password, generation, fingerprint, outline: None, form_scripts: None, barcodes: None, undo: Vec::new(), redo: Vec::new(), full_save: false, scrub: false, fonts: Default::default(), scans: Default::default(), edited: false, layers: Default::default() };
                     let info = info_of(doc, &entry);
                     docs.insert(doc, entry);
                     Ok(info)
@@ -262,7 +264,7 @@ pub fn main(lib_dir: PathBuf) {
                     // Copie de récupération : empreinte du fichier d'origine s'il existe encore.
                     let fingerprint = eng::fingerprint(&shown).or_else(|_| eng::fingerprint(&path)).map_err(|e| eng::OpenError::Other(e.to_string()))?;
                     let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-                    let entry = Entry { doc, mtime: eng::file_mtime(&shown), path: shown, password: password.clone(), generation: generation.max(1), fingerprint, outline: None, form_scripts: None, undo: Vec::new(), redo: Vec::new(), full_save: false, scrub: false, fonts: Default::default(), scans: Default::default(), edited, layers: Default::default() };
+                    let entry = Entry { doc, mtime: eng::file_mtime(&shown), path: shown, password: password.clone(), generation: generation.max(1), fingerprint, outline: None, form_scripts: None, barcodes: None, undo: Vec::new(), redo: Vec::new(), full_save: false, scrub: false, fonts: Default::default(), scans: Default::default(), edited, layers: Default::default() };
                     let info = info_of(doc_id, &entry);
                     docs.insert(doc_id, entry);
                     Ok((OpenResult { info, size }, thumbnail))
@@ -461,7 +463,8 @@ pub fn main(lib_dir: PathBuf) {
                     // Calculs et validations : seulement si le formulaire en a (vérifié une fois).
                     // Préférence coupée : aucun calcul ni aucune vérification (même standard).
                     let has = scripts && *e.form_scripts.get_or_insert_with(|| eng::formcalc::has_scripts(&eng::formcalc::collect(&e.doc)));
-                    let outcome = if has { eng::formcalc::after_change(&e.doc, page, index, &old, scripts).map_err(|e| e.to_string())? } else { Default::default() };
+                    let mut outcome = if has { eng::formcalc::after_change(&e.doc, page, index, &old, scripts).map_err(|e| e.to_string())? } else { Default::default() };
+                    draw_barcodes(e, &mut outcome)?;
                     Ok(SetFieldResult { fields: eng::fill::fields(&e.doc, &p, page), outcome })
                 });
                 forget_page_history(&mut docs, doc);
@@ -790,7 +793,7 @@ fn save(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, target
     let doc = eng::open_typed(pdfium, &target, password.as_deref()).map_err(|e| e.to_string())?;
     let bytes = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
     let fingerprint = eng::fingerprint(&target).map_err(|e| e.to_string())?;
-    let entry = Entry { doc, path: target.clone(), password, mtime: eng::file_mtime(&target), generation, fingerprint: fingerprint.clone(), outline: None, form_scripts: None, undo: Vec::new(), redo: Vec::new(), full_save: false, scrub: false, fonts: Default::default(), scans: Default::default(), edited: false, layers };
+    let entry = Entry { doc, path: target.clone(), password, mtime: eng::file_mtime(&target), generation, fingerprint: fingerprint.clone(), outline: None, form_scripts: None, barcodes: None, undo: Vec::new(), redo: Vec::new(), full_save: false, scrub: false, fonts: Default::default(), scans: Default::default(), edited: false, layers };
     docs.insert(id, entry);
     Ok(SaveResult { path: target.display().to_string(), bytes, generation, fingerprint, old_fingerprint })
 }
@@ -1227,15 +1230,37 @@ struct FormEditResult {
     fields: Vec<eng::fill::Field>,
     selected: Vec<i32>,
     props: Option<eng::formedit::FieldProps>,
+    /// Codes-barres redessinés qui ne se liront pas.
+    unread: Vec<eng::barcode::Unread>,
     info: Option<DocInfo>,
     can_undo: bool,
     can_redo: bool,
+}
+
+/// Redessine les codes-barres dont la valeur vient d'être recalculée.
+fn draw_barcodes(e: &mut Entry, outcome: &mut eng::formcalc::Outcome) -> Result<(), String> {
+    if outcome.barcodes.is_empty() {
+        return Ok(());
+    }
+    if e.barcodes.is_none() {
+        let plain = eng::security::plain_bytes(&e.doc).map_err(|err| err.to_string())?;
+        e.barcodes = Some(eng::barcode::styles(&plain).map_err(|err| err.to_string())?);
+    }
+    let styles = e.barcodes.as_ref().unwrap_or_else(|| unreachable!());
+    for c in &outcome.barcodes {
+        let Some(style) = styles.get(&c.name) else { continue };
+        if let Some(problem) = eng::barcode::redraw(&e.doc, c, style).map_err(|err| err.to_string())? {
+            outcome.unread.push(eng::barcode::Unread { name: c.name.clone(), problem });
+        }
+    }
+    Ok(())
 }
 
 /// Les champs sont écrits par lopdf dans une copie en clair, relue ensuite (annulable).
 fn form_edit(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, page: i32, op: Option<eng::formedit::FormOp>, select: Option<i32>) -> Result<FormEditResult, String> {
     let e = docs.get_mut(&id).ok_or("document fermé")?;
     let (mut selected, mut info) = (select.into_iter().collect::<Vec<_>>(), None);
+    let mut unread = Vec::new();
     if let Some(op) = op {
         if !eng::permissions(&e.doc).modify {
             return Err("modify_forbidden".into());
@@ -1250,14 +1275,15 @@ fn form_edit(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, p
         };
         let frame = eng::Frame::of(&e.doc.pages().get(page).map_err(|err| format!("{err:?}"))?);
         // Le document ouvert ne change qu'une fois tout réussi.
-        let (doc, touched) = eng::formedit::edit(pdfium, &bytes, page, &frame, &op).map_err(|err| err.to_string())?;
+        let (doc, touched, problems) = eng::formedit::edit(pdfium, &bytes, page, &frame, &op).map_err(|err| err.to_string())?;
         drop(bytes);
         e.doc = doc;
         e.fonts.clear();
         e.full_save = true;
         push_undo(e, before);
         e.generation += 1;
-        selected = touched;
+        (e.form_scripts, e.barcodes) = (None, None);
+        (selected, unread) = (touched, problems);
         info = Some(info_of(id, e));
     }
     let props = match select {
@@ -1271,7 +1297,7 @@ fn form_edit(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, p
         let p = e.doc.pages().get(page).map_err(|err| format!("{err:?}"))?;
         eng::fill::fields(&e.doc, &p, page)
     };
-    Ok(FormEditResult { fields, selected, props, info, can_undo: !e.undo.is_empty(), can_redo: !e.redo.is_empty() })
+    Ok(FormEditResult { fields, selected, props, unread, info, can_undo: !e.undo.is_empty(), can_redo: !e.redo.is_empty() })
 }
 
 /// Champs créés par la détection : leur nombre, et ceux de la première page où il y en a. `scan` :
@@ -1581,6 +1607,7 @@ fn page_op(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, op:
     }
     e.generation += 1;
     e.form_scripts = None;
+    e.barcodes = None;
     Ok(PagesResult { info: info_of(id, e), map, can_undo: !e.undo.is_empty(), can_redo: !e.redo.is_empty() })
 }
 
@@ -1774,6 +1801,7 @@ fn write_and_reopen(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id:
         fingerprint: fingerprint.clone(),
         outline: None,
         form_scripts: None,
+        barcodes: None,
         undo: Vec::new(),
         redo: Vec::new(),
         full_save: false, scrub: false,

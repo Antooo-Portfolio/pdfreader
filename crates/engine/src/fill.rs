@@ -134,7 +134,7 @@ pub(crate) fn get_annot<'a>(b: &'a dyn PdfiumLibraryBindings, page: FPDF_PAGE, i
     (!h.is_null()).then_some(Annot { b, h, frame: crate::Frame::plain(0.0, 0.0) })
 }
 
-fn rect_of(b: &dyn PdfiumLibraryBindings, a: FPDF_ANNOTATION) -> Option<(f32, f32, f32, f32)> {
+pub(crate) fn rect_of(b: &dyn PdfiumLibraryBindings, a: FPDF_ANNOTATION) -> Option<(f32, f32, f32, f32)> {
     let mut r = FS_RECTF { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
     if unsafe { b.FPDFAnnot_GetRect(a, &mut r) } == 0 {
         return None;
@@ -191,7 +191,7 @@ pub fn fields(doc: &PdfDocument, page: &PdfPage, page_index: i32) -> Vec<Field> 
             page: page_index,
             label: if alt.trim().is_empty() { name.clone() } else { alt },
             name,
-            kind: kind_of(t),
+            kind: if t == FIELD_TEXTFIELD && crate::barcode::is_barcode(b, a.h) { "barcode" } else { kind_of(t) },
             rect: frame.rect_to_top(l, bt, r, tp),
             value,
             checked,

@@ -1,5 +1,12 @@
 [
  {
+  "name": "pdf417 (table des symboles)",
+  "version": "0.2.1",
+  "license": "MIT",
+  "kind": "natif",
+  "url": "https://github.com/Sofiman/pdf417"
+ },
+ {
   "name": "PDFium",
   "version": "chromium/8138",
   "license": "BSD-3-Clause AND Apache-2.0",
@@ -187,6 +194,13 @@
   "license": "MIT OR Apache-2.0",
   "kind": "Rust",
   "url": "https://github.com/dtolnay/anyhow"
+ },
+ {
+  "name": "arrayvec",
+  "version": "0.7.9",
+  "license": "MIT OR Apache-2.0",
+  "kind": "Rust",
+  "url": "https://github.com/bluss/arrayvec"
  },
  {
   "name": "atomic-waker",
@@ -497,6 +511,13 @@
   "url": "https://github.com/TedDriggs/darling"
  },
  {
+  "name": "datamatrix",
+  "version": "0.4.1",
+  "license": "Apache-2.0 OR MIT",
+  "kind": "Rust",
+  "url": "https://github.com/jannschu/datamatrix-rs/"
+ },
+ {
   "name": "deranged",
   "version": "0.5.9",
   "license": "MIT OR Apache-2.0",
@@ -663,6 +684,13 @@
   "license": "MIT OR Apache-2.0",
   "kind": "Rust",
   "url": "https://github.com/image-rs/fdeflate"
+ },
+ {
+  "name": "flagset",
+  "version": "0.4.7",
+  "license": "Apache-2.0",
+  "kind": "Rust",
+  "url": "https://github.com/enarx/flagset"
  },
  {
   "name": "flate2",
@@ -1377,6 +1405,13 @@
   "license": "BSD-3-Clause OR Apache-2.0",
   "kind": "Rust",
   "url": "https://github.com/awxkee/pxfm"
+ },
+ {
+  "name": "qrcodegen",
+  "version": "1.8.0",
+  "license": "MIT",
+  "kind": "Rust",
+  "url": "https://github.com/nayuki/QR-Code-generator"
  },
  {
   "name": "quick-error",

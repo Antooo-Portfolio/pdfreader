@@ -29,19 +29,21 @@ fn blank(rotate: i64, crop: bool) -> Vec<u8> {
 struct Form<'a> {
     pdfium: &'a Pdfium,
     doc: PdfDocument<'a>,
+    unread: Vec<eng::barcode::Unread>,
 }
 
 impl<'a> Form<'a> {
     fn open(pdfium: &'a Pdfium, bytes: &[u8]) -> Self {
-        Form { pdfium, doc: pdfium.load_pdf_from_byte_vec(bytes.to_vec(), None).unwrap() }
+        Form { pdfium, doc: pdfium.load_pdf_from_byte_vec(bytes.to_vec(), None).unwrap(), unread: Vec::new() }
     }
     fn bytes(&self) -> Vec<u8> {
         self.doc.save_to_bytes().unwrap()
     }
     fn try_run(&mut self, op: &FormOp) -> Result<Vec<i32>, String> {
         let frame = eng::Frame::of(&self.doc.pages().get(0).unwrap());
-        let (doc, sel) = edit(self.pdfium, &self.bytes(), 0, &frame, op).map_err(|e| e.to_string())?;
+        let (doc, sel, unread) = edit(self.pdfium, &self.bytes(), 0, &frame, op).map_err(|e| e.to_string())?;
         self.doc = doc;
+        self.unread = unread;
         Ok(sel)
     }
     fn run(&mut self, op: FormOp) -> i32 {
@@ -340,4 +342,87 @@ fn nested_names_signed_fields_and_refusals() {
 
     let mut x = Form::open(&pdfium, &nested(true));
     assert_eq!(x.try_run(&FormOp::Delete { indexes: vec![0] }).unwrap_err(), "xfa");
+}
+
+/// Saisie avec ses suites (calculs, codes-barres redessinés), comme le fait l'application.
+fn type_through(f: &Form, index: i32, input: FieldInput) -> eng::formcalc::Outcome {
+    let old = f.field(index).value;
+    f.set(index, input);
+    let mut out = eng::formcalc::after_change(&f.doc, 0, index, &old, true).unwrap();
+    let styles = eng::barcode::styles(&f.bytes()).unwrap();
+    for c in &out.barcodes {
+        if let Some(problem) = eng::barcode::redraw(&f.doc, c, &styles[&c.name]).unwrap() {
+            out.unread.push(eng::barcode::Unread { name: c.name.clone(), problem });
+        }
+    }
+    out
+}
+
+/// Codes-barres : contenu des autres champs ou texte fixe, dessin refait à chaque saisie, réglages, copie,
+/// champ renommé, page tournée. BARCODE_DIR : images à faire relire par un autre logiciel.
+#[test]
+fn barcodes_follow_the_other_fields() {
+    use eng::barcode::{Problem, Symbology};
+    let pdfium = pdfium();
+    for (rotate, kind) in [(0, Symbology::Qr), (90, Symbology::Pdf417), (180, Symbology::DataMatrix), (270, Symbology::Pdf417)] {
+        let mut f = Form::open(&pdfium, &blank(rotate, true));
+        let name = f.add(FieldKind::Text, [30.0, 30.0, 150.0, 20.0], "Nom");
+        let combo = f.add(FieldKind::Combo, [30.0, 60.0, 150.0, 20.0], "Ville");
+        f.add(FieldKind::Signature, [30.0, 90.0, 100.0, 20.0], "Signature");
+        type_through(&f, name, FieldInput::Text { value: "Élodie".into() });
+        let area = [30.0, 130.0, 200.0, 80.0];
+        let code = f.add(FieldKind::Barcode, area, "Code");
+        let p = f.props(code).barcode.unwrap();
+        assert_eq!((p.fields.join(","), p.available.join(","), p.names, p.foreign), ("Nom 1,Ville 1".into(), "Nom 1,Ville 1".into(), true, false));
+        assert_eq!((f.field(code).kind, f.field(code).value.as_str(), f.field(code).read_only), ("barcode", "Nom 1\tVille 1\nÉlodie\t", true));
+        f.update(code, |p| p.barcode.as_mut().unwrap().symbology = kind).unwrap();
+        assert!(f.ink(area) > 2000);
+
+        // Une saisie : même dessin que si le document avait été relu et le code refait.
+        let out = type_through(&f, combo, FieldInput::Choice { index: 1 });
+        assert_eq!((out.barcodes.len(), out.changed_pages.len(), out.unread.len()), (1, 1, 0));
+        assert_eq!(f.field(code).value, "Nom 1\tVille 1\nÉlodie\tOption 2");
+        let shot = |f: &Form| eng::render_page(&f.doc.pages().get(0).unwrap(), 2.0).unwrap();
+        let typed = shot(&f);
+        if let Ok(dir) = std::env::var("BARCODE_DIR") {
+            let t = eng::render_page(&f.doc.pages().get(0).unwrap(), 4.0).unwrap();
+            image::RgbaImage::from_raw(t.width as u32, t.height as u32, t.rgba).unwrap().save(format!("{dir}/{rotate}.png")).unwrap();
+        }
+        f.update(code, |p| p.label = "Résumé".into()).unwrap();
+        let again = shot(&f);
+        let diff = typed.rgba.iter().zip(&again.rgba).filter(|(a, b)| a.abs_diff(**b) > 40).count();
+        assert!(diff < 40, "{rotate} : {diff} différences");
+
+        // Champ renommé, supprimé : le code suit.
+        f.update(name, |p| p.name = "Prénom \"usuel\"".into()).unwrap();
+        assert_eq!(f.props(code).barcode.unwrap().fields[0], "Prénom \"usuel\"");
+        assert!(f.field(code).value.starts_with("Prénom \"usuel\"\tVille 1\n"));
+        // La copie est indépendante.
+        let copy = f.run(FormOp::Duplicate { index: code });
+        f.update(copy, |p| p.barcode.as_mut().unwrap().names = false).unwrap();
+        assert_eq!((f.field(copy).value.as_str(), f.field(code).value.lines().count()), ("Élodie\tOption 2", 2));
+        type_through(&f, name, FieldInput::Text { value: "Zoé".into() });
+        assert_eq!(f.field(copy).value, "Zoé\tOption 2");
+        f.update(copy, |p| p.barcode.as_mut().unwrap().fixed = Some("https://exemple.test/a".into())).unwrap();
+        assert_eq!(type_through(&f, name, FieldInput::Text { value: "Ana".into() }).barcodes.len(), 1);
+        assert_eq!(f.field(copy).value, "https://exemple.test/a");
+        assert_eq!(f.props(copy).barcode.unwrap().fixed.as_deref(), Some("https://exemple.test/a"));
+
+        // Trop petit, puis trop long.
+        f.run(FormOp::Place { items: vec![(code, [30.0, 130.0, 12.0, 12.0])] });
+        assert_eq!(f.unread.iter().map(|u| u.problem).collect::<Vec<_>>(), [Problem::Small]);
+        f.update(copy, |p| p.barcode.as_mut().unwrap().fixed = Some("é".repeat(3000))).unwrap();
+        assert_eq!(f.unread[0].problem, Problem::TooLong);
+        f.run(FormOp::Delete { indexes: vec![name] });
+        assert_eq!(f.field(code - 1).value, "Ville 1\nOption 2");
+    }
+    // Le script écrit donne le même résultat une fois exécuté, comme dans un autre lecteur.
+    let mut f = Form::open(&pdfium, &blank(0, false));
+    let a = f.add(FieldKind::Text, [30.0, 30.0, 150.0, 40.0], "A");
+    f.update(a, |p| p.multiline = true).unwrap();
+    let code = f.add(FieldKind::Barcode, [30.0, 130.0, 90.0, 90.0], "Code");
+    type_through(&f, a, FieldInput::Text { value: "un\r\ndeux".into() });
+    let script = eng::formcalc::collect(&f.doc).into_iter().find(|s| s.index == code).unwrap().calculate;
+    let (value, _) = eng::formcalc::run_script_for_test(&script, &[("A 1", "un\r\ndeux")]).unwrap();
+    assert_eq!((value.as_str(), f.field(code).value.as_str()), ("A 1\nun deux", "A 1\nun deux"));
 }

@@ -3,9 +3,9 @@
  *  la page : tant qu'une action qui change les rangs est en cours, les autres attendent. */
 import { Button, Checkbox, Dialog, IconButton, Menu, MenuItem, MenuSection, MenuTrigger, msg, NumberField, Select, t, TextField, ToolbarSeparator } from "@pdfreader/ui";
 import { clsx } from "clsx";
-import { AlignStartVertical, CircleDot, CopyPlus, List, Signature, SlidersHorizontal, ScanSearch, SquareCheck, SquareChevronDown, TextCursorInput, Trash2, Undo2 } from "lucide-react";
+import { AlignStartVertical, CircleDot, CopyPlus, List, QrCode, Signature, SlidersHorizontal, ScanSearch, SquareCheck, SquareChevronDown, TextCursorInput, Trash2, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Box, DocInfo, EngineClient, Field, FormFieldKind, FormFieldProps, FormOp, Rotation } from "./engine";
+import type { BarcodeSettings, Box, DocInfo, EngineClient, Field, FormFieldKind, FormFieldProps, FormOp, Rotation, UnreadBarcode } from "./engine";
 import { rotateBox, rotationTransform, unrotatePoint } from "./layout";
 import { cursorOf, dragRect, type Handle, HANDLES, unrotateDelta } from "./PageImagesLayer";
 
@@ -16,6 +16,7 @@ export const FORM_KINDS: { id: FormFieldKind; label: string; icon: React.ReactNo
   { id: "combo", label: msg("Liste déroulante"), icon: <SquareChevronDown size={16} />, size: [160, 20] },
   { id: "list", label: msg("Liste à choix visibles"), icon: <List size={16} />, size: [160, 60] },
   { id: "signature", label: msg("Emplacement de signature"), icon: <Signature size={16} />, size: [180, 40] },
+  { id: "barcode", label: msg("Code-barres"), icon: <QrCode size={16} />, size: [90, 90] },
 ];
 /** Début du nom proposé pour un nouveau champ. */
 const BASES: Record<FormFieldKind, string> = {
@@ -25,6 +26,7 @@ const BASES: Record<FormFieldKind, string> = {
   combo: msg("Liste"),
   list: msg("Liste"),
   signature: msg("Signature"),
+  barcode: msg("Code-barres"),
 };
 const kindLabel = (f: Field) => t(FORM_KINDS.find((x) => x.id === f.kind)?.label ?? msg("Bouton"));
 
@@ -101,6 +103,13 @@ function reason(m: string): string {
   if (m.includes("modify_forbidden")) return t("L'auteur de ce document interdit d'en modifier le contenu.");
   if (m.includes("field_not_found")) return t("Ce champ n'a pas été retrouvé dans la page : choisissez-le de nouveau.");
   return t("Le champ n'a pas pu être modifié : {detail}", { detail: m });
+}
+
+/** Pourquoi un code-barres ne se lira pas. */
+export function barcodeMessage(u: UnreadBarcode): string {
+  return u.problem === "small"
+    ? t("Le code-barres « {name} » contient beaucoup de texte pour sa taille : une fois imprimé, il risque de ne pas se lire. Agrandissez-le, ou codez moins de champs.", { name: u.name })
+    : t("Le code-barres « {name} » contient trop de texte : il n'est pas dessiné. Codez moins de champs, ou choisissez le code QR.", { name: u.name });
 }
 
 type Sel = { page: number; indexes: number[] };
@@ -182,6 +191,7 @@ export function useFormEditor(p: {
         if (reshapes) setSel({ page, indexes: r.selected });
         latest.current.onHistory(r.canUndo, r.canRedo);
         if (o.message) latest.current.notify("success", o.message, r.canUndo);
+        if (r.unread[0]) latest.current.notify("info", barcodeMessage(r.unread[0]), false);
         return null;
       } catch (e) {
         const m = String(e);
@@ -707,7 +717,10 @@ export function FieldPropsDialog({ props, onSubmit, onClose }: { props: FormFiel
   const button = p.field === "checkbox" || p.field === "radio";
   const list = options.split("\n").map((o) => o.trim()).filter(Boolean);
   const combOk = p.maxLen > 0 && !p.multiline && !p.password;
-  const valid = p.name.trim() !== "" && (!button || p.export.trim() !== "") && (!choices || list.length > 0);
+  const code = p.barcode;
+  const setCode = (patch: Partial<BarcodeSettings>) => code && set({ barcode: { ...code, ...patch } });
+  const codeOk = !code || code.foreign || (code.fixed === null ? code.fields.length > 0 : code.fixed.trim() !== "");
+  const valid = codeOk && p.name.trim() !== "" && (!button || p.export.trim() !== "") && (!choices || list.length > 0);
   const nameError = error && /name_taken|bad_name/.test(error);
   const exportError = error && /export/.test(error);
   const submit = async () => {
@@ -767,6 +780,66 @@ export function FieldPropsDialog({ props, onSubmit, onClose }: { props: FormFiel
             errorMessage={exportError ? reason(error) : undefined}
           />
         )}
+        {code && (
+          <Select
+            label={t("Sorte de code")}
+            selectedKey={code.symbology}
+            onSelectionChange={(v) => setCode({ symbology: v as BarcodeSettings["symbology"] })}
+            isDisabled={busy}
+            options={[
+              { id: "qr", label: t("Code QR (lu par les téléphones)") },
+              { id: "pdf417", label: t("PDF417 (plus large que haut)") },
+              { id: "dataMatrix", label: t("Data Matrix (le plus petit)") },
+            ]}
+          />
+        )}
+        {code?.foreign && <p className="text-sm text-muted">{t("Le contenu de ce code-barres a été réglé dans un autre logiciel : il est gardé tel quel.")}</p>}
+        {code && !code.foreign && (
+          <Select
+            label={t("Contenu")}
+            selectedKey={code.fixed === null ? "fields" : "fixed"}
+            onSelectionChange={(v) => setCode({ fixed: v === "fields" ? null : (props.barcode?.fixed ?? "") })}
+            isDisabled={busy}
+            options={[
+              { id: "fields", label: t("Ce qui est écrit dans les champs") },
+              { id: "fixed", label: t("Un texte toujours le même (une adresse web…)") },
+            ]}
+          />
+        )}
+        {code && !code.foreign && code.fixed !== null && (
+          <TextField label={t("Texte à coder")} value={code.fixed} onChange={(fixed) => setCode({ fixed })} isDisabled={busy} />
+        )}
+        {code && !code.foreign && code.fixed === null && (
+          <>
+            <fieldset className="flex min-w-0 flex-col gap-1">
+              <legend className="mb-1 text-sm font-medium text-fg">{t("Champs codés")}</legend>
+              {code.available.length ? (
+                <div className="flex max-h-44 flex-col overflow-y-auto rounded-md border border-border-input px-2 py-1">
+                  {code.available.map((name) => (
+                    <Checkbox key={name} isSelected={code.fields.includes(name)} onChange={(on) => setCode({ fields: code.available.filter((n) => (n === name ? on : code.fields.includes(n))) })} isDisabled={busy}>
+                      <span className="break-words">{name}</span>
+                    </Checkbox>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-muted">{t("Le document n'a pas encore d'autre champ. Ajoutez-en, ou codez un texte fixe.")}</p>
+              )}
+              {code.available.length > 1 && (
+                <div className="flex gap-2">
+                  <Button size="sm" variant="ghost" onPress={() => setCode({ fields: code.available })} isDisabled={busy || code.fields.length === code.available.length}>
+                    {t("Tout cocher")}
+                  </Button>
+                  <Button size="sm" variant="ghost" onPress={() => setCode({ fields: [] })} isDisabled={busy || !code.fields.length}>
+                    {t("Tout décocher")}
+                  </Button>
+                </div>
+              )}
+            </fieldset>
+            <Checkbox isSelected={code.names} onChange={(names) => setCode({ names })} isDisabled={busy}>
+              {t("Commencer par une ligne avec les noms des champs")}
+            </Checkbox>
+          </>
+        )}
         {choices && (
           <label className="flex flex-col gap-1">
             <span className="text-sm font-medium text-fg">{t("Choix proposés (un par ligne)")}</span>
@@ -820,12 +893,16 @@ export function FieldPropsDialog({ props, onSubmit, onClose }: { props: FormFiel
               {t("Permettre de taper un autre texte")}
             </Checkbox>
           )}
-          <Checkbox isSelected={p.required} onChange={(required) => set({ required })} isDisabled={busy}>
-            {t("Obligatoire")}
-          </Checkbox>
-          <Checkbox isSelected={p.readOnly} onChange={(readOnly) => set({ readOnly })} isDisabled={busy}>
-            {t("Lecture seule")}
-          </Checkbox>
+          {!code && (
+            <>
+              <Checkbox isSelected={p.required} onChange={(required) => set({ required })} isDisabled={busy}>
+                {t("Obligatoire")}
+              </Checkbox>
+              <Checkbox isSelected={p.readOnly} onChange={(readOnly) => set({ readOnly })} isDisabled={busy}>
+                {t("Lecture seule")}
+              </Checkbox>
+            </>
+          )}
           <Checkbox isSelected={p.border} onChange={(border) => set({ border })} isDisabled={busy}>
             {t("Contour visible")}
           </Checkbox>

@@ -39,6 +39,7 @@ pub struct ScriptedField {
     pub page: i32,
     pub index: i32,
     pub text: bool,
+    pub barcode: bool,
     pub value: String,
     pub calculate: String,
     pub validate: String,
@@ -56,6 +57,11 @@ pub struct Outcome {
     pub alerts: Vec<String>,
     /// Scripts en échec (erreur, délai dépassé) : ignorés.
     pub script_errors: usize,
+    /// Codes-barres dont la valeur a changé : l'apparence est à refaire ([`crate::barcode::redraw`]).
+    #[serde(skip)]
+    pub barcodes: Vec<crate::barcode::Changed>,
+    /// Codes-barres redessinés qui ne se liront pas.
+    pub unread: Vec<crate::barcode::Unread>,
 }
 
 /* ------------------------------------------------------------------ lecture des scripts */
@@ -77,7 +83,7 @@ pub fn collect(doc: &PdfDocument) -> Vec<ScriptedField> {
         let n = unsafe { b.FPDFPage_GetAnnotCount(fp.page) };
         for i in 0..n.min(5000) {
             let Some(a) = get_annot(b, fp.page, i) else { continue };
-            if unsafe { b.FPDFAnnot_GetSubtype(a.h) } as i32 != WIDGET {
+            if unsafe { b.FPDFAnnot_GetSubtype(a.h) } != WIDGET {
                 continue;
             }
             let name = read_wide(|buf, len| unsafe { b.FPDFAnnot_GetFormFieldName(fp.form, a.h, buf, len as _) as u64 });
@@ -90,6 +96,7 @@ pub fn collect(doc: &PdfDocument) -> Vec<ScriptedField> {
                 name,
                 page: p,
                 index: i,
+                barcode: crate::barcode::is_barcode(b, a.h),
                 text: t == FIELD_TEXTFIELD || t == FIELD_COMBOBOX,
                 value,
                 calculate: script(b, fp.form, a.h, AA_CALCULATE),
@@ -172,10 +179,10 @@ fn parse_calc(src: &str) -> Calc {
     if s.is_empty() {
         return Calc::None;
     }
-    if let Some(start) = s.find("BVCALC") {
-        if let Some(end) = s[start..].find("EVCALC") {
-            return Calc::Expr(s[start + 6..start + end].trim().to_string());
-        }
+    if let Some(start) = s.find("BVCALC")
+        && let Some(end) = s[start..].find("EVCALC")
+    {
+        return Calc::Expr(s[start + 6..start + end].trim().to_string());
     }
     // Un seul appel, rien d'autre : sinon on laisse QuickJS l'exécuter tel quel.
     if let Some(rest) = s.strip_prefix("AFSimple_Calculate") {
@@ -496,15 +503,15 @@ pub fn after_change(doc: &PdfDocument, page: i32, index: i32, old: &str, run_js_
     if reject.is_none() {
         match parse_validate(&target.validate) {
             Validate::Range { min, max } => {
-                if let Some(n) = make_number(&target.value) {
-                    if min.is_some_and(|m| n < m) || max.is_some_and(|m| n > m) {
-                        reject = Some(match (min, max) {
-                            (Some(a), Some(b)) => format!("range:{}:{}", format_number(a), format_number(b)),
-                            (Some(a), None) => format!("min:{}", format_number(a)),
-                            (None, Some(b)) => format!("max:{}", format_number(b)),
-                            _ => "invalid".into(),
-                        });
-                    }
+                if let Some(n) = make_number(&target.value)
+                    && (min.is_some_and(|m| n < m) || max.is_some_and(|m| n > m))
+                {
+                    reject = Some(match (min, max) {
+                        (Some(a), Some(b)) => format!("range:{}:{}", format_number(a), format_number(b)),
+                        (Some(a), None) => format!("min:{}", format_number(a)),
+                        (None, Some(b)) => format!("max:{}", format_number(b)),
+                        _ => "invalid".into(),
+                    });
                 }
             }
             Validate::Js(src) if run_js_scripts => match run_js(&src, "Validate", &target.name, &target.value, &values) {
@@ -539,6 +546,7 @@ pub fn after_change(doc: &PdfDocument, page: i32, index: i32, old: &str, run_js_
                     if nums.is_empty() && (op == "MIN" || op == "MAX") { Some(String::new()) } else { Some(format_number(aggregate(&op, &nums))) }
                 }
                 Calc::Expr(e) => eval_sfn(&e, &values).map(format_number),
+                Calc::Js(src) if f.barcode && src.starts_with(crate::barcode::MARK) => crate::barcode::computed(&src, &values),
                 Calc::Js(src) if run_js_scripts => match run_js(&src, "Calculate", &f.name, &f.value, &values) {
                     Ok(r) => {
                         out.alerts.extend(r.alerts);
@@ -557,14 +565,20 @@ pub fn after_change(doc: &PdfDocument, page: i32, index: i32, old: &str, run_js_
                 },
                 _ => None,
             };
-            if let Some(v) = computed {
-                if v != f.value {
+            if let Some(v) = computed
+                && v != f.value
+            {
+                if f.barcode {
+                    crate::barcode::set_value(doc, f.page, f.index, &v)?;
+                    out.barcodes.retain(|c| (c.page, c.index) != (f.page, f.index));
+                    out.barcodes.push(crate::barcode::Changed { page: f.page, index: f.index, name: f.name.clone(), value: v.clone() });
+                } else {
                     force_set(doc, f.page, f.index, &v)?;
-                    f.value = v.clone();
-                    values.insert(f.name.clone(), v);
-                    changed.insert(f.page);
-                    any = true;
                 }
+                f.value = v.clone();
+                values.insert(f.name.clone(), v);
+                changed.insert(f.page);
+                any = true;
             }
         }
         if !any {

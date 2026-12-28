@@ -136,6 +136,9 @@ def native_components():
             sys.exit("licence de QuickJS introuvable (lancer cargo fetch)")
         out.append({"name": "QuickJS (quickjs-ng, dans rquickjs-sys)", "version": m.group(1), "license": "MIT", "kind": "natif",
                     "url": "https://github.com/quickjs-ng/quickjs", "texts": [("LICENSE", open(found[0], encoding="utf-8").read().strip())]})
+    # Table des traits PDF417 (données reprises, l'encodeur est à nous).
+    out.append({"name": "pdf417 (table des symboles)", "version": "0.2.1", "license": "MIT", "kind": "natif", "url": "https://github.com/Sofiman/pdf417",
+                "texts": [("LICENSE", open(os.path.join(ROOT, "tools", "licenses", "pdf417-LICENSE.txt"), encoding="utf-8").read().strip())]})
     return out
 
 

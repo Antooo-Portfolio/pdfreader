@@ -78,7 +78,7 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_STYLES, hitTest, isMarkupTool, isMultiPoint, KIND_LABELS, SHAPE_KINDS, STAMP_LABELS, STROKE_KINDS, type Tool, type ToolStyle, type ToolStyles, tint, toHex } from "./annot";
 import { JoinedFile, PropertyBar, SIGN_SIZE } from "./AnnotTools";
-import { FieldPropsDialog, FORM_KINDS, FormBar, useFormEditor } from "./FormEditor";
+import { barcodeMessage, FieldPropsDialog, FORM_KINDS, FormBar, useFormEditor } from "./FormEditor";
 import { CommentsPanel } from "./CommentsPanel";
 import { useUnread } from "./unread";
 import { CertSignDialog, type SignPlace } from "./CertSignDialog";
@@ -1213,6 +1213,8 @@ export function DocumentView({
 
   const formScriptsRef = useRef(formScripts);
   formScriptsRef.current = formScripts;
+  /** Codes-barres illisibles déjà signalés : pas à chaque lettre tapée. */
+  const unreadTold = useRef(new Set<string>());
   const setField = useCallback(
     async (p: number, index: number, input: FieldInput): Promise<Field[] | null> => {
       const r = await attempt(() => engine.setField(info.id, p, index, input, formScriptsRef.current), t("La saisie n'a pas pu être enregistrée"));
@@ -1231,7 +1233,12 @@ export function DocumentView({
       onAnnotated(p);
       const why = r.outcome.rejected;
       if (why) toast({ tone: "error", message: rejectionMessage(why) });
-      else if (r.outcome.alerts[0]) toast({ tone: "info", message: t("Message du formulaire : {message}", { message: r.outcome.alerts[0].slice(0, 300) }) });
+      const mute = r.outcome.unread.find((u) => !unreadTold.current.has(`${u.problem} ${u.name}`));
+      if (mute) {
+        unreadTold.current.add(`${mute.problem} ${mute.name}`);
+        toast({ tone: "info", message: barcodeMessage(mute) });
+      }
+      if (!why && r.outcome.alerts[0]) toast({ tone: "info", message: t("Message du formulaire : {message}", { message: r.outcome.alerts[0].slice(0, 300) }) });
       return r.fields;
     },
     [attempt, engine, info.id, onAnnotated, toast],

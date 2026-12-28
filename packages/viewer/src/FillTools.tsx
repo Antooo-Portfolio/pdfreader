@@ -124,6 +124,10 @@ function FieldControl({ f, k, disabled, highlight, onSet, onSign }: { f: Field; 
     );
   }
 
+  if (f.kind === "barcode") {
+    return <div role="img" aria-label={t("Code-barres « {name} » : {value}", { name: label, value: f.value || t("vide") })} className="pointer-events-none absolute" style={box} data-barcode-field />;
+  }
+
   if (f.kind === "signature") {
     // Déjà signé (ou verrouillé) : son apparence suffit.
     if (f.readOnly)

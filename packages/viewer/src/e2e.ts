@@ -2458,6 +2458,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.reading = await runPhase2Reading(engine, actions, path, await engine.e2ePause());
       r.ok = (r.reading as { ok: boolean }).ok;
+    } else if (stage === "champs") {
+      // Seulement les champs de formulaire.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.forms = await runPhase2Forms(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.forms as { ok: boolean }).ok;
     } else if (stage === "paragraphe") {
       // Seulement la modification d'un paragraphe entier.
       const path = first?.path;
@@ -3732,7 +3738,7 @@ async function runPhase2PageImages(engine: EngineClient, actions: AppActions, pa
 
 /** Phase 2, « Champs de formulaire » : tracer, régler, ajouter un choix, aligner, ordonner, supprimer,
  *  annuler, remplir, enregistrer et relire. */
-async function runPhase2Forms(engine: EngineClient, actions: AppActions, path: string) {
+async function runPhase2Forms(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
   const r: Record<string, unknown> = {};
   const checks: Record<string, boolean> = {};
   const dir = dirOf(path);
@@ -3877,6 +3883,27 @@ async function runPhase2Forms(engine: EngineClient, actions: AppActions, path: s
     r.deleted = { afterDelete, undone };
     checks.deleted = afterDelete === 3 && undone === true;
 
+    step = "code-barres";
+    await kind("Code-barres");
+    await onPage(300, 60, 100, 100);
+    f = await list();
+    const code = f.find((x) => x.kind === "barcode")!;
+    r.barcode = { value: code.value, rect: code.rect };
+    (await pressed("Régler…")).click();
+    const codeDlg = await waitFor(() => document.querySelector<HTMLElement>("[data-field-dialog]"), 5000);
+    const ticks = () => Array.from(codeDlg.querySelectorAll<HTMLInputElement>('fieldset input[type="checkbox"]'));
+    const offered = ticks().map((c) => c.checked);
+    await sleep(pauseMs);
+    // La case à cocher n'est pas codée.
+    ticks()[offered.length - 1]!.click();
+    await sleep(60);
+    apply().click();
+    await waitFor(() => (document.querySelector("[data-field-dialog]") ? null : true), 5000);
+    await settled();
+    const fewer = (await list()).find((x) => x.kind === "barcode")!.value;
+    r.barcodeSet = { offered, fewer };
+    checks.barcode = near(code.rect, [300, 60, 100, 100]) && offered.length === 3 && offered.every(Boolean) && code.value.split("\n")[0]!.split("\t").length === 3 && fewer.split("\n")[0]!.split("\t").length === 2;
+
     step = "remplir";
     actions.doc()?.setTool("select");
     await waitFor(() => (page0.querySelector("[data-form-layer]") ? null : true), 4000);
@@ -3885,6 +3912,10 @@ async function runPhase2Forms(engine: EngineClient, actions: AppActions, path: s
     await a.setField(0, f.find((x) => x.kind === "text")!.index, { kind: "text", value: "Élodie" });
     await a.setField(0, f.filter((x) => x.kind === "radio")[1]!.index, { kind: "checked", checked: true });
     checks.shown = !!input;
+    await sleep(pauseMs);
+    const coded = await waitFor(() => page0.querySelector<HTMLElement>("[data-barcode-field]"), 4000).catch(() => null);
+    r.coded = coded?.getAttribute("aria-label");
+    checks.coded = !!coded && /Élodie/.test(coded.getAttribute("aria-label") ?? "");
 
     step = "enregistrer, relire";
     const saved = await actions.save(doc.id);
@@ -3894,7 +3925,7 @@ async function runPhase2Forms(engine: EngineClient, actions: AppActions, path: s
     if (!back) throw new Error("relecture impossible");
     const again = await engine.fields(back.id, 0);
     r.reload = { saved, fields: again.map((x) => [x.kind, x.name, x.value, x.checked]) };
-    checks.reload = saved && back.hasForm && again.length === 4 && again.find((x) => x.kind === "text")!.value === "Élodie" && again.filter((x) => x.kind === "radio")[1]!.checked;
+    checks.reload = saved && back.hasForm && again.length === 5 && again.find((x) => x.kind === "barcode")!.value.includes("Élodie") && again.find((x) => x.kind === "text")!.value === "Élodie" && again.filter((x) => x.kind === "radio")[1]!.checked;
     await actions.closeDoc(back.id);
   } catch (err) {
     r.error = `${step} : ${String(err)}`;

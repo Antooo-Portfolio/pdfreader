@@ -297,7 +297,7 @@ export interface CertSignRequest {
   certify?: CertifyLevel | null;
 }
 
-export type FieldKind = "text" | "checkbox" | "radio" | "combo" | "list" | "button" | "signature" | "unknown";
+export type FieldKind = "text" | "checkbox" | "radio" | "combo" | "list" | "button" | "signature" | "barcode" | "unknown";
 
 /** Champ de formulaire (un widget). Coordonnées en points depuis le haut à gauche. */
 export interface Field {
@@ -333,6 +333,13 @@ export interface FormOutcome {
   rejected: string | null;
   alerts: string[];
   scriptErrors: number;
+  /** Codes-barres recalculés qui ne se liront pas. */
+  unread: UnreadBarcode[];
+}
+/** `small` : carrés trop fins une fois imprimés ; `tooLong` : plus de texte que le code n'en contient. */
+export interface UnreadBarcode {
+  name: string;
+  problem: "small" | "tooLong";
 }
 
 export interface SetFieldResult {
@@ -1050,7 +1057,19 @@ export interface PageImagesResult {
   canRedo: boolean;
 }
 
-export type FormFieldKind = "text" | "checkbox" | "radio" | "combo" | "list" | "signature";
+export type FormFieldKind = "text" | "checkbox" | "radio" | "combo" | "list" | "signature" | "barcode";
+export interface BarcodeSettings {
+  symbology: "qr" | "pdf417" | "dataMatrix";
+  /** Texte toujours le même ; null : valeurs des champs `fields`. */
+  fixed: string | null;
+  fields: string[];
+  /** Première ligne : noms des champs. */
+  names: boolean;
+  /** Contenu réglé par un autre logiciel. */
+  foreign: boolean;
+  /** Champs du document qui peuvent être codés. */
+  available: string[];
+}
 /** Réglages d'un champ de formulaire. */
 export interface FormFieldProps {
   field: FormFieldKind;
@@ -1071,6 +1090,7 @@ export interface FormFieldProps {
   editable: boolean;
   export: string;
   border: boolean;
+  barcode: BarcodeSettings | null;
 }
 export type FormOp =
   | { kind: "add"; field: FormFieldKind; rect: Box; base: string; choice: string }
@@ -1084,6 +1104,8 @@ export interface FormEditResult {
   /** Rangs des champs touchés. */
   selected: number[];
   props: FormFieldProps | null;
+  /** Codes-barres redessinés qui ne se liront pas. */
+  unread: UnreadBarcode[];
   info: DocInfo | null;
   canUndo: boolean;
   canRedo: boolean;

@@ -16,6 +16,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream, StringFormat, dictio
 use serde::{Deserialize, Serialize};
 
 use crate::Frame;
+use crate::barcode::{self, Barcode, Problem, Style, Unread};
 use crate::detect::Found;
 use crate::fill::FieldInput;
 use crate::surgery::dict_at;
@@ -48,6 +49,8 @@ pub enum FieldKind {
     Combo,
     List,
     Signature,
+    /// Texte dessiné en code-barres, calculé à partir des autres champs.
+    Barcode,
 }
 
 /// Réglages d'un champ. Ceux qui ne concernent pas son type sont ignorés à l'écriture.
@@ -78,6 +81,9 @@ pub struct FieldProps {
     /// Valeur d'une case cochée ou d'un bouton radio choisi.
     pub export: String,
     pub border: bool,
+    /// Réglages d'un code-barres.
+    #[serde(default)]
+    pub barcode: Option<Barcode>,
 }
 
 /// Opération sur les champs d'une page. `rect` : [x, y, largeur, hauteur] en points depuis le haut à
@@ -105,6 +111,8 @@ pub struct Edited {
     pub selected: Vec<i32>,
     /// Valeurs à saisir de nouveau, une fois le document relu, pour refaire leur apparence.
     pub refill: Vec<(i32, FieldInput)>,
+    /// Codes-barres redessinés qui ne se liront pas.
+    pub unread: Vec<Unread>,
 }
 
 /* ------------------------------------------------------------------ lecture */
@@ -173,7 +181,7 @@ fn kids(doc: &Document, id: ObjectId) -> Vec<ObjectId> {
 }
 
 /// Widgets d'un champ : lui-même, ou ses enfants sans nom.
-fn widgets_of(doc: &Document, field: ObjectId) -> Vec<ObjectId> {
+pub(crate) fn widgets_of(doc: &Document, field: ObjectId) -> Vec<ObjectId> {
     let list: Vec<ObjectId> = kids(doc, field).into_iter().filter(|k| doc.get_dictionary(*k).is_ok_and(|d| !d.has(b"T"))).collect();
     if list.is_empty() { vec![field] } else { list }
 }
@@ -185,6 +193,7 @@ fn flags(doc: &Document, id: ObjectId) -> i64 {
 pub(crate) fn kind_of(doc: &Document, id: ObjectId) -> Option<FieldKind> {
     let ff = flags(doc, id);
     match inherited(doc, id, b"FT")?.as_name().ok()? {
+        b"Tx" if inherited(doc, id, b"PMD").is_some() => Some(FieldKind::Barcode),
         b"Tx" => Some(FieldKind::Text),
         b"Btn" if ff & PUSHBUTTON != 0 => None,
         b"Btn" if ff & RADIO != 0 => Some(FieldKind::Radio),
@@ -287,7 +296,7 @@ fn da_of(doc: &Document, widget: ObjectId) -> String {
     own.or_else(form).and_then(|o| o.as_str().map(|s| String::from_utf8_lossy(s).into_owned()).ok()).unwrap_or_else(|| "/Helv 0 Tf 0 g".into())
 }
 
-fn border_of(doc: &Document, widget: ObjectId) -> Option<([f32; 3], f32)> {
+pub(crate) fn border_of(doc: &Document, widget: ObjectId) -> Option<([f32; 3], f32)> {
     let d = doc.get_dictionary(widget).ok()?;
     let c = dict_at(doc, d.get(b"MK").ok())?.get(b"BC").ok()?.as_array().ok()?.iter().filter_map(number).collect::<Vec<_>>();
     let width = dict_at(doc, d.get(b"BS").ok()).and_then(|b| b.get(b"W").ok().and_then(number)).unwrap_or(1.0);
@@ -296,7 +305,7 @@ fn border_of(doc: &Document, widget: ObjectId) -> Option<([f32; 3], f32)> {
 }
 
 /// Couleur (1, 3 ou 4 composantes) en RVB ; aucune composante : transparent.
-fn color(c: &[f32]) -> Option<[f32; 3]> {
+pub(crate) fn color(c: &[f32]) -> Option<[f32; 3]> {
     match c {
         [g] => Some([*g; 3]),
         [r, g, b] => Some([*r, *g, *b]),
@@ -329,7 +338,25 @@ fn props_of(doc: &Document, widget: ObjectId) -> Option<FieldProps> {
         editable: field == FieldKind::Combo && ff & EDITABLE != 0,
         export: export.or_else(|| on_state(doc, widget).map(|n| state_text(&n))).unwrap_or_default(),
         border: border_of(doc, widget).is_some(),
+        barcode: (field == FieldKind::Barcode).then(|| Barcode { available: codable(doc), ..barcode::settings(doc, widget) }),
     })
+}
+
+/// Champs dont un code-barres peut porter la valeur, dans l'ordre des pages.
+fn codable(doc: &Document) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for page in doc.get_pages().into_values() {
+        for w in annots(doc, page).0.iter().filter_map(|a| a.as_reference().ok()).filter(|a| doc.get_dictionary(*a).is_ok_and(is_widget)) {
+            if kind_of(doc, w).is_none_or(|k| matches!(k, FieldKind::Signature | FieldKind::Barcode)) || flags(doc, w) & PASSWORD != 0 && kind_of(doc, w) == Some(FieldKind::Text) {
+                continue;
+            }
+            let name = full_name(doc, field_of(doc, w));
+            if !name.is_empty() && !out.contains(&name) {
+                out.push(name);
+            }
+        }
+    }
+    out
 }
 
 /// Réglages du champ de rang `index` (None : bouton, ou champ que l'on ne sait pas régler).
@@ -433,12 +460,6 @@ fn look(doc: &mut Document, widget: ObjectId, helv: Option<ObjectId>, what: &Loo
     let turn = mk.get(b"R").and_then(|r| r.as_i64()).unwrap_or(0).rem_euclid(360) / 90;
     let (cw, ch) = (r - l, t - b);
     let (w, h) = if turn % 2 == 1 { (ch, cw) } else { (cw, ch) };
-    let matrix = match turn {
-        1 => [0.0, 1.0, -1.0, 0.0, cw, 0.0],
-        2 => [-1.0, 0.0, 0.0, -1.0, cw, ch],
-        3 => [0.0, -1.0, 1.0, 0.0, 0.0, ch],
-        _ => [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-    };
     let back = mk.get(b"BG").ok().and_then(|c| c.as_array().ok()).and_then(|c| color(&c.iter().filter_map(number).collect::<Vec<_>>()));
     let border = border_of(doc, widget);
     let round = matches!(what, Look::Mark { radio: true }) || (kind_of(doc, widget) == Some(FieldKind::Radio));
@@ -479,17 +500,42 @@ fn look(doc: &mut Document, widget: ObjectId, helv: Option<ObjectId>, what: &Loo
             put("ET Q EMC ".into());
         }
     }
-    let mut d = dictionary! {
-        "Type" => "XObject", "Subtype" => "Form", "FormType" => 1,
-        "BBox" => vec![Object::Integer(0), Object::Integer(0), Object::Real(w), Object::Real(h)],
-        "Matrix" => matrix.iter().map(|v| Object::Real(*v)).collect::<Vec<_>>(),
-    };
     let mut res = Dictionary::new();
     if let Some(f) = helv {
         res.set("Font", dictionary! { "Helv" => f });
     }
-    d.set("Resources", res);
-    Ok(doc.add_object(Stream::new(d, s)))
+    Ok(appearance(doc, (cw, ch), turn, res, s))
+}
+
+/// Apparence d'un cadre de `cw` × `ch` points, dont le contenu est dessiné droit puis tourné.
+fn appearance(doc: &mut Document, (cw, ch): (f32, f32), turn: i64, resources: Dictionary, content: Vec<u8>) -> ObjectId {
+    let (w, h) = if turn % 2 == 1 { (ch, cw) } else { (cw, ch) };
+    let d = dictionary! {
+        "Type" => "XObject", "Subtype" => "Form", "FormType" => 1,
+        "BBox" => vec![Object::Integer(0), Object::Integer(0), Object::Real(w), Object::Real(h)],
+        "Matrix" => barcode::turned(turn, cw, ch).iter().map(|v| Object::Real(*v)).collect::<Vec<_>>(),
+        "Resources" => resources,
+    };
+    doc.add_object(Stream::new(d, content))
+}
+
+/// Dessine un code-barres dans l'apparence de son champ.
+pub(crate) fn draw_code(doc: &mut Document, widget: ObjectId, style: &Style, value: &str) -> Result<Option<Problem>> {
+    let (l, b, r, t) = rect_of(doc, widget).context("champ sans position")?;
+    let (cw, ch) = (r - l, t - b);
+    let (w, h) = if style.turn % 2 == 1 { (ch, cw) } else { (cw, ch) };
+    let (content, problem) = style.draw(value, w, h);
+    let n = appearance(doc, (cw, ch), style.turn, Dictionary::new(), content.into_bytes());
+    doc.get_dictionary_mut(widget)?.set("AP", dictionary! { "N" => n });
+    // Dimensions du code, en pouces, que la norme veut dans les réglages.
+    for id in [widget, field_of(doc, widget)] {
+        let Some(mut pmd) = doc.get_dictionary(id)?.get(b"PMD").ok().and_then(|o| dict_at(doc, Some(o))) else { continue };
+        pmd.set("Width", w / 72.0);
+        pmd.set("Height", h / 72.0);
+        doc.get_dictionary_mut(id)?.set("PMD", pmd);
+        break;
+    }
+    Ok(problem)
 }
 
 fn ellipse(cx: f32, cy: f32, r: f32) -> String {
@@ -554,6 +600,8 @@ fn redraw(doc: &mut Document, field: ObjectId) -> Result<Option<FieldInput>> {
             }
             Ok(None)
         }
+        // Dessiné par `barcode::refresh`, une fois tous les champs à jour.
+        FieldKind::Barcode => Ok(None),
         FieldKind::Text | FieldKind::Combo | FieldKind::List => {
             let refill = value_input(doc, widgets[0]);
             let held = inherited(doc, widgets[0], b"V").is_some_and(|v| !text(doc, &v).is_empty() || v.as_array().is_ok_and(|a| !a.is_empty()));
@@ -760,6 +808,7 @@ fn update(doc: &mut Document, widget: ObjectId, p: &FieldProps) -> Result<Option
             bail!("name_taken");
         }
         doc.get_dictionary_mut(field)?.set("T", text_string(last));
+        barcode::rename(doc, &old.name, name)?;
     }
     if p.label.trim() != old.label {
         let label = p.label.trim();
@@ -824,6 +873,10 @@ fn update(doc: &mut Document, widget: ObjectId, p: &FieldProps) -> Result<Option
     }
     if matches!(old.field, FieldKind::Checkbox | FieldKind::Radio) && p.export.trim() != old.export {
         set_export(doc, field, widget, &p.export)?;
+    }
+    if let (FieldKind::Barcode, Some(b)) = (old.field, &p.barcode) {
+        let same = old.barcode.as_ref().is_some_and(|o| o.foreign == b.foreign);
+        barcode::set_settings(doc, field, b, same)?;
     }
     if p.border != old.border {
         for w in &widgets {
@@ -898,7 +951,19 @@ fn duplicate(doc: &mut Document, form: ObjectId, frame: &Frame, page: ObjectId, 
     d.set("T", text_string(&free_name(last, |n| taken.contains_key(n))));
     d.set("NM", Object::String(new_id(), StringFormat::Literal));
     let on = on_state(doc, widget);
+    let code = p.barcode.as_ref().filter(|b| !b.foreign);
+    let script = inherited(doc, widget, b"AA").filter(|_| p.field == FieldKind::Barcode);
     let id = doc.add_object(Object::Dictionary(d));
+    if let Some(b) = code {
+        barcode::set_settings(doc, id, b, true)?;
+    } else if let (Some(aa), Some(pmd)) = (script, inherited(doc, widget, b"PMD")) {
+        let d = doc.get_dictionary_mut(id)?;
+        d.set("AA", aa);
+        d.set("PMD", pmd);
+    }
+    if p.field == FieldKind::Barcode {
+        calculated(doc, form, id)?;
+    }
     if matches!(p.field, FieldKind::Checkbox | FieldKind::Radio) {
         draw_button(doc, id, p.field, &on.unwrap_or_else(|| b"Oui".to_vec()))?;
     } else {
@@ -908,13 +973,21 @@ fn duplicate(doc: &mut Document, form: ObjectId, frame: &Frame, page: ObjectId, 
     Ok(id)
 }
 
+/// Ajoute un champ à l'ordre de calcul : les autres lecteurs n'exécutent que les scripts de cette liste.
+fn calculated(doc: &mut Document, form: ObjectId, field: ObjectId) -> Result<()> {
+    let mut co = doc.get_dictionary(form)?.get(b"CO").ok().and_then(|o| doc.dereference(o).ok()).and_then(|(_, o)| o.as_array().ok().cloned()).unwrap_or_default();
+    co.push(Object::Reference(field));
+    doc.get_dictionary_mut(form)?.set("CO", Object::Array(co));
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn add(doc: &mut Document, form: ObjectId, frame: &Frame, page: ObjectId, field: FieldKind, rect: [f32; 4], base: &str, choice: &str) -> Result<ObjectId> {
     let taken = names(doc);
     let name = text_string(&free_name(base, |n| taken.contains_key(n)));
     let mut w = new_widget(page, place(frame, rect)?, frame.rot);
     let ft = match field {
-        FieldKind::Text => "Tx",
+        FieldKind::Text | FieldKind::Barcode => "Tx",
         FieldKind::Checkbox | FieldKind::Radio => "Btn",
         FieldKind::Combo | FieldKind::List => "Ch",
         FieldKind::Signature => "Sig",
@@ -929,16 +1002,31 @@ fn add(doc: &mut Document, form: ObjectId, frame: &Frame, page: ObjectId, field:
     } else {
         w.set("FT", ft);
         w.set("T", name);
-        if matches!(field, FieldKind::Text | FieldKind::Combo | FieldKind::List) {
+        if matches!(field, FieldKind::Text | FieldKind::Combo | FieldKind::List | FieldKind::Barcode) {
             w.set("DA", Object::string_literal("/Helv 0 Tf 0 g"));
         }
         if matches!(field, FieldKind::Combo | FieldKind::List) {
             w.set("Ff", if field == FieldKind::Combo { COMBO } else { 0 });
             w.set("Opt", (1..=3).map(|n| text_string(&format!("{} {n}", choice.trim()))).collect::<Vec<_>>());
         }
+        if field == FieldKind::Barcode {
+            // Fond blanc : lisible même posé sur une couleur.
+            w.set("Ff", READONLY | MULTILINE);
+            let mut mk = dict_at(doc, w.get(b"MK").ok()).unwrap_or_default();
+            mk.remove(b"BC");
+            mk.set("BG", vec![Object::Integer(1)]);
+            w.set("MK", mk);
+            w.remove(b"BS");
+        }
         let id = doc.add_object(w);
         (id, id)
     };
+    if field == FieldKind::Barcode {
+        // Tous les champs déjà là, à ajuster dans les réglages.
+        let b = Barcode { fields: codable(doc), names: true, ..Default::default() };
+        barcode::set_settings(doc, id, &b, true)?;
+        calculated(doc, form, id)?;
+    }
     if matches!(field, FieldKind::Checkbox | FieldKind::Radio) {
         let on = if field == FieldKind::Radio { on } else { "Oui".into() };
         // Signe utilisé par les autres logiciels s'ils redessinent le bouton.
@@ -1142,19 +1230,35 @@ pub fn apply(plain: &[u8], page: i32, frame: &Frame, op: &FormOp) -> Result<Edit
             doc.get_dictionary_mut(pid)?.set("Tabs", "W");
         }
     }
+    set_annots(&mut doc, pid, list.clone(), holder)?;
+    // Codes-barres : valeurs en cours de réécriture comprises.
+    let mut typed: HashMap<ObjectId, String> = HashMap::new();
+    for (id, v) in &refill {
+        let value = match v {
+            FieldInput::Text { value } => value.clone(),
+            FieldInput::Choice { index } => {
+                let all = options(&doc, *id);
+                let Some((label, o)) = all.get(*index as usize) else { continue };
+                o.as_array().ok().and_then(|p| p.first()).map_or_else(|| label.clone(), |e| text(&doc, e))
+            }
+            FieldInput::Checked { .. } => continue,
+        };
+        typed.insert(field_of(&doc, *id), value);
+    }
+    let moved: HashSet<ObjectId> = touched.iter().filter(|id| doc.objects.contains_key(id)).map(|id| field_of(&doc, *id)).collect();
+    let unread = barcode::refresh(&mut doc, &typed, &moved)?;
     let at = |id: ObjectId| list.iter().position(|o| o.as_reference().ok() == Some(id)).map(|i| i as i32);
     let selected = touched.iter().filter_map(|id| at(*id)).collect();
     let refill = refill.into_iter().filter_map(|(id, v)| Some((at(id)?, v))).collect();
-    set_annots(&mut doc, pid, list, holder)?;
     doc.prune_objects();
     let mut bytes = Vec::new();
     doc.save_to(&mut bytes).context("écriture du document")?;
-    Ok(Edited { bytes, selected, refill })
+    Ok(Edited { bytes, selected, refill, unread })
 }
 
 /// Applique `op`, relit le document et refait l'apparence des champs remplis ; renvoie aussi les
-/// rangs des champs touchés.
-pub fn edit<'a>(pdfium: &'a pdfium_render::prelude::Pdfium, plain: &[u8], page: i32, frame: &Frame, op: &FormOp) -> Result<(pdfium_render::prelude::PdfDocument<'a>, Vec<i32>)> {
+/// rangs des champs touchés et les codes-barres qui ne se liront pas.
+pub fn edit<'a>(pdfium: &'a pdfium_render::prelude::Pdfium, plain: &[u8], page: i32, frame: &Frame, op: &FormOp) -> Result<(pdfium_render::prelude::PdfDocument<'a>, Vec<i32>, Vec<Unread>)> {
     let e = apply(plain, page, frame, op)?;
     let doc = pdfium.load_pdf_from_byte_vec(e.bytes, None).map_err(|err| anyhow::anyhow!("{err:?}"))?;
     if !e.refill.is_empty() {
@@ -1163,5 +1267,5 @@ pub fn edit<'a>(pdfium: &'a pdfium_render::prelude::Pdfium, plain: &[u8], page: 
             crate::fill::set_field_opts(&doc, &p, *index, value, true)?;
         }
     }
-    Ok((doc, e.selected))
+    Ok((doc, e.selected, e.unread))
 }
