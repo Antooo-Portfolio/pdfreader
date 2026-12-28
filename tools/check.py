@@ -177,6 +177,10 @@ def scenario(n, exe, stage=""):
     r = json.load(open(report, encoding="utf-8"))
     parts = {k: v for k, v in r.items() if isinstance(v, dict) and "ok" in v}
     bad = [f"{k} : {json.dumps(v, ensure_ascii=False)[:1500]}" for k, v in parts.items() if not v["ok"]]
+    # Réponse et réaction reliées à leur commentaire dans le fichier même, pour les autres lecteurs.
+    sent = os.path.join(d, "a-commenter-renvoye.pdf")
+    if os.path.exists(sent) and open(sent, "rb").read().count(b"/IRT ") < 2:
+        bad.append("réactions : réponses non reliées dans le fichier enregistré")
     if not r.get("ok") and not bad:
         bad = [str(r.get("error") or "résultat global faux")]
     return n, len(parts), bad, time.time() - t

@@ -185,7 +185,7 @@ pub fn atomic_write(target: &Path, write: impl FnOnce(&mut File) -> Result<()>) 
         std::process::id()
     ));
     {
-        let mut f = File::create(&tmp)?;
+        let mut f = File::options().read(true).write(true).create(true).truncate(true).open(&tmp)?;
         write(&mut f)?;
         f.flush()?;
         f.sync_all()?;
@@ -200,21 +200,48 @@ pub fn atomic_write(target: &Path, write: impl FnOnce(&mut File) -> Result<()>) 
 /// Écrit directement dans un fichier temporaire (pas de copie en mémoire, même pour 2 Go), puis
 /// le renomme : le document continue de lire l'original pendant l'écriture.
 pub fn save(doc: &PdfDocument, target: &Path, incremental: bool) -> Result<()> {
-    atomic_write(target, |f| {
-        let mut writer = f.try_clone()?;
-        doc.save_to_writer_with_flags(&mut writer, if incremental { 1 } else { 0 })
-            .map_err(|e| anyhow::anyhow!("échec de la sauvegarde : {e:?}"))?;
-        Ok(())
-    })
+    atomic_write(target, |f| write_doc(doc, f, incremental))
+}
+
+fn write_doc(doc: &PdfDocument, f: &mut File, incremental: bool) -> Result<()> {
+    let mut writer = f.try_clone()?;
+    doc.save_to_writer_with_flags(&mut writer, if incremental { 1 } else { 0 }).map_err(|e| anyhow::anyhow!("échec de la sauvegarde : {e:?}"))?;
+    Ok(())
 }
 
 /// Enregistrement complet sans aucun reste. PDFium n'écrit pas les objets inutilisés du fichier d'origine, mais écrit
 /// ceux créés depuis l'ouverture, même retirés (un fichier joint par erreur puis supprimé) : une relecture en fait des
 /// objets d'origine, que le second passage laisse de côté.
 pub fn save_scrubbed(pdfium: &Pdfium, doc: &PdfDocument, target: &Path, password: Option<&str>) -> Result<()> {
+    save(&reread(pdfium, doc, password)?, target, false)
+}
+
+fn reread<'a>(pdfium: &'a Pdfium, doc: &PdfDocument, password: Option<&'a str>) -> Result<PdfDocument<'a>> {
     let bytes = doc.save_to_bytes().map_err(|e| anyhow::anyhow!("échec de la sauvegarde : {e:?}"))?;
-    let again = pdfium.load_pdf_from_byte_vec(bytes, password).map_err(|e| anyhow::anyhow!("relecture impossible : {e:?}"))?;
-    save(&again, target, false)
+    pdfium.load_pdf_from_byte_vec(bytes, password).map_err(|e| anyhow::anyhow!("relecture impossible : {e:?}"))
+}
+
+/// Comment enregistrer un document ouvert.
+pub struct Saving<'a> {
+    pub incremental: bool,
+    /// Ne rien laisser des objets retirés (voir [`save_scrubbed`]).
+    pub scrub: bool,
+    pub password: Option<&'a str>,
+    /// Relier les réponses seulement si l'une d'elles est écrite après cette position (document signé : ne pas toucher
+    /// aux commentaires quand l'utilisateur n'y a pas touché).
+    pub replies_from: u64,
+}
+
+/// Enregistre le document de l'utilisateur, réponses reliées à leurs commentaires ([`threads`]).
+pub fn save_as(pdfium: &Pdfium, doc: &PdfDocument, target: &Path, how: &Saving) -> Result<()> {
+    let again = if how.scrub { Some(reread(pdfium, doc, how.password)?) } else { None };
+    atomic_write(target, |f| {
+        match &again {
+            Some(d) => write_doc(d, f, false)?,
+            None => write_doc(doc, f, how.incremental)?,
+        }
+        threads::complete_file(pdfium, f, how.password, how.replies_from)
+    })
 }
 
 /// Mémoire du processus (octets), pour les mesures.
@@ -225,6 +252,7 @@ pub fn process_memory() -> u64 {
 pub mod reading;
 pub use reading::*;
 pub mod annotations;
+pub mod threads;
 pub mod audit;
 pub mod fonts;
 pub mod fill;

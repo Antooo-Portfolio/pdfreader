@@ -11,8 +11,8 @@
 //! M3 : formes, réponses et statuts. PDFium ne sait ni générer l'apparence d'une ligne ou d'un
 //! polygone, ni écrire leurs coordonnées (/L, /Vertices) : lignes, flèches, polygones et nuages
 //! sont des tracés d'encre marqués de leur nature (clé privée). Il ne sait pas non plus écrire une
-//! référence (/IRT) : nos réponses sont reliées à leur commentaire par une clé privée ; les fils et
-//! statuts écrits par d'autres logiciels (/IRT, /State) sont lus normalement.
+//! référence (/IRT) : nos réponses sont reliées à leur commentaire par une clé privée, remplacée par
+//! le vrai lien à l'enregistrement ([`crate::threads`]) ; les fils et statuts écrits par d'autres logiciels (/IRT, /State) sont lus normalement.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -123,7 +123,8 @@ pub struct Annot {
 }
 
 /// Clés privées de PDFReader.
-const REPLY_KEY: &str = "PDFReaderReplyTo";
+/// Commentaire auquel on répond, tant que le vrai lien n'est pas écrit ([`crate::threads`]).
+pub(crate) const REPLY_KEY: &str = "PDFReaderReplyTo";
 const STATE_KEY: &str = "PDFReaderState";
 const MARKED_KEY: &str = "PDFReaderMarked";
 const REACTION_KEY: &str = "PDFReaderReaction";

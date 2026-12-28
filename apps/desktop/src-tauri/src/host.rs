@@ -745,7 +745,7 @@ fn breaks_certification(e: &Entry) -> bool {
     if e.doc.save_to_writer_with_flags(&mut after, 1).is_err() {
         return false;
     }
-    with_bookmarks(e, after).is_ok_and(|after| eng::signatures::breaks_certification(&before, &after, e.password.as_deref()))
+    with_pending(e, after, true).is_ok_and(|after| eng::signatures::breaks_certification(&before, &after, e.password.as_deref()))
 }
 
 /// Enregistre (sur place ou ailleurs), puis recharge le document depuis le fichier écrit pour que
@@ -766,7 +766,8 @@ fn save(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, target
     }
     // Sur place : incrémental (préserve les signatures). Ailleurs : incrémental aussi, le fichier
     // d'origine est recopié en tête puis la mise à jour ajoutée.
-    let written = if e.scrub { eng::save_scrubbed(pdfium, &e.doc, &target, e.password.as_deref()) } else { eng::save(&e.doc, &target, !e.full_save) };
+    let how = eng::Saving { incremental: !e.full_save, scrub: e.scrub, password: e.password.as_deref(), replies_from: replies_from(e, !e.full_save) };
+    let written = eng::save_as(pdfium, &e.doc, &target, &how);
     written.map_err(|err| {
         if err.to_string().contains("os error 32") || err.to_string().contains("os error 5") {
             "file_locked".to_string()
@@ -1719,13 +1720,20 @@ fn rewrite_doc(
     if same_file && eng::file_mtime(&e.path) != e.mtime {
         return Err("file_changed".into());
     }
-    let plain = with_bookmarks(e, eng::security::plain_bytes(&e.doc).map_err(|e| e.to_string())?)?;
+    let plain = with_pending(e, eng::security::plain_bytes(&e.doc).map_err(|e| e.to_string())?, false)?;
     let bytes = transform(plain)?;
     write_and_reopen(pdfium, docs, id, target, password, &bytes)
 }
 
-/// Signets en attente : écrits dans la copie en clair (fichier temporaire, aussitôt effacé).
-fn with_bookmarks(e: &Entry, mut plain: Vec<u8>) -> Result<Vec<u8>, String> {
+/// D'où chercher des réponses à relier : dans un document signé et complété, seulement parmi ce qui vient d'être ajouté.
+fn replies_from(e: &Entry, incremental: bool) -> u64 {
+    if incremental && signature_count(&e.doc) > 0 { std::fs::metadata(&e.path).map(|m| m.len()).unwrap_or(0) } else { 0 }
+}
+
+/// Ce que PDFium n'écrit pas : liens des réponses, puis signets en attente (fichier temporaire, aussitôt effacé).
+/// `incremental` : `plain` est le fichier d'origine complété.
+fn with_pending(e: &Entry, plain: Vec<u8>, incremental: bool) -> Result<Vec<u8>, String> {
+    let mut plain = eng::threads::complete(plain, e.password.as_deref(), replies_from(e, incremental));
     if let Some(items) = &e.outline {
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         let tmp = std::env::temp_dir().join(format!("pdfreader-{}-{nonce}.pdf", std::process::id()));
@@ -1818,7 +1826,7 @@ fn sign_doc(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, re
     let base = |incremental: bool| {
         let mut b = Vec::new();
         e.doc.save_to_writer_with_flags(&mut b, if incremental { 1 } else { 0 }).map_err(|e| format!("{e:?}"))?;
-        with_bookmarks(e, b)
+        with_pending(e, b, incremental)
     };
     let sign = eng::sign::Request {
         page: req.page,

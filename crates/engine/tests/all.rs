@@ -16,6 +16,7 @@ mod export;
 mod fileannot;
 mod bates;
 mod reactions;
+mod threads;
 mod fill;
 mod formedit;
 mod images;
