@@ -1,6 +1,6 @@
 /** Phase 2, « Signer avec un certificat » : choisir une identité numérique (de Windows, d'un fichier
  *  .pfx, ou créée ici), ce que montre le cadre, puis signer et enregistrer. */
-import { Banner, Button, Checkbox, Dialog, locale, RadioGroup, t, TextField, useToast } from "@pdfreader/ui";
+import { Banner, Button, Checkbox, Dialog, locale, RadioGroup, Select, t, TextField, useToast } from "@pdfreader/ui";
 import { useEffect, useMemo, useState } from "react";
 import type { Box, CertifyLevel, CertSource, DocInfo, EngineClient, Identity, SavedSignature, SaveResult } from "./engine";
 
@@ -33,6 +33,8 @@ export function signError(e: unknown): string {
   if (m.includes("file_locked")) return t("Le fichier est ouvert dans un autre programme.");
   if (m.includes("bad_name")) return t("Indiquez un nom (64 caractères au plus par ligne).");
   if (m.includes("short_password")) return t("Le mot de passe doit faire au moins 6 caractères.");
+  if (m.includes("timestamp_address")) return t("Indiquez l'adresse complète du service d'horodatage, par exemple http://timestamp.digicert.com.");
+  if (m.includes("timestamp_failed")) return t("Le service d'horodatage n'a pas donné de réponse valable : rien n'a été signé. Vérifiez votre connexion, choisissez un autre service, ou signez sans horodatage.");
   return t("La signature a échoué : {detail}", { detail: m });
 }
 
@@ -55,6 +57,13 @@ function textImage(lines: string[]): string {
   lines.forEach((l, i) => c.fillText(l, 4, 4 + i * size * 1.25, canvas.width - 8));
   return canvas.toDataURL("image/png");
 }
+
+/** Services d'horodatage gratuits et ouverts à tous. */
+const SERVICES = [
+  { id: "digicert", name: "DigiCert", url: "http://timestamp.digicert.com" },
+  { id: "freetsa", name: "FreeTSA", url: "https://freetsa.org/tsr" },
+];
+const PREF = "timestampService";
 
 /** Dernière identité utilisée pendant cette séance. */
 let lastUsed: string | null = null;
@@ -92,6 +101,11 @@ export function CertSignDialog({
   /** Certifier : possible tant que personne n'a signé. */
   const [certifying, setCertifying] = useState(false);
   const [level, setLevel] = useState<CertifyLevel>(2);
+  /** Date attestée : à demander à chaque signature, seul le choix du service est retenu. */
+  const [stamping, setStamping] = useState(false);
+  const [service, setService] = useState(SERVICES[0]!.id);
+  const [address, setAddress] = useState("");
+  const timestamp = !stamping ? null : (SERVICES.find((s) => s.id === service)?.url ?? address.trim());
   const certify = certifying && info.signatureCount === 0 ? level : null;
   // Fichier .pfx
   const [path, setPath] = useState("");
@@ -114,6 +128,14 @@ export function CertSignDialog({
   };
   useEffect(() => {
     void load();
+    void engine.preferences().then(
+      (p) => {
+        const v = p[PREF] as { service?: unknown; address?: unknown } | undefined;
+        if (typeof v?.service === "string") setService(v.service);
+        if (typeof v?.address === "string") setAddress(v.address);
+      },
+      () => undefined,
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -189,12 +211,13 @@ export function CertSignDialog({
       const source: CertSource = filed?.id.id === current.id ? filed.source : { kind: "store", id: current.id };
       const r = await engine.certSign(
         info.id,
-        { page: place.page, field: place.field?.index ?? null, rect: place.rect, source, reason, location, lines, certify },
+        { page: place.page, field: place.field?.index ?? null, rect: place.rect, source, reason, location, lines, certify, timestamp },
         withDrawn && !!drawn,
         lines.every((l) => STANDARD.test(l)) ? null : textImage(lines),
         target,
       );
       lastUsed = current.id;
+      if (stamping) void engine.setPreference(PREF, { service, address: address.trim() }).catch(() => undefined);
       onDone(r.info, r.save);
       toast({ tone: "success", message: certify ? t("« {name} » est certifié et enregistré.", { name: r.info.name }) : t("« {name} » est signé et enregistré.", { name: r.info.name }) });
       onClose();
@@ -291,6 +314,30 @@ export function CertSignDialog({
                 {t("Ajouter ma signature dessinée")}
               </Checkbox>
             )}
+            <section className="flex flex-col gap-2" data-timestamp>
+              <Checkbox isSelected={stamping} onChange={setStamping} isDisabled={busy}>
+                {t("Faire attester la date et l'heure par un service sur Internet")}
+              </Checkbox>
+              {stamping && (
+                <div className="flex flex-col gap-2 pl-6">
+                  <div className="flex flex-wrap gap-3">
+                    <Select
+                      label={t("Service d'horodatage")}
+                      options={[...SERVICES.map((s) => ({ id: s.id, label: s.name })), { id: "other", label: t("Autre adresse") }]}
+                      selectedKey={service}
+                      onSelectionChange={(k) => k !== null && setService(String(k))}
+                      isDisabled={busy}
+                      className="w-48"
+                    />
+                    {service === "other" && <TextField label={t("Adresse du service")} value={address} onChange={setAddress} maxLength={500} isDisabled={busy} className="w-72" />}
+                  </div>
+                  {service === "freetsa" && <p className="text-sm text-muted">{t("Windows ne connaît pas FreeTSA : la date sera donnée comme « autorité non vérifiée ».")}</p>}
+                  <p className="text-sm text-muted">
+                    {t("PDFReader n'envoie à ce service qu'une empreinte de votre signature : ni le document, ni votre nom. Comme pour tout site, il voit votre adresse IP. La date ne dépend plus alors de l'horloge de cet ordinateur.")}
+                  </p>
+                </div>
+              )}
+            </section>
             {info.signatureCount === 0 && (
               <section className="flex flex-col gap-2" data-certify>
                 <Checkbox isSelected={certifying} onChange={setCertifying} isDisabled={busy}>

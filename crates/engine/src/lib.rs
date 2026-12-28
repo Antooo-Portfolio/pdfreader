@@ -294,6 +294,8 @@ pub mod security;
 pub mod sign;
 #[cfg(windows)]
 pub mod signatures;
+#[cfg(windows)]
+pub mod stamp;
 pub mod compress;
 pub mod pagetext;
 pub mod textedit;

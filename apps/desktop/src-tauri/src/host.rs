@@ -1967,7 +1967,12 @@ fn sign_doc(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, re
         picture: (!picture.is_empty()).then_some(picture),
         certify: req.certify,
     };
-    let run = |base: &[u8]| eng::sign::sign(base, &sign, signer.room(), &|parts| signer.sign(parts)).map_err(|e| e.to_string());
+    let room = signer.room() + req.timestamp.as_ref().map_or(0, |_| eng::stamp::ROOM);
+    let cms = |parts: &[&[u8]]| {
+        let cms = signer.sign(parts)?;
+        req.timestamp.as_deref().map_or(Ok(cms.clone()), |url| eng::stamp::add(&cms, url))
+    };
+    let run = |base: &[u8]| eng::sign::sign(base, &sign, room, &cms).map_err(|e| e.to_string());
     let bytes = match base(!e.full_save).and_then(|b| run(&b)) {
         // Fichier abîmé que PDFium a su réparer : réécrit proprement avant d'être signé.
         Err(m) if m.contains("unreadable") && signature_count(&e.doc) == 0 => run(&base(false)?)?,

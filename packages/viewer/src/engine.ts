@@ -297,6 +297,8 @@ export interface CertSignRequest {
   lines: string[];
   /** Certifier le document (première signature seulement). */
   certify?: CertifyLevel | null;
+  /** Service qui atteste la date et l'heure (seul envoi sur Internet) ; absent : rien n'est envoyé. */
+  timestamp?: string | null;
 }
 
 export type FieldKind = "text" | "checkbox" | "radio" | "combo" | "list" | "button" | "signature" | "barcode" | "unknown";

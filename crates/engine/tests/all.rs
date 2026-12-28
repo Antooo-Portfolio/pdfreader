@@ -49,6 +49,7 @@ mod security;
 mod sign;
 mod signatures;
 mod spelling;
+mod stamp;
 mod stamps;
 mod structure;
 mod textedit;

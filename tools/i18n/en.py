@@ -1749,6 +1749,14 @@ EN = {
     "Vous, avec tous les droits": "You, with full rights",
     "« {name} » est protégé : seules les personnes choisies pourront l'ouvrir.": "“{name}” is protected: only the chosen people will be able to open it.",
     "« {name} » ne s'ouvre qu'avec l'identité numérique des personnes choisies par son auteur. Aucune de celles de Windows ne convient.": "“{name}” can only be opened with the digital ID of the people chosen by its author. None of those in Windows is suitable.",
+    "Adresse du service": "Service address",
+    "Autre adresse": "Other address",
+    "Faire attester la date et l'heure par un service sur Internet": "Have the date and time certified by a service on the Internet",
+    "Indiquez l'adresse complète du service d'horodatage, par exemple http://timestamp.digicert.com.": "Enter the full address of the timestamping service, for example http://timestamp.digicert.com.",
+    "Le service d'horodatage n'a pas donné de réponse valable : rien n'a été signé. Vérifiez votre connexion, choisissez un autre service, ou signez sans horodatage.": "The timestamping service did not give a valid answer: nothing was signed. Check your connection, choose another service, or sign without a timestamp.",
+    "PDFReader n'envoie à ce service qu'une empreinte de votre signature : ni le document, ni votre nom. Comme pour tout site, il voit votre adresse IP. La date ne dépend plus alors de l'horloge de cet ordinateur.": "PDFReader only sends this service a hash of your signature: neither the document nor your name. Like any website, it sees your IP address. The date then no longer depends on this computer's clock.",
+    "Service d'horodatage": "Timestamping service",
+    "Windows ne connaît pas FreeTSA : la date sera donnée comme « autorité non vérifiée ».": "Windows does not know FreeTSA: the date will be shown as from an “unverified authority”.",
 }
 
 

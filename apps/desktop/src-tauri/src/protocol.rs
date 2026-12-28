@@ -433,6 +433,9 @@ pub struct SignRequest {
     /// Certifier (1 à 3) : voir `eng::sign::Request`.
     #[serde(default)]
     pub certify: Option<u8>,
+    /// Adresse du service qui atteste la date et l'heure ; sans elle, rien n'est envoyé.
+    #[serde(default)]
+    pub timestamp: Option<String>,
 }
 
 /// Texte existant : lignes et paragraphes de la page, ou nouveau texte de l'un d'eux (vide : effacé).

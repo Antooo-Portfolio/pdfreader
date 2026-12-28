@@ -4375,6 +4375,24 @@ async function runPhase2Sign(engine: EngineClient, actions: AppActions, path: st
     await click("Placer sur cette page");
     // L'identité utilisée la dernière fois est proposée d'emblée.
     await waitFor(() => visible("[data-cert-preview]")[0], 6000);
+
+    step = "horodatage sans réponse";
+    // Aucun service n'écoute à cette adresse de l'ordinateur : rien ne part sur Internet, rien n'est signé.
+    const asked = () => visible("[data-timestamp] input[type='checkbox']")[0] ?? document.querySelector<HTMLInputElement>("[data-timestamp] input[type='checkbox']");
+    checks.stampOff = !(asked() as HTMLInputElement).checked;
+    asked()!.click();
+    (await waitFor(() => visible("[data-timestamp] button")[0], 3000)).click();
+    (await waitFor(() => visible('[role="option"]').find((o) => o.textContent?.trim() === "Autre adresse"), 3000)).click();
+    await type("Adresse du service", "http://127.0.0.1:9/tsr");
+    await sleep(900);
+    await click("Signer et remplacer", box);
+    await waitFor(() => visible("[data-cert-sign] [role='alert']").find((a) => a.textContent?.includes("rien n'a été signé")), 25000);
+    checks.stampRefused = (await signed(0)).length === 1;
+    await sleep(600);
+    asked()!.click();
+    await waitFor(() => (visible("[data-timestamp] button").length ? null : true), 3000);
+
+    step = "signer sans horodatage";
     g = gen();
     await click("Signer et remplacer", box);
     await waitFor(() => (gen() > g && !visible("[data-cert-sign]").length ? true : null), 20000);
@@ -4420,7 +4438,7 @@ async function runPhase2Sign(engine: EngineClient, actions: AppActions, path: st
     r.error = `${step} : ${String(e)}`;
   }
   r.checks = checks;
-  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 12;
+  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 14;
   return r;
 }
 
