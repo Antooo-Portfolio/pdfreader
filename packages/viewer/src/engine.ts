@@ -720,6 +720,14 @@ export interface EngineClient {
   /** Le convertit avec le logiciel installé. Erreurs : « office_… », « cancelled ». */
   createFromOffice(source: string, path: string, how: OfficeHow): Promise<CreatedPdf>;
   cancelOffice(): Promise<void>;
+  /** Langues que le correcteur de Windows sait vérifier (« fr-FR »…). */
+  spellLanguages(): Promise<string[]>;
+  /** Fautes de plusieurs textes, dans l'ordre. */
+  spellCheck(language: string, texts: string[]): Promise<Mistake[]>;
+  /** Corrections proposées, la meilleure d'abord. */
+  spellSuggest(language: string, word: string): Promise<string[]>;
+  /** Ajoute un mot au dictionnaire personnel de Windows. */
+  spellLearn(language: string, word: string): Promise<void>;
   /** Scanners que Windows peut joindre maintenant. */
   scanners(): Promise<Scanner[]>;
   /** Ce que sait faire un scanner. Erreur « scanner_offline » s'il ne répond pas. */
@@ -838,6 +846,18 @@ export interface CreatedPdf {
   pages: number;
   missing: number;
 }
+/** Faute vue par le correcteur de Windows (spelling.rs). */
+export interface Mistake {
+  /** Rang du texte. */
+  text: number;
+  start: number;
+  length: number;
+  /** Mot écrit deux fois de suite, à retirer. */
+  repeated: boolean;
+  /** Correction sûre, sinon null. */
+  replacement: string | null;
+}
+
 export type OfficeTool = "office" | "libreoffice";
 export interface OfficeSource {
   kind: "word" | "excel" | "powerpoint";

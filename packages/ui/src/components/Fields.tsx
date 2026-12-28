@@ -138,6 +138,32 @@ export function Select({ label, options, size = "md", className, ...props }: Fie
   );
 }
 
+/** Liste courte, toujours visible, où choisir une ligne (ou aucune). */
+export function ChoiceList({ label, options, selected, onSelect, className }: { label: string; options: string[]; selected: string | null; onSelect: (option: string) => void; className?: string }) {
+  return (
+    <ListBox
+      aria-label={label}
+      selectionMode="single"
+      selectionBehavior="replace"
+      items={options.map((id) => ({ id }))}
+      selectedKeys={selected !== null && options.includes(selected) ? [selected] : []}
+      onSelectionChange={(k) => k !== "all" && k.size > 0 && onSelect(String([...k][0]))}
+      className={clsx("overflow-auto rounded-md border border-border bg-bg p-1 outline-none", className)}
+    >
+      {(item) => (
+        <ListBoxItem textValue={item.id} className="focus-ring-inset flex h-7 items-center justify-between gap-3 rounded-sm px-2 text-base data-hovered:bg-surface-hover data-selected:bg-surface-hover data-selected:font-semibold">
+          {({ isSelected }) => (
+            <>
+              {item.id}
+              {isSelected && <Check size={16} aria-hidden className="text-accent-text" />}
+            </>
+          )}
+        </ListBoxItem>
+      )}
+    </ListBox>
+  );
+}
+
 const boxBase =
   "grid size-4 shrink-0 place-items-center rounded-sm border border-border-input bg-bg transition-control group-data-selected:border-accent group-data-selected:bg-accent group-data-indeterminate:border-accent group-data-indeterminate:bg-accent group-data-focus-visible:outline-2 group-data-focus-visible:outline-focus group-data-focus-visible:outline-offset-2 group-data-invalid:border-danger";
 

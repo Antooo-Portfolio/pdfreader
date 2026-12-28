@@ -136,7 +136,7 @@ impl Drop for Raw<'_> {
 
 impl Raw<'_> {
     fn subtype(&self) -> i32 {
-        unsafe { self.b.FPDFAnnot_GetSubtype(self.annot) as i32 }
+        unsafe { self.b.FPDFAnnot_GetSubtype(self.annot) }
     }
 
     fn string(&self, key: &str) -> Option<String> {
@@ -411,6 +411,11 @@ fn find<'a>(b: &'a dyn PdfiumLibraryBindings, page: &PdfPage, id: &str) -> Optio
         let raw = open_annot(b, page, i)?;
         (raw.string("NM").as_deref() == Some(id)).then_some((i, raw))
     })
+}
+
+/// Rang de ce commentaire sur la page.
+pub(crate) fn index_of(page: &PdfPage, id: &str) -> Option<i32> {
+    find(raw_bindings(), page, id).map(|(i, _)| i)
 }
 
 /// Date PDF en UTC : « D:20261109183000Z ».

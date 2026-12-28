@@ -2,7 +2,7 @@ import { t, Button, ColorSwatches, IconButton, Toolbar, ToolbarSeparator, Slider
 import { clsx } from "clsx";
 import { Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { formatDate, fromHex, hitTest, isMultiPoint, KIND_LABELS, parsePdfDate, tint, type Tool, type ToolStyle, toHex } from "./annot";
+import { formatDate, fromHex, hitTest, isMultiPoint, KIND_LABELS, parsePdfDate, tint, type Tool, type ToolStyle, toHex, useDraft } from "./annot";
 import type { Annot, Box, Field, PageLink, PdfRect, Rotation, ShapeKind } from "./engine";
 import { type PageBox, rotateBox, unrotatePoint } from "./layout";
 
@@ -384,7 +384,7 @@ export function NoteEditor({
   onDelete: () => void;
   onClose: () => void;
 }) {
-  const [text, setText] = useState(annot.contents);
+  const [text, setText] = useDraft(annot.contents);
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     ref.current?.focus();

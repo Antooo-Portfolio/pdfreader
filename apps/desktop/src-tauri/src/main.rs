@@ -8,6 +8,7 @@ mod host;
 mod protocol;
 mod office;
 mod scan;
+mod spelling;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -1508,6 +1509,10 @@ fn main() {
             office::office_source,
             office::office_create,
             office::office_cancel,
+            spelling::spell_languages,
+            spelling::spell_check,
+            spelling::spell_suggest,
+            spelling::spell_learn,
             attachment_open_pdf,
             doc_search_snippets,
             pref_export,

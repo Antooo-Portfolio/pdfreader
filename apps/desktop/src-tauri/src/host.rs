@@ -594,7 +594,14 @@ fn annot(docs: &mut HashMap<u32, Entry>, doc: u32, page: i32, op: AnnotOp, data:
         }
         AnnotOp::Image { rect, kind, author } => Some(eng::fill::add_image(&e.doc, &mut p, rect, &data, &kind, &author)),
         AnnotOp::Update { id, patch } => {
-            an::update(&mut p, &id, &patch).map_err(|e| e.to_string())?;
+            // Le texte d'une zone de texte est aussi dessiné : il est réécrit sur place.
+            let drawn = match &patch.contents {
+                Some(text) => eng::fill::rewrite(&e.doc, &mut p, &id, text).map_err(|e| e.to_string())?,
+                None => false,
+            };
+            if !drawn {
+                an::update(&mut p, &id, &patch).map_err(|e| e.to_string())?;
+            }
             None
         }
         AnnotOp::Delete { id } => {

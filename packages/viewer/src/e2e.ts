@@ -110,6 +110,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2create = await runPhase2Create(engine, actions, path);
     steps.phase2autoscroll = await runPhase2AutoScroll(engine, actions, path);
     steps.phase2office = await runPhase2Office(engine, actions, path);
+    steps.phase2spelling = await runPhase2Spelling(engine, actions, path);
     steps.phase2scanner = await runPhase2Scanner(engine, actions, path);
     steps.phase2folder = await runPhase2Folder(engine, actions, path);
     steps.ok =
@@ -158,6 +159,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2create as { ok: boolean }).ok &&
       (steps.phase2autoscroll as { ok: boolean }).ok &&
       (steps.phase2office as { ok: boolean }).ok &&
+      (steps.phase2spelling as { ok: boolean }).ok &&
       (steps.phase2scanner as { ok: boolean }).ok &&
       (steps.phase2folder as { ok: boolean }).ok;
   } catch (e) {
@@ -2491,6 +2493,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.office = await runPhase2Office(engine, actions, path, await engine.e2ePause());
       r.ok = (r.office as { ok: boolean }).ok;
+    } else if (stage === "orthographe") {
+      // Seulement le correcteur orthographique.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.spelling = await runPhase2Spelling(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.spelling as { ok: boolean }).ok;
     } else if (stage === "dossier") {
       // Seulement la recherche dans un dossier.
       const path = first?.path;
@@ -4602,6 +4610,135 @@ async function runPhase2Create(engine: EngineClient, actions: AppActions, path: 
   }
   r.checks = checks;
   r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 8;
+  return r;
+}
+
+/** Correcteur orthographique : le vrai correcteur de Windows, sans jamais écrire dans son dictionnaire. */
+async function runPhase2Spelling(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const work = dirOf(path) + "a-corriger.pdf";
+  const visible = <E extends HTMLElement>(css: string, root: ParentNode = document) => Array.from(root.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]") && !e.closest(".hidden"));
+  const box = () => visible('[role="dialog"]').find((d) => d.querySelector("[data-spelling]")) ?? null;
+  const button = (label: string) => (box() ? visible<HTMLButtonElement>("button", box()!).find((b) => b.textContent?.trim() === label && !b.disabled && b.getAttribute("aria-disabled") !== "true") : undefined);
+  const click = async (label: string) => {
+    (await waitFor(() => button(label), 5000).catch(() => Promise.reject(new Error(`bouton « ${label} » absent : ${box()?.textContent?.slice(0, 400)}`)))).click();
+    await sleep(60);
+  };
+  const word = () => box()?.querySelector("mark")?.textContent ?? null;
+  const at = async (w: string) => void (await waitFor(() => word() === w, 6000).catch(() => Promise.reject(new Error(`« ${w} » attendu, « ${word()} » montré`))));
+  const field = () => box()?.querySelector<HTMLInputElement>("[data-spelling] input[type=text]") ?? null;
+  const says = (part: string) => waitFor(() => box()?.textContent?.includes(part), 6000).then(() => true, () => false);
+  const open = async () => {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "F7", bubbles: true, cancelable: true }));
+    await waitFor(() => box()?.querySelector('[data-spelling="checking"], [data-spelling="done"]'), 10000);
+  };
+  const closed = () => waitFor(() => (box() ? null : true), 6000);
+  let step = "préparer";
+  try {
+    const doc = await actions.openPath(work);
+    if (!doc) throw new Error("copie introuvable");
+    const a = (await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null)))!;
+    await waitFor(() => visible('[data-page-index="0"] img')[0], 8000);
+    const target = (await a.fields(0)).find((f) => f.kind === "text" && !f.readOnly && !f.password && !f.comb);
+    if (!target) throw new Error("champ de texte introuvable");
+    for (const f of await a.fields(0)) if (f.kind === "text" && !f.readOnly && f.value) await a.setField(0, f.index, { kind: "text", value: "" });
+    const note = (await a.createNote(0, 60, 80, "Le loier est dû le cinq."))!;
+    const twice = (await a.createNote(0, 60, 130, "Le le contrat du Grumbelwald est signé."))!;
+    const zone = (await a.addTextBox(0, [300, 60, 170, 20], "Signatture du locataire du Grumbelwald", null))!;
+    const answer = (await a.reply(0, zone, "Une fote, puis une fote."))!;
+    await a.setField(0, target.index, { kind: "text", value: "Un apartement" });
+    const texts = async () => Object.fromEntries((await engine.annotations(doc.id, 0)).annots.map((x) => [x.id, x]));
+    const before = await texts();
+
+    step = "première faute";
+    await open();
+    await at("loier");
+    checks.place = (await says("Note, page 1")) && (await says("Le loier est dû le cinq."));
+    await waitFor(() => visible('[role="option"]', box()!).some((o) => o.textContent?.trim() === "loyer"), 5000);
+    r.languages = Array.from(box()!.querySelectorAll("select option")).map((o) => o.textContent);
+    checks.language = !!button("Remplacer") && (r.languages as string[]).some((l) => l.startsWith("Français"));
+    visible('[role="option"]', box()!).find((o) => o.textContent?.trim() === "loyer")!.click();
+    await waitFor(() => field()?.value === "loyer", 3000);
+    await sleep(pauseMs);
+    await click("Remplacer");
+
+    step = "mot répété";
+    await at("le");
+    checks.repeated = (await says("est écrit deux fois de suite")) && (await waitFor(() => document.activeElement?.textContent === "Retirer la répétition", 2000).then(() => true, () => false));
+    await sleep(pauseMs);
+    await click("Retirer la répétition");
+
+    step = "ignorer partout";
+    await at("Grumbelwald");
+    checks.focus = await waitFor(() => document.activeElement === field(), 2000).then(() => true, () => false);
+    await click("Ignorer partout");
+
+    step = "remplacer partout";
+    await at("Signatture");
+    checks.everywhere = !button("Remplacer partout");
+    await waitFor(() => field()?.value === "Signature", 3000);
+    await click("Remplacer");
+    await at("fote");
+    await waitFor(() => button("Remplacer partout"), 3000);
+    setNativeValue(field()!, "faute");
+    await sleep(80);
+    await sleep(pauseMs);
+    await click("Remplacer partout");
+
+    step = "champ de formulaire";
+    await at("apartement");
+    checks.field = await says("Champ « ");
+    checks.last = await says("Dernier mot à voir");
+    await waitFor(() => field()?.value === "appartement", 3000);
+    await click("Remplacer");
+    checks.done = await says("Vérification terminée : 6 corrections.");
+    await sleep(pauseMs);
+    await click("Fermer");
+    await closed();
+
+    step = "textes corrigés";
+    const after = await texts();
+    r.after = Object.values(after).map((x) => x.contents);
+    checks.written =
+      after[note]?.contents === "Le loyer est dû le cinq." &&
+      after[twice]?.contents === "Le contrat du Grumbelwald est signé." &&
+      after[zone]?.contents === "Signature du locataire du Grumbelwald" &&
+      after[answer]?.contents === "Une faute, puis une faute." &&
+      (await engine.fields(doc.id, 0)).find((f) => f.index === target.index)?.value === "Un appartement";
+    // Une note ouverte derrière suit la correction : l'enregistrer ne la perd pas.
+    const behind = visible<HTMLTextAreaElement>("textarea").find((x) => x.getAttribute("aria-label") === "Texte de la note");
+    checks.editor = behind?.value === "Le contrat du Grumbelwald est signé.";
+    // La zone de texte est restée le même commentaire, avec sa réponse, au même endroit.
+    checks.same = after[answer]?.replyTo === zone && after[zone]?.created === before[zone]?.created && Math.abs(after[zone]!.rect[0] - before[zone]!.rect[0]) < 1 && Object.keys(after).length === Object.keys(before).length;
+
+    step = "arrêter en route";
+    await a.createNote(0, 60, 180, "Une fote et un loier.");
+    await open();
+    await at("Grumbelwald");
+    await click("Ajouter au dictionnaire");
+    await at("fote");
+    setNativeValue(field()!, "faute");
+    await sleep(80);
+    await click("Remplacer");
+    await at("loier");
+    await click("Arrêter et garder les corrections");
+    await closed();
+    checks.kept = Object.values(await texts()).some((x) => x.contents === "Une faute et un loier.");
+
+    step = "enregistrer et relire";
+    if (!(await actions.save(doc.id))) throw new Error("enregistrement refusé");
+    await actions.closeDoc(doc.id);
+    await sleep(200);
+    const again = await engine.open(work);
+    const saved = (await engine.annotations(again.id, 0)).annots;
+    checks.saved = saved.some((x) => x.id === zone && x.contents === "Signature du locataire du Grumbelwald") && (await engine.fields(again.id, 0)).some((f) => f.value === "Un appartement");
+    await engine.close(again.id);
+  } catch (e) {
+    r.error = `${step} : ${String(e)}`;
+  }
+  r.checks = checks;
+  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 13;
   return r;
 }
 

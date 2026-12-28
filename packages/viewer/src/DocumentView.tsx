@@ -33,6 +33,7 @@ import {
   ChevronsDown,
   Layers as LayersIcon,
   ScanText,
+  SpellCheck,
   Link2,
   ImagePlus,
   Images,
@@ -87,6 +88,7 @@ import { PT_TO_CSS } from "./engine";
 import { clampZoom, computeLayout, type DocLayout, fitZoom, groupRows, isContinuous, isSpread, PAGE_GAP, rotateBox, rowAt, unrotatePoint } from "./layout";
 import { CompressDialog } from "./CompressDialog";
 import { CleanDialog } from "./CleanDialog";
+import { SpellDialog, type SpellItem } from "./SpellDialog";
 import { StampsDialog } from "./StampsDialog";
 import { OcrDialog } from "./OcrDialog";
 import { ScanDialog } from "./ScanDialog";
@@ -329,6 +331,10 @@ const SHAPE_ICONS: Record<ShapeKind, React.ReactNode> = {
 /** Préfixe des tampons personnalisés dans la liste des tampons. */
 const MINE = "mine:";
 const STAMP_KINDS = new Set(["text", "mark", "signature", "stamp", "textbox", "callout"]);
+/** Commentaires dont le texte est dessiné sur la page. */
+const TEXT_KINDS = new Set(["text", "textbox", "callout"]);
+/** Commentaires sans texte à corriger, ou dont le texte dessiné par un autre logiciel ne suivrait pas. */
+const UNSPELLED = new Set(["mark", "signature", "stamp", "freetext", "other"]);
 /** Largeur d'une nouvelle zone de texte, en points. */
 const TEXTBOX_WIDTH = 180;
 
@@ -966,10 +972,14 @@ export function DocumentView({
     [onAnnotated],
   );
 
+  /** Écritures en cours dans le document (une saisie est validée en quittant le champ). */
+  const writing = useRef<Promise<unknown>>(Promise.resolve());
   const attempt = useCallback(
     async <T,>(f: () => Promise<T>, what: string): Promise<T | null> => {
       try {
-        return await f();
+        const job = f();
+        writing.current = Promise.allSettled([writing.current, job]);
+        return await job;
       } catch (e) {
         toast({ tone: "error", message: `${what} (${String(e)})` });
         return null;
@@ -1087,26 +1097,14 @@ export function DocumentView({
     [selected, updateAnnot],
   );
 
-  /** Texte d'un commentaire. Pour un tampon « texte », le texte affiché change aussi : on le
-   *  recrée au même endroit, à la même taille. */
+  /** Texte d'un commentaire ; celui d'un texte posé ou d'une zone de texte est redessiné sur place. */
   const saveComment = useCallback(
     async (a: Annot, text: string) => {
-      const box = (a.kind === "textbox" || a.kind === "callout") && a.textBox;
-      if (a.kind !== "text" && !box) return void updateAnnot(a.page, a.id, { contents: text });
-      if (!text.trim()) return void deleteAnnot(a.page, a.id);
-      const st = stylesRef.current.text;
-      const size = a.fontSize ?? st.width;
-      const color = a.color ?? st.color;
-      const r = await attempt(
-        () => (box ? engine.addTextBox(info.id, a.page, box, text, size, color, a.filled, a.anchor) : engine.addText(info.id, a.page, a.rect[0] + 1, a.rect[1] + 1, text, size, color)),
-        t("Le texte n'a pas pu être modifié"),
-      );
-      if (r) {
-        apply(a.page, r);
-        await deleteAnnot(a.page, a.id);
-      }
+      // Le texte d'une zone de texte se voit sur la page : vidé, il n'en reste rien.
+      if (TEXT_KINDS.has(a.kind) && !text.trim()) return void deleteAnnot(a.page, a.id);
+      await updateAnnot(a.page, a.id, { contents: text });
     },
-    [updateAnnot, deleteAnnot, attempt, engine, info.id, apply],
+    [updateAnnot, deleteAnnot],
   );
 
   const selectAnnot = useCallback(
@@ -1425,6 +1423,49 @@ export function DocumentView({
     },
     [getSignature, placeSignature],
   );
+
+  // ------------------------------------------------------------ orthographe
+  const [spelling, setSpelling] = useState(false);
+  const canSpell = canAnnotate || canFill;
+  const openSpelling = useCallback(() => {
+    // La saisie en cours est validée d'abord : elle fait partie des textes à vérifier.
+    (document.activeElement as HTMLElement | null)?.blur();
+    setSpelling(true);
+  }, []);
+  /** Commentaires et champs que l'utilisateur peut corriger, page par page. */
+  const spellItems = async (alive: () => boolean): Promise<SpellItem[]> => {
+    await writing.current;
+    await new Promise((r) => window.setTimeout(r));
+    const items: SpellItem[] = [];
+    const names = new Set<string>();
+    for (let p = 0; p < info.pageCount && alive(); p++) {
+      if (canAnnotate) {
+        for (const a of await loadAnnots(p)) {
+          if (a.locked || !a.contents.trim() || UNSPELLED.has(a.kind)) continue;
+          const kind = a.replyTo ? t("Réponse") : t(KIND_LABELS[a.kind]);
+          items.push({
+            text: a.contents,
+            place: t("{kind}, page {page}", { kind, page: p + 1 }),
+            write: (text) => updateAnnot(p, a.id, { contents: text }),
+          });
+        }
+      }
+      if (canFill) {
+        for (const f of await loadFields(p)) {
+          // Un champ répété sur plusieurs pages n'a qu'une valeur.
+          if (f.kind !== "text" || f.readOnly || f.password || f.comb || !f.value.trim() || names.has(f.name)) continue;
+          if (f.name) names.add(f.name);
+          items.push({
+            text: f.value,
+            place: t("Champ « {name} », page {page}", { name: f.label || f.name, page: p + 1 }),
+            // Le formulaire peut refuser ou raccourcir le texte.
+            write: async (text) => (await setField(p, f.index, { kind: "text", value: text }))?.find((x) => x.index === f.index)?.value === text,
+          });
+        }
+      }
+    }
+    return items;
+  };
 
   // ------------------------------------------------------------ texte écrit dans la page
   // Vrai texte dans le contenu (pas un commentaire) : poser, modifier, déplacer, supprimer.
@@ -2260,8 +2301,8 @@ export function DocumentView({
   };
 
   // ------------------------------------------------------------ clavier
-  const ctx = useRef({ zoom, zoomTo, fit, rotate, goTo, jump, goBack, goForward, stepRow, page, continuous, openFind, findOpen, stepHit, closeFind, selected, deleteAnnot, tool, onToolChange, immersive, onImmersive, onProperties, openAdvanced, readPage, togglePause, stopReading, auto });
-  ctx.current = { zoom, zoomTo, fit, rotate, goTo, jump, goBack, goForward, stepRow, page, continuous, openFind, findOpen, stepHit, closeFind, selected, deleteAnnot, tool, onToolChange, immersive, onImmersive, onProperties, openAdvanced, readPage, togglePause, stopReading, auto };
+  const ctx = useRef({ zoom, zoomTo, fit, rotate, goTo, jump, goBack, goForward, stepRow, page, continuous, openFind, openSpelling, canSpell, findOpen, stepHit, closeFind, selected, deleteAnnot, tool, onToolChange, immersive, onImmersive, onProperties, openAdvanced, readPage, togglePause, stopReading, auto });
+  ctx.current = { zoom, zoomTo, fit, rotate, goTo, jump, goBack, goForward, stepRow, page, continuous, openFind, openSpelling, canSpell, findOpen, stepHit, closeFind, selected, deleteAnnot, tool, onToolChange, immersive, onImmersive, onProperties, openAdvanced, readPage, togglePause, stopReading, auto };
   useEffect(() => {
     if (!isActive) return;
     const onKey = (e: KeyboardEvent) => {
@@ -2332,6 +2373,11 @@ export function DocumentView({
         else if (key === "End" && !typing) c.jump(Number.MAX_SAFE_INTEGER);
         else handled = false;
         if (handled) e.preventDefault();
+        return;
+      }
+      if (key === "F7" && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        if (c.canSpell) c.openSpelling();
         return;
       }
       if (key === "F3") {
@@ -2774,6 +2820,13 @@ export function DocumentView({
             icon={<ScanLine size={18} />}
             onPress={() => setScanning(true)}
             isDisabled={!canEditContent}
+          />
+          <IconButton
+            label={canSpell ? t("Vérifier l'orthographe") : protectedOn ? t("Vue protégée : activez la modification pour vérifier l'orthographe") : t("Commentaires et formulaires désactivés par l'auteur")}
+            shortcut="F7"
+            icon={<SpellCheck size={18} />}
+            onPress={openSpelling}
+            isDisabled={!canSpell}
           />
           <IconButton
             label={protectedOn ? t("Vue protégée : activez la modification pour compresser le document") : t("Réduire la taille du fichier")}
@@ -3615,6 +3668,17 @@ export function DocumentView({
 
       </div>
 
+      {spelling && (
+        <SpellDialog
+          engine={engine}
+          read={spellItems}
+          onClose={(written, failed) => {
+            setSpelling(false);
+            if (failed) toast({ tone: "error", message: failed === 1 ? t("Un texte n'a pas pu être corrigé dans le document.") : t("{count} textes n'ont pas pu être corrigés dans le document.", { count: failed }) });
+            else if (written) toast({ tone: "success", message: written === 1 ? t("Corrections écrites dans un texte du document.") : t("Corrections écrites dans {count} textes du document.", { count: written }) });
+          }}
+        />
+      )}
       {cleaning && <CleanDialog engine={engine} info={info} onDone={onProtected} onClose={() => setCleaning(false)} />}
       {compressing && <CompressDialog engine={engine} info={info} onDone={onProtected} onClose={() => setCompressing(false)} />}
       {formEd.dialog && <FieldPropsDialog key={`${formEd.dialog.page}-${formEd.dialog.index}`} props={formEd.dialog.props} onSubmit={formEd.submitProps} onClose={formEd.closeDialog} />}

@@ -40,6 +40,7 @@ mod scans;
 mod security;
 mod sign;
 mod signatures;
+mod spelling;
 mod stamps;
 mod structure;
 mod textedit;

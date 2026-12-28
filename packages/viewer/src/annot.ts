@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { locale, msg, t } from "@pdfreader/ui";
 /** Outils de commentaire, styles par outil et fonctions utilitaires (libellés, couleurs, dates,
  *  détection du commentaire sous le pointeur). */
@@ -55,6 +56,19 @@ export const STATUS_LABELS: Record<ReviewStatus, string> = {
 
 /** Teinte claire d'une couleur (remplissage d'une forme). */
 export const tint = ([r, g, b]: Rgb, k = 0.75): Rgb => [r, g, b].map((v) => Math.round(v + (255 - v) * k)) as Rgb;
+
+/** Texte en cours de saisie : il suit le texte enregistré (corrigé ailleurs) tant qu'il n'a pas été touché. */
+export function useDraft(saved: string) {
+  const state = useState(saved);
+  const last = useRef(saved);
+  const [, setDraft] = state;
+  useEffect(() => {
+    const before = last.current;
+    last.current = saved;
+    setDraft((d) => (d === before ? saved : d));
+  }, [saved, setDraft]);
+  return state;
+}
 
 export const KIND_LABELS: Record<AnnotKind, string> = {
   highlight: msg("Surlignage"),

@@ -300,6 +300,9 @@ fn set_value(fp: &FormPage, a: &Annot, t: i32, input: &FieldInput) -> Result<()>
 
 /* ------------------------------------------------------------------ tampons « Remplir et signer » */
 
+/// FPDF_PAGEOBJ_TEXT.
+const TEXT_OBJECT: i32 = 1;
+
 struct Obj<'a> {
     b: &'a dyn PdfiumLibraryBindings,
     h: FPDF_PAGEOBJECT,
@@ -351,47 +354,55 @@ fn append(a: &Annot, obj: Obj) -> Result<()> {
     Ok(())
 }
 
+/// Objets d'un commentaire et rectangle qui les entoure (gauche, bas, droite, haut).
+type Drawn<'a> = (Vec<Obj<'a>>, (f32, f32, f32, f32));
+
+/// Une ligne en Helvetica, sa ligne de base en (`x`, `y`).
+fn line_object<'a>(b: &'a dyn PdfiumLibraryBindings, doc: &PdfDocument, line: &str, size: f32, rgb: [u8; 3], [x, y]: [f32; 2]) -> Result<Obj<'a>> {
+    let h = unsafe { b.FPDFPageObj_NewTextObj(doc.raw_handle(), "Helvetica", size) };
+    if h.is_null() {
+        bail!("police indisponible");
+    }
+    let w = wide(line);
+    unsafe {
+        b.FPDFText_SetText(h, w.as_ptr() as _);
+        b.FPDFPageObj_SetFillColor(h, rgb[0] as u32, rgb[1] as u32, rgb[2] as u32, 255);
+        b.FPDFPageObj_Transform(h, 1.0, 0.0, 0.0, 1.0, x as f64, y as f64);
+    }
+    Ok(Obj { b, h })
+}
+
+/// Lignes d'un texte posé sur la page, depuis le coin haut gauche (`x`, `top`).
+fn text_objects<'a>(b: &'a dyn PdfiumLibraryBindings, doc: &PdfDocument, [x, top]: [f32; 2], text: &str, size: f32, rgb: [u8; 3]) -> Result<Drawn<'a>> {
+    let mut objs = Vec::new();
+    let (mut l, mut bt, mut r, mut t) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for (i, line) in text.lines().map(str::trim_end).enumerate() {
+        if line.is_empty() {
+            continue;
+        }
+        // Ligne de base : hauteur de capitale (≈ 0,8 em) sous le haut, interligne 1,2.
+        let obj = line_object(b, doc, line, size, rgb, [x, top - size * 0.8 - size * 1.2 * i as f32])?;
+        let (ol, ob, or, ot) = obj.bounds();
+        (l, bt, r, t) = (l.min(ol), bt.min(ob), r.max(or), t.max(ot));
+        objs.push(obj);
+    }
+    if objs.is_empty() {
+        bail!("texte vide");
+    }
+    let pad = 1.0;
+    Ok((objs, (l - pad, bt - pad, r + pad, t + pad)))
+}
+
 /// Texte posé sur la page (formulaire plat) : une ou plusieurs lignes en Helvetica, le coin haut
 /// gauche du texte en (`x`, `y`) depuis le haut. Renvoie l'identifiant du commentaire.
 #[allow(clippy::too_many_arguments)]
 pub fn add_text(doc: &PdfDocument, page: &mut PdfPage, x: f32, y: f32, text: &str, size: f32, rgb: [u8; 3], author: &str) -> Result<String> {
-    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
-    if lines.iter().all(|l| l.is_empty()) {
-        bail!("texte vide");
-    }
     let b = raw_bindings();
     let size = size.clamp(4.0, 144.0);
-    let page_h = crate::Frame::of(page).height();
-    let top = page_h - y;
+    let (objs, rect) = text_objects(b, doc, [x, crate::Frame::of(page).height() - y], text, size, rgb)?;
     let a = new_stamp(b, page)?;
-    let mut objs = Vec::new();
-    let (mut l, mut bt, mut r, mut t) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-    for (i, line) in lines.iter().enumerate() {
-        if line.is_empty() {
-            continue;
-        }
-        let h = unsafe { b.FPDFPageObj_NewTextObj(doc.raw_handle(), "Helvetica", size) };
-        if h.is_null() {
-            bail!("police indisponible");
-        }
-        let obj = Obj { b, h };
-        let w = wide(line);
-        unsafe {
-            b.FPDFText_SetText(h, w.as_ptr() as _);
-            b.FPDFPageObj_SetFillColor(h, rgb[0] as u32, rgb[1] as u32, rgb[2] as u32, 255);
-            // Ligne de base : hauteur de capitale (≈ 0,8 em) sous le haut, interligne 1,2.
-            b.FPDFPageObj_Transform(h, 1.0, 0.0, 0.0, 1.0, x as f64, (top - size * 0.8 - size * 1.2 * i as f32) as f64);
-        }
-        let (ol, ob, or, ot) = obj.bounds();
-        l = l.min(ol);
-        bt = bt.min(ob);
-        r = r.max(or);
-        t = t.max(ot);
-        objs.push(obj);
-    }
     // Le rectangle d'abord : PDFium fixe la boîte de l'apparence au premier ajout d'objet.
-    let pad = 1.0;
-    let name = finish_stamp(&a, "text", text, author, (l - pad, bt - pad, r + pad, t + pad))?;
+    let name = finish_stamp(&a, "text", text, author, rect)?;
     unsafe { b.FPDFAnnot_SetStringValue_str(a.h, "PDFReaderSize", &format!("{size}")) };
     for o in objs {
         append(&a, o)?;
@@ -585,6 +596,63 @@ fn new_path(b: &dyn PdfiumLibraryBindings, pts: &[(f32, f32)], close: bool, stro
     }
 }
 
+/// Zone de texte ou légende à dessiner ; mêmes mesures que `add_textbox`.
+struct TextBox<'t> {
+    rect: [f32; 4],
+    text: &'t str,
+    size: f32,
+    rgb: [u8; 3],
+    fill: Option<[u8; 3]>,
+    anchor: Option<[f32; 2]>,
+}
+
+impl TextBox<'_> {
+    fn pad(&self) -> f32 {
+        (self.size * 0.4).max(3.0)
+    }
+    fn lines(&self, b: &dyn PdfiumLibraryBindings, doc: &PdfDocument) -> Vec<String> {
+        wrap(b, doc, self.text, self.size, self.rect[2].max(self.size * 3.0) - self.pad() * 2.0)
+    }
+
+    /// Cadre, flèche et lignes, sur une page de hauteur `page_h`.
+    fn objects<'a>(&self, b: &'a dyn PdfiumLibraryBindings, doc: &PdfDocument, page_h: f32) -> Result<Drawn<'a>> {
+        let (size, rgb, pad) = (self.size, self.rgb, self.pad());
+        let [x, y, w, min_h] = self.rect;
+        let w = w.max(size * 3.0);
+        let lines = self.lines(b, doc);
+        let h = min_h.max(lines.len() as f32 * size * 1.2 + pad * 2.0 - size * 0.2);
+        // Coordonnées PDF (origine en bas).
+        let (l, r, t, bt) = (x, x + w, page_h - y, page_h - y - h);
+        let border = 1.0f32;
+        let path = |pts: &[(f32, f32)], close: bool, fill: Option<[u8; 3]>| new_path(b, pts, close, Some((rgb, border)), fill).map(|h| Obj { b, h });
+        let mut objs = vec![path(&[(l, bt), (r, bt), (r, t), (l, t)], true, self.fill)?];
+        let (mut ul, mut ub, mut ur, mut ut) = (l - border, bt - border, r + border, t + border);
+        if let Some([ax, ay]) = self.anchor {
+            let ay = page_h - ay;
+            // Départ au milieu du côté de la zone le plus proche du point.
+            let (sx, sy) = if ax < l || ax > r { (ax.clamp(l, r), (bt + t) / 2.0) } else { ((l + r) / 2.0, ay.clamp(bt, t)) };
+            let (dx, dy) = (ax - sx, ay - sy);
+            let len = (dx * dx + dy * dy).sqrt();
+            if len > 2.0 {
+                objs.push(path(&[(sx, sy), (ax, ay)], false, None)?);
+                let (ux, uy) = (dx / len, dy / len);
+                let head = (size * 0.7).max(6.0);
+                let (bx, by) = (ax - ux * head, ay - uy * head);
+                let (px, py) = (-uy * head * 0.45, ux * head * 0.45);
+                objs.push(path(&[(ax, ay), (bx + px, by + py), (bx - px, by - py)], true, Some(rgb))?);
+                ul = ul.min(ax - head);
+                ur = ur.max(ax + head);
+                ub = ub.min(ay - head);
+                ut = ut.max(ay + head);
+            }
+        }
+        for (i, line) in lines.iter().enumerate().filter(|(_, l)| !l.is_empty()) {
+            objs.push(line_object(b, doc, line, size, rgb, [l + pad, t - pad - size * 0.8 - size * 1.2 * i as f32])?);
+        }
+        Ok((objs, (ul, ub, ur, ut)))
+    }
+}
+
 /// Zone de texte encadrée ; avec `anchor`, légende : une flèche relie la zone au point désigné.
 /// `rect` : [x, y, largeur, hauteur minimale] depuis le haut ; la hauteur grandit pour tout le
 /// texte. `fill` : fond (blanc conseillé pour la lisibilité), sinon transparent.
@@ -605,56 +673,12 @@ pub fn add_textbox(
     }
     let b = raw_bindings();
     let size = size.clamp(4.0, 144.0);
-    let page_h = crate::Frame::of(page).height();
-    let pad = (size * 0.4).max(3.0);
-    let [x, y, w, min_h] = rect;
-    let w = w.max(size * 3.0);
-    let lines = wrap(b, doc, text, size, w - pad * 2.0);
-    let h = min_h.max(lines.len() as f32 * size * 1.2 + pad * 2.0 - size * 0.2);
-    // Coordonnées PDF (origine en bas).
-    let (l, r, t, bt) = (x, x + w, page_h - y, page_h - y - h);
-    let border = 1.0f32;
-    let mut objs = Vec::new();
-    objs.push(new_path(b, &[(l, bt), (r, bt), (r, t), (l, t)], true, Some((rgb, border)), fill)?);
-    let (mut ul, mut ub, mut ur, mut ut) = (l - border, bt - border, r + border, t + border);
-    if let Some([ax, ay]) = anchor {
-        let ay = page_h - ay;
-        // Départ au milieu du côté de la zone le plus proche du point.
-        let (sx, sy) = if ax < l || ax > r { (ax.clamp(l, r), (bt + t) / 2.0) } else { ((l + r) / 2.0, ay.clamp(bt, t)) };
-        let (dx, dy) = (ax - sx, ay - sy);
-        let len = (dx * dx + dy * dy).sqrt();
-        if len > 2.0 {
-            objs.push(new_path(b, &[(sx, sy), (ax, ay)], false, Some((rgb, border)), None)?);
-            let (ux, uy) = (dx / len, dy / len);
-            let head = (size * 0.7).max(6.0);
-            let (bx, by) = (ax - ux * head, ay - uy * head);
-            let (px, py) = (-uy * head * 0.45, ux * head * 0.45);
-            objs.push(new_path(b, &[(ax, ay), (bx + px, by + py), (bx - px, by - py)], true, Some((rgb, border)), Some(rgb))?);
-            ul = ul.min(ax - head);
-            ur = ur.max(ax + head);
-            ub = ub.min(ay - head);
-            ut = ut.max(ay + head);
-        }
-    }
-    for (i, line) in lines.iter().enumerate() {
-        if line.is_empty() {
-            continue;
-        }
-        let hobj = unsafe { b.FPDFPageObj_NewTextObj(doc.raw_handle(), "Helvetica", size) };
-        if hobj.is_null() {
-            bail!("police indisponible");
-        }
-        let wtxt = wide(line);
-        unsafe {
-            b.FPDFText_SetText(hobj, wtxt.as_ptr() as _);
-            b.FPDFPageObj_SetFillColor(hobj, rgb[0] as u32, rgb[1] as u32, rgb[2] as u32, 255);
-            b.FPDFPageObj_Transform(hobj, 1.0, 0.0, 0.0, 1.0, (l + pad) as f64, (t - pad - size * 0.8 - size * 1.2 * i as f32) as f64);
-        }
-        objs.push(hobj);
-    }
+    let look = TextBox { rect, text, size, rgb, fill, anchor };
+    let (objs, around) = look.objects(b, doc, crate::Frame::of(page).height())?;
+    let [x, y, w, min_h] = [rect[0], rect[1], rect[2].max(size * 3.0), rect[3]];
     let a = new_stamp(b, page)?;
     let kind = if anchor.is_some() { "callout" } else { "textbox" };
-    let name = finish_stamp(&a, kind, text, author, (ul, ub, ur, ut))?;
+    let name = finish_stamp(&a, kind, text, author, around)?;
     unsafe {
         b.FPDFAnnot_SetStringValue_str(a.h, "PDFReaderSize", &format!("{size}"));
         b.FPDFAnnot_SetStringValue_str(a.h, "PDFReaderBox", &format!("{x} {y} {w} {min_h}"));
@@ -665,10 +689,69 @@ pub fn add_textbox(
             b.FPDFAnnot_SetStringValue_str(a.h, "PDFReaderFill", "1");
         }
     }
-    for h in objs {
-        append(&a, Obj { b, h })?;
+    for o in objs {
+        append(&a, o)?;
     }
     Ok(name)
+}
+
+/// Remplace le texte d'un texte posé, d'une zone de texte ou d'une légende, sur place : l'auteur, le
+/// statut et les réponses restent. Renvoie faux si ce commentaire n'est pas l'un d'eux.
+pub fn rewrite(doc: &PdfDocument, page: &mut PdfPage, id: &str, text: &str) -> Result<bool> {
+    let b = raw_bindings();
+    let Some(old) = crate::annotations::list(page, 0).into_iter().find(|a| a.id == id && matches!(a.kind, "text" | "textbox" | "callout")) else {
+        return Ok(false);
+    };
+    let index = crate::annotations::index_of(page, id).context("commentaire introuvable")?;
+    let size = old.font_size.unwrap_or(12.0);
+    let rgb = old.color.unwrap_or([0, 0, 0]);
+    let look = |text| old.text_box.map(|rect| TextBox { rect, text, size, rgb, fill: old.filled.then_some([255, 255, 255]), anchor: old.anchor });
+    // Début de la première ligne écrite : là où elle serait sur une page de hauteur nulle…
+    let (lines, [x, top]) = match look(&old.contents) {
+        Some(b0) => (b0.lines(b, doc), [b0.rect[0] + b0.pad(), -b0.rect[1] - b0.pad()]),
+        None => (old.contents.lines().map(|l| l.trim_end().to_string()).collect(), [0.0, 0.0]),
+    };
+    let rank = lines.iter().position(|l| !l.is_empty()).unwrap_or(0);
+    let start = [x, top - size * 0.8 - size * 1.2 * rank as f32];
+    // … et là où elle est : la page a pu être pivotée ou rognée depuis.
+    let place = {
+        let a = get_annot(b, page.raw_handle(), index).context("commentaire introuvable")?;
+        let n = unsafe { b.FPDFAnnot_GetObjectCount(a.h) };
+        (0..n.min(64)).find_map(|i| unsafe {
+            let o = b.FPDFAnnot_GetObject(a.h, i);
+            let mut m = FS_MATRIX { a: 0.0, b: 0.0, c: 0.0, d: 0.0, e: 0.0, f: 0.0 };
+            if o.is_null() || b.FPDFPageObj_GetType(o) != TEXT_OBJECT || b.FPDFPageObj_GetMatrix(o, &mut m) == 0 {
+                return None;
+            }
+            // Un quart de tour exact, sans agrandissement : ce que nous écrivons.
+            let (c, s) = (m.a.round(), m.b.round());
+            let ours = (m.a - c).abs() + (m.b - s).abs() < 0.01 && c.abs() + s.abs() == 1.0;
+            ours.then(|| [c, s, -s, c, m.e - (c * start[0] - s * start[1]), m.f - (s * start[0] + c * start[1])].map(f64::from))
+        })
+    };
+    let Some(m) = place else { bail!("ce texte a été dessiné par un autre logiciel") };
+    let (objs, (l, bt, r, t)) = match look(text) {
+        Some(b1) if !text.trim().is_empty() => b1.objects(b, doc, 0.0)?,
+        _ => text_objects(b, doc, [0.0, 0.0], text, size, rgb)?,
+    };
+    let at = |x: f32, y: f32| ((m[0] as f32 * x + m[2] as f32 * y + m[4] as f32), (m[1] as f32 * x + m[3] as f32 * y + m[5] as f32));
+    let ((x0, y0), (x1, y1)) = (at(l, bt), at(r, t));
+    // L'apparence est retirée puis refaite ; PDFium garde l'ancienne tant que le commentaire est ouvert.
+    unsafe { b.FPDFAnnot_SetAP(get_annot(b, page.raw_handle(), index).context("commentaire introuvable")?.h, 0, std::ptr::null()) };
+    let a = get_annot(b, page.raw_handle(), index).context("commentaire introuvable")?;
+    unsafe {
+        b.FPDFAnnot_SetRect(a.h, &FS_RECTF { left: x0.min(x1), bottom: y0.min(y1), right: x0.max(x1), top: y0.max(y1) });
+        b.FPDFAnnot_SetStringValue_str(a.h, "Contents", text);
+        b.FPDFAnnot_SetStringValue_str(a.h, "M", &pdf_date_now());
+        for o in objs {
+            b.FPDFPageObj_Transform(o.h, m[0], m[1], m[2], m[3], m[4], m[5]);
+            if b.FPDFAnnot_AppendObject(a.h, o.h) == 0 {
+                b.FPDFPageObj_Destroy(o.h);
+                bail!("PDFium a refusé l'objet");
+            }
+        }
+    }
+    Ok(true)
 }
 
 /* ------------------------------------------------------------------ tampons prédéfinis */

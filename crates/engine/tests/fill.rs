@@ -180,6 +180,78 @@ fn textbox_and_callout() {
     assert_eq!(list.iter().filter(|a| a.kind == "textbox" || a.kind == "callout").count(), 2);
 }
 
+/// Un texte corrigé reste le même commentaire, au même endroit, même sur une page pivotée entre-temps.
+#[test]
+fn corrected_text_stays_in_place() {
+    use eng::annotations as an;
+    let Some(src) = corpus("01-texte-10p.pdf") else {
+        eprintln!("corpus absent : test ignoré");
+        return;
+    };
+    let path = tmp("reecrit.pdf", &src);
+    let pdfium = pdfium();
+    let ids: Vec<String> = {
+        let doc = eng::open_typed(&pdfium, &path, None).unwrap();
+        let mut page = doc.pages().get(1).unwrap();
+        let ids = [
+            fill::add_text(&doc, &mut page, 72.0, 500.0, "\nun peti texte\nposé", 14.0, [0, 0, 160], "Élodie").unwrap(),
+            fill::add_textbox(&doc, &mut page, [300.0, 60.0, 150.0, 20.0], "Le loier est dû le cinq.", 10.0, [200, 0, 0], Some([255, 255, 255]), None, "Élodie").unwrap(),
+            fill::add_textbox(&doc, &mut page, [380.0, 700.0, 140.0, 20.0], "Signatture ici", 11.0, [0, 0, 200], None, Some([200.0, 780.0]), "Élodie").unwrap(),
+        ];
+        an::add_reply(&mut page, &ids[1], "D'accord", "Paul").unwrap();
+        an::set_status(&mut page, &ids[1], Some("accepted"), Some(true)).unwrap();
+        drop(page);
+        eng::save(&doc, &path, true).unwrap();
+        ids.to_vec()
+    };
+    for turned in [0, 1, 3] {
+        let doc = eng::open_typed(&pdfium, &path, None).unwrap();
+        if turned > 0 {
+            eng::pages::rotate(&doc, &[1], turned).unwrap();
+        }
+        let mut page = doc.pages().get(1).unwrap();
+        let before = an::list(&page, 1);
+        for (id, text) in ids.iter().zip(["\nun petit texte\nposé", "Le loyer est dû le cinq.", "Signature ici"]) {
+            assert!(fill::rewrite(&doc, &mut page, id, text).unwrap());
+        }
+        let reply = before.iter().find(|a| a.reply_to.is_some()).unwrap().id.clone();
+        assert!(!fill::rewrite(&doc, &mut page, &reply, "x").unwrap(), "une réponse n'est pas dessinée");
+        assert!(fill::rewrite(&doc, &mut page, &ids[1], " ").is_err());
+        drop(page);
+        let out = path.with_extension(format!("{turned}.pdf"));
+        eng::save(&doc, &out, true).unwrap();
+        drop(doc);
+        let doc = eng::open_typed(&pdfium, &out, None).unwrap();
+        let page = doc.pages().get(1).unwrap();
+        let after = an::list(&page, 1);
+        assert_eq!(after.len(), before.len());
+        for (a, b) in before.iter().zip(&after) {
+            assert_eq!((&a.id, a.kind, &a.author, &a.created, &a.status, a.marked, &a.reply_to, a.color, a.font_size, a.text_box, a.anchor, a.filled), (&b.id, b.kind, &b.author, &b.created, &b.status, b.marked, &b.reply_to, b.color, b.font_size, b.text_box, b.anchor, b.filled));
+            // Même coin de départ ; seule la largeur d'un texte posé suit ses lettres.
+            let moved = (0..4).map(|i| (a.rect[i] - b.rect[i]).abs()).fold(0.0, f32::max);
+            assert!(moved < if a.kind == "text" { 5.0 } else { 0.6 }, "tour {turned} : {:?} {:?}", a.rect, b.rect);
+        }
+        let shown = |t: &str| after.iter().any(|a| a.contents == t);
+        assert!(shown("Le loyer est dû le cinq.") && shown("Signature ici") && shown("\nun petit texte\nposé"));
+        // Même dessin, à quelques lettres près : le texte est bien dans son cadre, dans le bon sens.
+        let ink = |p: &pdfium_render::prelude::PdfPage, r: [f32; 4]| {
+            let t = eng::render_page(p, 1.0).unwrap();
+            let mut n = 0;
+            for y in r[1] as i32 + 3..(r[1] + r[3]) as i32 - 3 {
+                for x in r[0] as i32 + 3..(r[0] + r[2]) as i32 - 3 {
+                    let i = ((y * t.width + x) * 4) as usize;
+                    n += (t.rgba[i] > 150 && t.rgba[i + 1] < 110) as i32;
+                }
+            }
+            n
+        };
+        let framed = after.iter().find(|a| a.kind == "textbox").unwrap();
+        let red = ink(&page, framed.rect);
+        println!("tour {turned} : {red} points rouges dans {:?}", framed.rect);
+        assert!(red > 30, "texte rouge dans son cadre ({red})");
+    }
+}
+
 /// M3 : calculs (fonctions standard, notation simplifiée, script personnalisé), validations,
 /// contrôle de saisie, scripts piégés, bac à sable ; valeurs et lecture seule conservées à
 /// l'enregistrement.

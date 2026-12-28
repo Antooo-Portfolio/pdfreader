@@ -2,7 +2,7 @@ import { t, PanelHeader, Button, Checkbox, IconButton, EmptyState, Menu, MenuIte
 import { clsx } from "clsx";
 import { CircleCheck, MessageSquare, Pencil, Reply, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { formatDate, KIND_LABELS, parsePdfDate, STATUS_LABELS, toHex } from "./annot";
+import { formatDate, KIND_LABELS, parsePdfDate, STATUS_LABELS, toHex, useDraft } from "./annot";
 import type { Annot, AnnotKind, ReviewStatus } from "./engine";
 
 type Sort = "page" | "newest" | "oldest" | "author";
@@ -213,7 +213,7 @@ export function CommentsPanel({
 
 /** Zone de saisie d'un texte (commentaire ou réponse) : Ctrl+Entrée enregistre, Échap annule. */
 function Draft({ label, initial, onSave, onCancel }: { label: string; initial: string; onSave: (text: string) => void; onCancel: () => void }) {
-  const [draft, setDraft] = useState(initial);
+  const [draft, setDraft] = useDraft(initial);
   return (
     <form
       className="flex flex-col gap-1.5"

@@ -258,6 +258,8 @@ pub mod frame;
 pub mod ocr;
 #[cfg(windows)]
 pub mod office;
+#[cfg(windows)]
+pub mod spelling;
 mod paper;
 #[cfg(windows)]
 pub mod scanner;

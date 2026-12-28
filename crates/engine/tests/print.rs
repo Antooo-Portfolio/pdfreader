@@ -55,6 +55,18 @@ fn wait_file(p: &Path) {
     assert!(arrived(p), "le fichier imprimé n'est pas arrivé : {}", p.display());
 }
 
+/// Imprime et attend le fichier. Le pilote de Windows perd parfois une impression (journal PrintService, erreur 372
+/// « L'interface donnée est déjà inscrite ») : une seconde demande, et une seule.
+fn print_file(doc: &pdfium_render::prelude::PdfDocument, options: &PrintOptions, vector: bool) {
+    let out = PathBuf::from(options.output_file.as_ref().unwrap());
+    print_win::print(doc, options, vector).unwrap();
+    if !arrived(&out) {
+        eprintln!("{} : impression perdue par Windows, redemandée", out.display());
+        print_win::print(doc, options, vector).unwrap();
+        wait_file(&out);
+    }
+}
+
 fn arrived(p: &Path) -> bool {
     let mut last = 0;
     for _ in 0..450 {
@@ -121,8 +133,7 @@ fn filled_form_fields_are_printed() {
     let doc = eng::open_typed(&pdfium, &src, None).unwrap();
     let page = doc.pages().get(0).unwrap();
     let empty = dir.join("form-empty.pdf");
-    print_win::print(&doc, &opts(&empty, vec![0], true), true).unwrap();
-    wait_file(&empty);
+    print_file(&doc, &opts(&empty, vec![0], true), true);
 
     let fields = fill::fields(&doc, &page, 0);
     let by = |n: &str| fields.iter().find(|f| f.name == n).unwrap();
@@ -130,8 +141,7 @@ fn filled_form_fields_are_printed() {
     fill::set_field(&doc, &page, by("accepte").index, &FieldInput::Checked { checked: true }).unwrap();
     let filled = dir.join("form-filled.pdf");
     // Sans les commentaires : les champs remplis doivent s'imprimer quand même.
-    print_win::print(&doc, &opts(&filled, vec![0], false), true).unwrap();
-    wait_file(&filled);
+    print_file(&doc, &opts(&filled, vec![0], false), true);
 
     // Champ « nom » : x 140..440 pt sur 595, à 110..130 pt du haut sur 842 (page A4). Zone prise
     // large, car le format de feuille de l'imprimante peut différer.
@@ -165,11 +175,9 @@ fn comments_option_page_range_and_orientation() {
         drop(page);
 
         let with = dir.join("with.pdf");
-        print_win::print(&doc, &opts(&with, vec![2, 0], true), true).unwrap();
-        wait_file(&with);
+        print_file(&doc, &opts(&with, vec![2, 0], true), true);
         let without = dir.join("without.pdf");
-        print_win::print(&doc, &opts(&without, vec![2], false), true).unwrap();
-        wait_file(&without);
+        print_file(&doc, &opts(&without, vec![2], false), true);
 
         let (a, n) = Shot::of(&pdfium, &with, 0);
         assert_eq!(n, 2, "deux pages demandées (3 puis 1)");
@@ -186,8 +194,7 @@ fn comments_option_page_range_and_orientation() {
         assert!(b.count(0.08, 0.12, 0.92, 0.9, DARK) > 2000);
         // Impression « basse qualité » (image à 150 ppp) : même page, même contenu.
         let low = dir.join("low.pdf");
-        print_win::print(&doc, &opts(&low, vec![2], true), false).unwrap();
-        wait_file(&low);
+        print_file(&doc, &opts(&low, vec![2], true), false);
         let (c, _) = Shot::of(&pdfium, &low, 0);
         let (dark, green) = (c.count(0.08, 0.12, 0.92, 0.9, DARK), c.count(0.1, 0.94, 0.9, 1.0, GREEN));
         eprintln!("image : {dark} sombres, {green} verts, page {}x{}, fichier {} octets", c.w, c.h, std::fs::metadata(&low).unwrap().len());
@@ -204,8 +211,7 @@ fn comments_option_page_range_and_orientation() {
     };
     let Some(port) = sizes.iter().position(|(w, h)| h > w) else { return };
     let out = dir.join("orient.pdf");
-    print_win::print(&doc, &opts(&out, vec![port as i32, land as i32, port as i32], true), true).unwrap();
-    wait_file(&out);
+    print_file(&doc, &opts(&out, vec![port as i32, land as i32, port as i32], true), true);
     let printed = eng::open_typed(&pdfium, &out, None).unwrap();
     let got: Vec<bool> = printed.pages().iter().map(|p| p.width().value > p.height().value).collect();
     assert_eq!(got, [false, true, false], "portrait, paysage, portrait");
@@ -241,15 +247,7 @@ fn several_pages_per_sheet_booklet_and_poster() {
     let doc = coloured(&pdfium);
     let run = |name: &str, pages: Vec<i32>, orientation: Orientation, grid: Grid, vector: bool| {
         let out = dir.join(name);
-        let print = || print_win::print(&doc, &PrintOptions { grid: Some(grid), orientation, ..opts(&out, pages.clone(), true) }, vector).unwrap();
-        print();
-        // Le pilote de Windows perd parfois une impression (journal PrintService, erreur 372 « L'interface
-        // donnée est déjà inscrite ») : une seconde demande, et une seule.
-        if !arrived(&out) {
-            eprintln!("{name} : impression perdue par Windows, redemandée");
-            print();
-            wait_file(&out);
-        }
+        print_file(&doc, &PrintOptions { grid: Some(grid), orientation, ..opts(&out, pages.clone(), true) }, vector);
         let n = Shot::of(&pdfium, &out, 0).1;
         (0..n).map(|i| Shot::of(&pdfium, &out, i).0).collect::<Vec<_>>()
     };
