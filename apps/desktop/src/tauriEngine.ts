@@ -138,6 +138,7 @@ export const tauriEngine: EngineClient = {
   textEdit: (doc, page, op) => invoke("doc_text_edit", { doc, page, op }),
   extractPages: (doc, pages, path) => invoke<number>("doc_extract_pages", { doc, pages, path }),
   splitPages: (doc, perFile, folder) => invoke<string[]>("doc_split_pages", { doc, perFile, folder }),
+  numberFile: (path, numbering, folder) => invoke("pdf_number", { path, numbering, folder: folder ?? "" }),
   combine: (paths, path, imagePage) => invoke<number>("pdf_combine", { paths, path, imagePage }),
   createPdf: (content, path) => invoke("pdf_create", { content, path }),
   scanners: () => invoke("scanner_list"),

@@ -47,6 +47,7 @@ export function StampsDialog({
   info,
   chosen,
   onApplied,
+  onBates,
   onClose,
 }: {
   engine: EngineClient;
@@ -55,6 +56,8 @@ export function StampsDialog({
   chosen?: number[];
   /** Document modifié (nouvelle génération), avec le message à afficher (annulable). */
   onApplied: (r: StampsResult, message: string) => void;
+  /** Passer à la numérotation Bates. */
+  onBates: () => void;
   onClose: () => void;
 }) {
   const toast = useToast();
@@ -217,6 +220,12 @@ export function StampsDialog({
       )}
     >
       <div className="flex flex-col gap-4 text-base" data-stamps>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-surface px-3 py-2 text-sm">
+          <span className="min-w-0 flex-1 text-muted">{t("Pour citer chaque page d'un dossier par un numéro unique (DOS-000001…) :")}</span>
+          <Button size="sm" onPress={onBates} isDisabled={busy}>
+            {t("Numérotation Bates…")}
+          </Button>
+        </div>
         <fieldset className="flex flex-col gap-3">
           <Checkbox isSelected={wmOn} onChange={setWmOn} isDisabled={busy}>
             {t("Filigrane")}

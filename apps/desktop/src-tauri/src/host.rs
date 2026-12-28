@@ -376,6 +376,9 @@ pub fn main(lib_dir: PathBuf) {
             Request::Combine { sources, target, image_page } => {
                 out.reply(id, combine(pdfium, &sources, &target, &image_page));
             }
+            Request::NumberFile { path, numbering } => {
+                out.reply(id, number_file(pdfium, &path, numbering));
+            }
             Request::FindInFile { path, from, count, query, match_case, whole_word } => {
                 out.reply(id, find_in_file(pdfium, &mut finding, path, from, count, &query, (match_case, whole_word)));
             }
@@ -853,6 +856,8 @@ fn text_edit(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, doc: u32, 
 #[serde(rename_all = "camelCase")]
 struct StampsResult {
     current: Option<eng::stamps::StampConfig>,
+    /// Numérotation Bates en place.
+    bates: Option<eng::bates::Bates>,
     count: usize,
     info: Option<DocInfo>,
     can_undo: bool,
@@ -862,7 +867,7 @@ struct StampsResult {
 fn stamps(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, op: StampOp) -> Result<StampsResult, String> {
     let e = docs.get_mut(&id).ok_or("document fermé")?;
     if matches!(op, StampOp::Current) {
-        return Ok(StampsResult { current: eng::stamps::current(&e.doc), count: 0, info: None, can_undo: !e.undo.is_empty(), can_redo: !e.redo.is_empty() });
+        return Ok(StampsResult { current: eng::stamps::current(&e.doc), bates: eng::bates::current(&e.doc), count: 0, info: None, can_undo: !e.undo.is_empty(), can_redo: !e.redo.is_empty() });
     }
     if !eng::permissions(&e.doc).modify {
         return Err("modify_forbidden".into());
@@ -879,6 +884,8 @@ fn stamps(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, op: 
             r.count
         }),
         StampOp::Remove => eng::stamps::remove(&e.doc),
+        StampOp::Number { config } => eng::bates::apply(&e.doc, &mut e.fonts, config),
+        StampOp::RemoveNumbers => eng::bates::remove(&e.doc),
         StampOp::Current => unreachable!(),
     };
     let count = match r {
@@ -904,7 +911,7 @@ fn stamps(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, op: 
         e.redo.clear();
         e.generation += 1;
     }
-    Ok(StampsResult { current: eng::stamps::current(&e.doc), count, info: Some(info_of(id, e)), can_undo: !e.undo.is_empty(), can_redo: !e.redo.is_empty() })
+    Ok(StampsResult { current: eng::stamps::current(&e.doc), bates: eng::bates::current(&e.doc), count, info: Some(info_of(id, e)), can_undo: !e.undo.is_empty(), can_redo: !e.redo.is_empty() })
 }
 
 /// Reconnaître le texte : langues, mots écrits sur une page (ou page laissée car elle a déjà du
@@ -1925,6 +1932,39 @@ fn combine(pdfium: &'static Pdfium, sources: &[PathBuf], target: &Path, image_pa
     }
     eng::save(&out, target, false).map_err(|e| e.to_string())?;
     Ok(out.pages().len())
+}
+
+/// Fichier d'une série à numéroter.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NumberedFile {
+    pages: i32,
+    /// Signé : la copie numérotée n'aura plus de signature valable.
+    signed: bool,
+    /// Copie écrite.
+    path: Option<String>,
+}
+
+fn number_file(pdfium: &'static Pdfium, path: &Path, numbering: Option<(eng::bates::Bates, PathBuf)>) -> Result<NumberedFile, String> {
+    let doc = eng::open_typed(pdfium, path, None).map_err(|e| match e {
+        eng::OpenError::PasswordRequired => "encrypted".to_string(),
+        other => format!("unreadable: {other}"),
+    })?;
+    may_copy_out(&doc)?;
+    if !eng::permissions(&doc).modify {
+        return Err("modify_forbidden".into());
+    }
+    let mut r = NumberedFile { pages: doc.pages().len(), signed: signature_count(&doc) > 0, path: None };
+    let Some((config, folder)) = numbering else { return Ok(r) };
+    if !folder.is_dir() {
+        return Err("folder_missing".into());
+    }
+    eng::bates::apply(&doc, &mut eng::pagetext::FontCache::new(), &config).map_err(|e| e.to_string())?;
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Document".into());
+    let target = free_name(&folder, &stem);
+    eng::save(&doc, &target, false).map_err(|e| e.to_string())?;
+    r.path = Some(target.display().to_string());
+    Ok(r)
 }
 
 /// Résultats gardés, au plus, pour un lot de pages d'un fichier du dossier.

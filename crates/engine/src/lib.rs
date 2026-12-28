@@ -259,6 +259,7 @@ pub mod textedit;
 mod embed;
 pub mod paragraph;
 pub mod stamps;
+pub mod bates;
 pub mod word;
 mod docx;
 pub mod pptx;

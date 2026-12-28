@@ -1,8 +1,9 @@
 import { t, Button, Checkbox, Dialog, GridList, GridListItem, IconButton, isModalOpen, Kbd, EmptyState, Menu, MenuItem, MenuTrigger, Select, ToolButton, ToolGroup, SearchField, Spinner, locale, useToast } from "@pdfreader/ui";
 import { clsx } from "clsx";
-import { ArrowDown, ArrowUp, ChevronDown, ClipboardPaste, Columns2, Combine, File, FileImage, FilePlus2, FileSpreadsheet, FileText, FolderOpen, FolderSearch, Image as ImageIcon, LayoutGrid, List, ScanLine, Star, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, ClipboardPaste, Columns2, Combine, Ellipsis, File, FileImage, FilePlus2, FileSpreadsheet, FileText, FolderOpen, FolderSearch, Image as ImageIcon, LayoutGrid, List, ListOrdered, ScanLine, Star, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Tab, TabList, Tabs } from "react-aria-components";
+import { BatesDialog } from "./BatesDialog";
 import { BlankPdfDialog, ClipboardPdfDialog } from "./CreatePdfDialog";
 import { ScannerDialog } from "./ScannerDialog";
 import { type ClipboardContent, type EngineClient, type ImagePageOptions, isImagePath, isOfficePath, type RecentFile } from "./engine";
@@ -28,6 +29,7 @@ export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick, onC
   const [view, setView] = useState<View>("list");
   const [query, setQuery] = useState("");
   const [combining, setCombining] = useState<{ files: string[]; images: boolean } | null>(null);
+  const [numbering, setNumbering] = useState<string[] | null>(null);
   const [creating, setCreating] = useState<"blank" | "scan" | ClipboardContent | null>(null);
   const toast = useToast();
 
@@ -162,6 +164,20 @@ export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick, onC
             <Button icon={<FolderSearch size={16} />} onPress={onSearchFolder}>
               {t("Rechercher dans un dossier")}
             </Button>
+            <MenuTrigger>
+              <IconButton label={t("Autres outils")} icon={<Ellipsis size={18} />} />
+              <Menu aria-label={t("Autres outils")}>
+                <MenuItem
+                  icon={<ListOrdered size={16} />}
+                  onAction={async () => {
+                    const files = await engine.pickFiles("pdf");
+                    if (files.length) setNumbering(files);
+                  }}
+                >
+                  {t("Numéroter une série de fichiers (Bates)…")}
+                </MenuItem>
+              </Menu>
+            </MenuTrigger>
             <Button variant="primary" icon={<FolderOpen size={16} />} onPress={onPick}>
               {t("Ouvrir un fichier")}
             </Button>
@@ -181,6 +197,7 @@ export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick, onC
             }}
           />
         )}
+        {numbering && <BatesDialog engine={engine} files={numbering} onClose={() => setNumbering(null)} />}
         {combining && <CombineDialog engine={engine} initial={combining.files} fromImages={combining.images} onDone={(path) => (setCombining(null), path && onOpenPath(path))} />}
 
         <div className="flex flex-wrap items-end justify-between gap-3">

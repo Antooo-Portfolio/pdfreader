@@ -144,18 +144,22 @@ unsafe fn mark_named(b: &dyn PdfiumLibraryBindings, obj: FPDF_PAGEOBJECT, name: 
 
 /// Objet ajouté à la page par un réglage de cette boîte ?
 pub(crate) fn is_ours(obj: FPDF_PAGEOBJECT) -> bool {
-    unsafe { mark_named(raw_bindings(), obj, MARK) }.is_some()
+    marked(obj, MARK)
 }
 
-/// Retire les objets ajoutés par une application précédente ; renvoie leur nombre.
-fn remove_page(page: &PdfPage) -> usize {
+fn marked(obj: FPDF_PAGEOBJECT, mark: &str) -> bool {
+    unsafe { mark_named(raw_bindings(), obj, mark) }.is_some()
+}
+
+/// Retire les objets qui portent cette marque ; renvoie leur nombre.
+pub(crate) fn remove_page(page: &PdfPage, mark: &str) -> usize {
     let b = raw_bindings();
     let h = page.raw_handle();
     let mut n = 0;
     let count = unsafe { b.FPDFPage_CountObjects(h) };
     for i in (0..count).rev() {
         let obj = unsafe { b.FPDFPage_GetObject(h, i) };
-        if !obj.is_null() && is_ours(obj) && unsafe { b.FPDFPage_RemoveObject(h, obj) } != 0 {
+        if !obj.is_null() && marked(obj, mark) && unsafe { b.FPDFPage_RemoveObject(h, obj) } != 0 {
             unsafe { b.FPDFPageObj_Destroy(obj) };
             n += 1;
         }
@@ -166,6 +170,11 @@ fn remove_page(page: &PdfPage) -> usize {
 /// Réglage déjà appliqué au document (lu sur le premier objet marqué trouvé), pour reprendre la
 /// boîte là où on l'avait laissée.
 pub fn current(doc: &PdfDocument) -> Option<StampConfig> {
+    noted(doc, MARK)
+}
+
+/// Réglage gardé sur le premier objet qui porte cette marque.
+pub(crate) fn noted<T: serde::de::DeserializeOwned>(doc: &PdfDocument, mark: &str) -> Option<T> {
     let b = raw_bindings();
     for page in doc.pages().iter() {
         let h = page.raw_handle();
@@ -175,7 +184,7 @@ pub fn current(doc: &PdfDocument) -> Option<StampConfig> {
             if obj.is_null() {
                 continue;
             }
-            let Some(m) = (unsafe { mark_named(b, obj, MARK) }) else { continue };
+            let Some(m) = (unsafe { mark_named(b, obj, mark) }) else { continue };
             let mut len: c_ulong = 0;
             if unsafe { b.FPDFPageObjMark_GetParamStringValue(m, "c", std::ptr::null_mut(), 0, &mut len) } == 0 || len == 0 {
                 continue;
@@ -193,9 +202,9 @@ pub fn current(doc: &PdfDocument) -> Option<StampConfig> {
 }
 
 /// Place un texte : `anchor` (0 gauche, 0,5 centre, 1 droite) au point affiché (xd, yd = ligne de
-/// base), avec une rotation supplémentaire `extra` (degrés) autour de ce point.
+/// base), avec une rotation supplémentaire `extra` (degrés) autour de ce point. L'objet porte la marque `mark`.
 #[allow(clippy::too_many_arguments)]
-fn place(doc: &PdfDocument, page: &PdfPage, fonts: &mut FontCache, text: &str, style: &TextStyle, alpha: u8, frame: &crate::Frame, xd: f32, yd: f32, anchor: f32, extra: f32, config_json: Option<&str>) -> Result<()> {
+pub(crate) fn place(mark: &str, doc: &PdfDocument, page: &PdfPage, fonts: &mut FontCache, text: &str, style: &TextStyle, alpha: u8, frame: &crate::Frame, xd: f32, yd: f32, anchor: f32, extra: f32, config_json: Option<&str>) -> Result<()> {
     let b = raw_bindings();
     let obj = crate::pagetext::new_text_object(doc, fonts, text, style)?;
     let (mut l, mut bt, mut r, mut t) = (0f32, 0f32, 0f32, 0f32);
@@ -211,7 +220,7 @@ fn place(doc: &PdfDocument, page: &PdfPage, fonts: &mut FontCache, text: &str, s
         b.FPDFPageObj_Transform(obj, cos, sin, -sin, cos, x as f64, y as f64);
         let [cr, cg, cb] = style.color;
         b.FPDFPageObj_SetFillColor(obj, cr as u32, cg as u32, cb as u32, alpha as u32);
-        let m = b.FPDFPageObj_AddMark(obj, MARK);
+        let m = b.FPDFPageObj_AddMark(obj, mark);
         if let Some(c) = config_json {
             b.FPDFPageObjMark_SetStringParam(doc.raw_handle(), obj, m, "c", c);
         }
@@ -272,7 +281,7 @@ pub fn apply<'a>(pdfium: &'a Pdfium, doc: &PdfDocument, fonts: &mut FontCache, c
     let band_style = TextStyle { family: Family::Sans, bold: false, italic: false, size, color: config.color };
     for p in 0..total {
         let page = doc.pages().get(p)?;
-        remove_page(&page);
+        remove_page(&page, MARK);
         if wanted.contains(&p) {
             let frame = crate::Frame::of(&page);
             let (dw, dh) = (frame.width(), frame.height());
@@ -292,14 +301,14 @@ pub fn apply<'a>(pdfium: &'a Pdfium, doc: &PdfDocument, fonts: &mut FontCache, c
                 let extra = if w.diagonal { 45.0f32 } else { 0.0 };
                 let dy = st.size * 0.33;
                 let (cx, cy) = (dw / 2.0 + dy * extra.to_radians().sin(), dh / 2.0 + dy * extra.to_radians().cos());
-                place(doc, &page, fonts, &fill(&w.text, &f), &st, alpha, &frame, cx, cy, 0.5, extra, tag(&mut first).as_deref())?;
+                place(MARK, doc, &page, fonts, &fill(&w.text, &f), &st, alpha, &frame, cx, cy, 0.5, extra, tag(&mut first).as_deref())?;
             }
             for (band, top) in [(&config.header, true), (&config.footer, false)] {
                 let yd = if top { margin + size * 0.8 } else { dh - margin };
                 for (txt, x, anchor) in [(&band.left, margin, 0.0), (&band.center, dw / 2.0, 0.5), (&band.right, dw - margin, 1.0)] {
                     let s = fill(txt, &f);
                     if !s.trim().is_empty() {
-                        place(doc, &page, fonts, &s, &band_style, 255, &frame, x, yd, anchor, 0.0, tag(&mut first).as_deref())?;
+                        place(MARK, doc, &page, fonts, &s, &band_style, 255, &frame, x, yd, anchor, 0.0, tag(&mut first).as_deref())?;
                     }
                 }
             }
@@ -565,11 +574,15 @@ fn lay(plain: &[u8], config: &StampConfig, mark: Option<&Watermark>, pages: &[La
 
 /// Retire filigranes, en-têtes et pieds de page ajoutés par PDFReader ; renvoie le nombre d'objets retirés.
 pub fn remove(doc: &PdfDocument) -> Result<usize> {
+    remove_marked(doc, MARK)
+}
+
+pub(crate) fn remove_marked(doc: &PdfDocument, mark: &str) -> Result<usize> {
     let b = raw_bindings();
     let mut n = 0;
     for p in 0..doc.pages().len() {
         let page = doc.pages().get(p)?;
-        let k = remove_page(&page);
+        let k = remove_page(&page, mark);
         if k > 0 && unsafe { b.FPDFPage_GenerateContent(page.raw_handle()) } == 0 {
             bail!("contenu de la page non régénéré");
         }

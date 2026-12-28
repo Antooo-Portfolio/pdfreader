@@ -14,6 +14,7 @@ mod crop;
 mod detect;
 mod export;
 mod fileannot;
+mod bates;
 mod fill;
 mod formedit;
 mod images;

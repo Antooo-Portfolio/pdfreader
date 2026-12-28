@@ -112,6 +112,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2office = await runPhase2Office(engine, actions, path);
     steps.phase2spelling = await runPhase2Spelling(engine, actions, path);
     steps.phase2joined = await runPhase2Joined(engine, actions, path);
+    steps.phase2bates = await runPhase2Bates(engine, actions, path);
     steps.phase2optimise = await runPhase2Optimise(engine, actions, path);
     steps.phase2scanner = await runPhase2Scanner(engine, actions, path);
     steps.phase2folder = await runPhase2Folder(engine, actions, path);
@@ -163,6 +164,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2office as { ok: boolean }).ok &&
       (steps.phase2spelling as { ok: boolean }).ok &&
       (steps.phase2joined as { ok: boolean }).ok &&
+      (steps.phase2bates as { ok: boolean }).ok &&
       (steps.phase2optimise as { ok: boolean }).ok &&
       (steps.phase2scanner as { ok: boolean }).ok &&
       (steps.phase2folder as { ok: boolean }).ok;
@@ -2497,6 +2499,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.office = await runPhase2Office(engine, actions, path, await engine.e2ePause());
       r.ok = (r.office as { ok: boolean }).ok;
+    } else if (stage === "bates") {
+      // Seulement la numérotation Bates.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.bates = await runPhase2Bates(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.bates as { ok: boolean }).ok;
     } else if (stage === "joindre") {
       // Seulement les fichiers joints à une page.
       const path = first?.path;
@@ -4695,6 +4703,127 @@ async function runPhase2Joined(engine: EngineClient, actions: AppActions, path: 
     await sleep(200);
   } catch (err) {
     r.error = `${step} : ${String(err)}`;
+  }
+  r.checks = checks;
+  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 9;
+  return r;
+}
+
+/** Numérotation Bates : un document ouvert (annulable), puis une série de fichiers copiés dans un dossier. */
+async function runPhase2Bates(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  const { pickFiles, pickFolder } = engine;
+  const visible = <E extends HTMLElement>(css: string, root: ParentNode = document) => Array.from(root.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]") && !e.closest(".hidden"));
+  const box = () => document.querySelector<HTMLElement>('[role="dialog"]:has([data-bates])');
+  const button = (label: string, root: ParentNode | null = box()) => visible<HTMLButtonElement>("button", root ?? document).find((b) => (b.textContent?.trim() || b.getAttribute("aria-label")) === label);
+  const field = (label: string) => {
+    const l = Array.from(box()?.querySelectorAll<HTMLLabelElement>("label") ?? []).find((x) => x.textContent?.trim() === label);
+    return l?.htmlFor ? (document.getElementById(l.htmlFor) as HTMLInputElement | null) : null;
+  };
+  const fill = async (label: string, value: string) => {
+    const f = (await waitFor(() => field(label), 3000))!;
+    f.focus();
+    setNativeValue(f, value);
+    f.blur();
+    await sleep(80);
+  };
+  const preview = () => box()?.querySelector("[data-bates-preview]")?.textContent ?? "";
+  const text = async (id: number, page: number) => (await engine.textLayer(id, page)).flat().map((w) => w.t).join("");
+  const open = async (file: string) => {
+    const doc = await actions.openPath(file);
+    if (!doc) throw new Error(`${file} non ouvert`);
+    await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
+    return doc;
+  };
+  const close = async (id: number) => {
+    await actions.closeDoc(id);
+    await sleep(200);
+  };
+  let step = "document";
+  try {
+    const doc = await open(dir + "a-numeroter.pdf");
+    const gen = () => actions.openDocs().find((d) => d.id === doc.id)?.generation ?? 0;
+    const show = async () => {
+      (await waitFor(() => visible<HTMLButtonElement>('button[aria-label="Filigrane, fond, en-têtes et pieds de page"]')[0], 6000)).click();
+      (await waitFor(() => button("Numérotation Bates…", document.querySelector('[role="dialog"]')), 4000)).click();
+      await waitFor(box, 4000);
+      await sleep(100);
+    };
+    await show();
+    await fill("Préfixe", "DOS-");
+    await fill("Premier numéro", "41");
+    r.preview = preview();
+    checks.preview = preview().includes("DOS-000041 – DOS-000050");
+    await sleep(pauseMs);
+    const g0 = gen();
+    button("Numéroter")!.click();
+    await waitFor(() => (gen() > g0 && !box() ? true : null), 10000);
+    checks.numbered = (await text(doc.id, 0)).includes("DOS-000041") && (await text(doc.id, 9)).includes("DOS-000050");
+    await sleep(pauseMs);
+
+    step = "annuler";
+    const g1 = gen();
+    (await waitFor(() => Array.from(document.querySelectorAll<HTMLButtonElement>('[aria-label="Notifications"] button')).find((b) => b.textContent?.trim() === "Annuler"), 4000)).click();
+    await waitFor(() => (gen() > g1 ? true : null), 8000);
+    checks.undo = !(await text(doc.id, 0)).includes("DOS-");
+
+    step = "à la suite";
+    await show();
+    checks.next = preview().includes("DOS-000051 – DOS-000060") && !button("Retirer les numéros");
+    const g2 = gen();
+    button("Numéroter")!.click();
+    await waitFor(() => (gen() > g2 && !box() ? true : null), 10000);
+    await actions.save(doc.id);
+    await close(doc.id);
+    const back = await open(dir + "a-numeroter.pdf");
+    const saved = (await engine.stamps(back.id, { kind: "current" })).bates;
+    const removed = await engine.stamps(back.id, { kind: "removeNumbers" });
+    r.saved = { saved, removed: removed.count };
+    checks.saved = saved?.start === 51 && removed.count === 10 && removed.bates === null && !(await text(back.id, 3)).includes("DOS-");
+    // Rétabli : le document n'est pas « modifié » à la fermeture.
+    await actions.save(back.id);
+    await close(back.id);
+
+    step = "série";
+    engine.pickFiles = async () => [dir + "serie-2.pdf", dir + "09-chiffre-aes256.pdf", dir + "serie-1.pdf"];
+    engine.pickFolder = async () => dir + "numerotes";
+    (await waitFor(() => visible('[role="tab"]').find((x) => x.textContent?.trim() === "Accueil"), 4000)).click();
+    (await waitFor(() => visible<HTMLButtonElement>('button[aria-label="Autres outils"]')[0], 4000)).click();
+    (await waitFor(() => visible('[role="menuitem"]').find((m) => m.textContent?.includes("Bates")), 4000)).click();
+    const rows = () => Array.from(box()?.querySelectorAll<HTMLElement>("[data-bates-file]") ?? []);
+    const told = () => rows().map((x) => x.textContent ?? "");
+    await waitFor(() => (rows().length === 3 && told()[1]!.includes("protégé") && told()[2]!.includes("DOS-") ? true : null), 8000);
+    await sleep(pauseMs);
+    checks.refused = !!button("Numéroter dans un dossier…")?.disabled;
+    button("Retirer « 09-chiffre-aes256.pdf »")!.click();
+    await sleep(100);
+    button("Descendre « serie-2.pdf »")!.click();
+    await waitFor(() => (told()[0]?.includes("serie-1.pdf") ? true : null), 2000);
+    r.series = { rows: told(), preview: preview() };
+    const go = button("Numéroter dans un dossier…");
+    checks.series = !!go && !go.disabled && told()[0]!.includes("DOS-000061 – DOS-000062") && told()[1]!.includes("DOS-000063");
+    await sleep(pauseMs);
+    go!.click();
+    await waitFor(() => (!box() ? true : null), 20000);
+    await sleep(pauseMs);
+
+    step = "copies";
+    const one = await open(dir + "numerotes\\serie-1.pdf");
+    const a = [await text(one.id, 0), await text(one.id, 1)];
+    await close(one.id);
+    const two = await open(dir + "numerotes\\serie-2.pdf");
+    const b = await text(two.id, 0);
+    await close(two.id);
+    const original = await open(dir + "serie-1.pdf");
+    checks.copies = a[0]!.includes("DOS-000061") && a[1]!.includes("DOS-000062") && b.includes("DOS-000063");
+    checks.originals = !(await text(original.id, 0)).includes("DOS-");
+    await close(original.id);
+  } catch (e) {
+    r.error = `${step} : ${e}`;
+  } finally {
+    Object.assign(engine, { pickFiles, pickFolder });
   }
   r.checks = checks;
   r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 9;

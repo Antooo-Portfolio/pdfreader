@@ -919,6 +919,12 @@ async fn pdf_combine(paths: Vec<String>, path: String, image_page: pdfreader_eng
     engine.ask(Request::Combine { sources: paths.into_iter().map(PathBuf::from).collect(), target, image_page }).await
 }
 
+/// Numérotation Bates d'une série : un fichier lu, ou sa copie numérotée écrite dans `folder`.
+#[tauri::command]
+async fn pdf_number(path: String, numbering: Option<pdfreader_engine::bates::Bates>, folder: String, engine: State<'_, Engine>) -> Result<Value, String> {
+    engine.ask(Request::NumberFile { path: PathBuf::from(path), numbering: numbering.map(|n| (n, PathBuf::from(folder))) }).await
+}
+
 /// Recherche dans un dossier : arrête la précédente, liste les PDF, donne le numéro de celle-ci.
 #[tauri::command]
 async fn folder_search_start(folder: String, deep: bool, app: AppHandle) -> Result<Value, String> {
@@ -1503,6 +1509,7 @@ fn main() {
             doc_extract_pages,
             doc_split_pages,
             pdf_combine,
+            pdf_number,
             pdf_create,
             folder_search_start,
             folder_search_file,

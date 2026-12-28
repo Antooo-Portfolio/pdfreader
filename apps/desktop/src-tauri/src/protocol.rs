@@ -183,6 +183,9 @@ pub enum Request {
     /// Combine des fichiers PDF et des images (une page par image), dans l'ordre, en un nouveau
     /// fichier ; renvoie le nombre de pages.
     Combine { sources: Vec<PathBuf>, target: PathBuf, image_page: eng::images::ImagePageOptions },
+    /// Numérotation Bates d'une série : lit un fichier fermé (pages, signature) ou, avec un réglage,
+    /// en écrit une copie numérotée dans le dossier. L'original ne change pas.
+    NumberFile { path: PathBuf, numbering: Option<(eng::bates::Bates, PathBuf)> },
     /// Cherche dans quelques pages d'un fichier fermé (recherche dans un dossier). Le fichier reste
     /// ouvert jusqu'à sa dernière page.
     FindInFile { path: PathBuf, from: i32, count: i32, query: String, match_case: bool, whole_word: bool },
@@ -266,7 +269,7 @@ impl Request {
             | ExportOffice { doc, .. }
             | Tile { doc, .. } => Some(*doc),
             TestCrash { doc } | TestHang { doc } => *doc,
-            CancelPrint | FindInFile { .. } | Combine { .. } | Create { .. } | Certs { .. } => None,
+            CancelPrint | FindInFile { .. } | Combine { .. } | NumberFile { .. } | Create { .. } | Certs { .. } => None,
         }
     }
 
@@ -349,6 +352,7 @@ impl Request {
             | ExportText { .. }
             | ExportOffice { .. }
             | Combine { .. }
+            | NumberFile { .. }
             | Create { .. } => 600,
             // Lus sans que l'utilisateur le demande : un fichier qui bloque ne doit pas tout retenir.
             Layers { .. } | Audit { .. } => 60,
@@ -446,6 +450,9 @@ pub enum StampOp {
     Current,
     Apply { config: Box<eng::stamps::StampConfig>, date: String },
     Remove,
+    /// Numérotation Bates, à part des en-têtes et pieds de page.
+    Number { config: Box<eng::bates::Bates> },
+    RemoveNumbers,
 }
 
 /// Reconnaître le texte : langues disponibles ; une page (`first` : début d'une série, l'état

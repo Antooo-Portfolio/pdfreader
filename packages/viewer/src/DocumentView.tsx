@@ -89,6 +89,7 @@ import { clampZoom, computeLayout, type DocLayout, fitZoom, groupRows, isContinu
 import { CompressDialog } from "./CompressDialog";
 import { CleanDialog } from "./CleanDialog";
 import { SpellDialog, type SpellItem } from "./SpellDialog";
+import { BatesDialog } from "./BatesDialog";
 import { StampsDialog } from "./StampsDialog";
 import { OcrDialog } from "./OcrDialog";
 import { ScanDialog } from "./ScanDialog";
@@ -888,6 +889,7 @@ export function DocumentView({
   const [compressing, setCompressing] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [stamping, setStamping] = useState(false);
+  const [bates, setBates] = useState(false);
   const [ocring, setOcring] = useState(false);
   const [scanning, setScanning] = useState(false);
   /** Document numérisé (aucun texte sur ses premières pages) : bandeau qui propose l'OCR. */
@@ -3786,7 +3788,24 @@ export function DocumentView({
             setTextUndo(r.canUndo);
             toast({ tone: "success", message, action: undoAction(r.canUndo) });
           }}
+          onBates={() => {
+            setStamping(false);
+            setBates(true);
+          }}
           onClose={() => setStamping(false)}
+        />
+      )}
+      {bates && (
+        <BatesDialog
+          engine={engine}
+          info={info}
+          onApplied={(r, message) => {
+            if (r.info) onPagesChanged(r.info);
+            setPageHistory({ canUndo: r.canUndo, canRedo: r.canRedo });
+            setTextUndo(r.canUndo);
+            toast({ tone: "success", message, action: undoAction(r.canUndo) });
+          }}
+          onClose={() => setBates(false)}
         />
       )}
       {protecting && <ProtectDialog engine={engine} info={info} onDone={onProtected} onClose={() => setProtecting(false)} />}

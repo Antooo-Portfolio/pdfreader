@@ -723,6 +723,10 @@ export interface EngineClient {
   /** Combine des PDF (tels qu'enregistrés) et des images (une page chacune), dans l'ordre, en un
    *  nouveau fichier ; renvoie le nombre de pages. */
   combine(paths: string[], path: string, imagePage: ImagePageOptions): Promise<number>;
+  /** Numérotation Bates d'une série : lit un fichier fermé ou, avec un réglage, en écrit une copie
+   *  numérotée dans `folder` (jamais par-dessus un fichier). Échecs : "encrypted", "assemble_forbidden",
+   *  "modify_forbidden", "unreadable: …", "folder_missing". */
+  numberFile(path: string, numbering: Bates | null, folder?: string): Promise<NumberedFile>;
   /** Crée un PDF. `missing` : caractères qu'aucune police installée ne sait écrire (remplacés par « ? »). */
   createPdf(content: NewPdf, path: string): Promise<CreatedPdf>;
   /** Document Word, Excel ou PowerPoint : son genre, et de quoi le convertir. */
@@ -1127,9 +1131,34 @@ export interface StampConfig {
   pages: number[];
   firstNumber: number;
 }
-export type StampOp = { kind: "current" } | { kind: "apply"; config: StampConfig; date: string } | { kind: "remove" };
+export type StampOp = { kind: "current" } | { kind: "apply"; config: StampConfig; date: string } | { kind: "remove" } | { kind: "number"; config: Bates } | { kind: "removeNumbers" };
+export type Corner = "topLeft" | "topCenter" | "topRight" | "bottomLeft" | "bottomCenter" | "bottomRight";
+/** Numérotation Bates : préfixe, nombre complété par des zéros, suffixe, une page après l'autre. */
+export interface Bates {
+  prefix: string;
+  suffix: string;
+  /** Chiffres du nombre (1 à 15). */
+  digits: number;
+  /** Numéro de la première page. */
+  start: number;
+  corner: Corner;
+  size: number;
+  color: Rgb;
+  /** Distance au bord (points). */
+  margin: number;
+  /** Pages numérotées (index à partir de 0) ; vide : toutes. */
+  pages: number[];
+}
+export interface NumberedFile {
+  pages: number;
+  /** Signé : sa copie numérotée n'aura plus de signature valable. */
+  signed: boolean;
+  /** Copie écrite. */
+  path: string | null;
+}
 export interface StampsResult {
   current: StampConfig | null;
+  bates: Bates | null;
   /** Pages touchées (appliquer) ou objets retirés (retirer). */
   count: number;
   /** Document à jour (absent pour « current »). */
