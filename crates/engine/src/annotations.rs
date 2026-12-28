@@ -112,6 +112,8 @@ pub struct Annot {
     pub filled: bool,
     /// Statut de révision : accepted, rejected, cancelled, completed (absent : aucun).
     pub status: Option<String>,
+    /// Qui l'a donné.
+    pub status_by: Option<String>,
     /// Coché (« marqué ») dans la liste des commentaires.
     pub marked: bool,
     /// Rectangle ou ellipse rempli.
@@ -310,16 +312,7 @@ fn info(raw: &Raw, index: i32, page_index: i32, frame: &crate::Frame) -> Option<
         }
     }
     let flags = unsafe { raw.b.FPDFAnnot_GetFlags(raw.annot) };
-    let reply_to = {
-        let parent = unsafe { raw.b.FPDFAnnot_GetLinkedAnnot(raw.annot, "IRT") };
-        if parent.is_null() {
-            raw.string(REPLY_KEY).filter(|s| !s.is_empty())
-        } else {
-            let p = Raw { b: raw.b, page: raw.page, annot: parent };
-            let idx = unsafe { raw.b.FPDFPage_GetAnnotIndex(raw.page, parent) };
-            Some(p.string("NM").filter(|s| !s.is_empty()).unwrap_or_else(|| format!("#{idx}")))
-        }
-    };
+    let reply_to = parent_of(raw);
     let id = raw.string("NM").filter(|s| !s.is_empty()).unwrap_or_else(|| format!("#{index}"));
     // Nos tampons « Remplir et signer » portent leur nature dans une clé privée.
     let kind = match (subtype, raw.string(crate::fill::KIND_KEY).as_deref()) {
@@ -357,6 +350,7 @@ fn info(raw: &Raw, index: i32, page_index: i32, frame: &crate::Frame) -> Option<
         anchor: raw.string("PDFReaderAnchor").and_then(|s| floats::<2>(&s)),
         filled: raw.string("PDFReaderFill").is_some(),
         status: raw.string(STATE_KEY).filter(|s| STATUSES.contains(&s.as_str())),
+        status_by: None,
         marked: raw.string(MARKED_KEY).as_deref() == Some("1"),
         fill: if matches!(subtype, SQUARE | CIRCLE) { raw.interior() } else { None },
         file: if subtype == FILE { attached_name(raw) } else { None },
@@ -364,9 +358,9 @@ fn info(raw: &Raw, index: i32, page_index: i32, frame: &crate::Frame) -> Option<
     })
 }
 
-/// Statut écrit par un autre logiciel : une réponse portant /State (modèle Review ou Marked).
+/// Statut selon la norme : une réponse portant /State (modèle Review ou Marked). Les nôtres et ceux des autres logiciels.
 fn foreign_state(raw: &Raw) -> Option<(String, &'static str)> {
-    let state = raw.string("State")?;
+    let state = raw.string("State").filter(|s| !s.is_empty())?;
     let model = raw.string("StateModel").unwrap_or_default();
     let v = match (model.as_str(), state.as_str()) {
         ("Marked", "Marked") => "marked",
@@ -380,6 +374,17 @@ fn foreign_state(raw: &Raw) -> Option<(String, &'static str)> {
     Some((state, v))
 }
 
+/// Commentaire visé par un statut : le changement suivant d'un même auteur peut répondre au statut précédent.
+fn root(above: &std::collections::HashMap<String, String>, mut id: String) -> String {
+    for _ in 0..200 {
+        match above.get(&id) {
+            Some(up) => id = up.clone(),
+            None => break,
+        }
+    }
+    id
+}
+
 fn floats<const N: usize>(s: &str) -> Option<[f32; N]> {
     let v: Vec<f32> = s.split_whitespace().filter_map(|x| x.parse().ok()).collect();
     v.try_into().ok()
@@ -390,25 +395,28 @@ pub fn list(page: &PdfPage, page_index: i32) -> Vec<Annot> {
     let b = raw_bindings();
     let frame = crate::Frame::of(page);
     let mut out = Vec::new();
-    let mut states: Vec<(String, &'static str, String)> = Vec::new();
+    // (identifiant, à quoi il répond, statut, date, auteur)
+    let mut states: Vec<(String, String, &'static str, String, String)> = Vec::new();
     for i in 0..count(page).min(5000) {
         let Some(raw) = open_annot(b, page, i) else { continue };
         let Some(a) = info(&raw, i, page_index, &frame) else { continue };
         if let (Some(parent), Some((_, v))) = (a.reply_to.clone(), foreign_state(&raw)) {
-            states.push((parent, v, a.modified.clone().unwrap_or_default()));
+            states.push((a.id, parent, v, a.modified.unwrap_or_default(), a.author));
             continue;
         }
         out.push(a);
     }
-    // Le statut le plus récent l'emporte (dates PDF comparables comme des chaînes).
-    states.sort_by(|x, y| x.2.cmp(&y.2));
-    for (parent, v, _) in states {
+    // Le statut le plus récent l'emporte.
+    states.sort_by_key(|s| instant(&s.3));
+    let above: std::collections::HashMap<String, String> = states.iter().map(|s| (s.0.clone(), s.1.clone())).collect();
+    for (_, parent, v, _, author) in states {
+        let parent = root(&above, parent);
         if let Some(a) = out.iter_mut().find(|a| a.id == parent) {
             match v {
                 "marked" => a.marked = true,
                 "unmarked" => a.marked = false,
-                "none" => a.status = None,
-                s => a.status = Some(s.to_string()),
+                "none" => (a.status, a.status_by) = (None, None),
+                s => (a.status, a.status_by) = (Some(s.to_string()), Some(author).filter(|s| !s.is_empty())),
             }
         }
     }
@@ -425,9 +433,34 @@ fn find<'a>(b: &'a dyn PdfiumLibraryBindings, page: &PdfPage, id: &str) -> Optio
     })
 }
 
+/// Nombre d'annotations de la page, cachées comprises.
+pub fn raw_count(page: &PdfPage) -> i32 {
+    count(page)
+}
+
 /// Rang de ce commentaire sur la page.
 pub(crate) fn index_of(page: &PdfPage, id: &str) -> Option<i32> {
     find(raw_bindings(), page, id).map(|(i, _)| i)
+}
+
+/// Date PDF en nombre comparable, ramenée à l'heure universelle : certains logiciels écrivent l'heure locale et son décalage
+/// (« D:20261228191723+01'00' »), nous l'heure universelle. Illisible : la plus ancienne.
+fn instant(date: &str) -> i64 {
+    let s = date.strip_prefix("D:").unwrap_or(date);
+    let digits = s.bytes().take_while(u8::is_ascii_digit).count().min(14);
+    let part = |from: usize, len: usize, default: i64| s.get(from..from + len).filter(|_| from + len <= digits).and_then(|x| x.parse().ok()).unwrap_or(default);
+    if digits < 4 {
+        return i64::MIN;
+    }
+    let (y, m, d) = (part(0, 4, 0), part(4, 2, 1), part(6, 2, 1));
+    // Nombre de jours depuis l'année 0 (mars en tête d'année), comme dans `pdf_date_now`.
+    let (y, m) = if m > 2 { (y, m - 3) } else { (y - 1, m + 9) };
+    let days = y * 365 + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + (153 * m + 2) / 5 + d;
+    let zone = &s[digits..];
+    let sign = if zone.starts_with('+') { 1 } else if zone.starts_with('-') { -1 } else { 0 };
+    let mut offset = zone.get(1..).unwrap_or("").split('\'').map(|x| x.parse::<i64>().unwrap_or(0));
+    let minutes = sign * (offset.next().unwrap_or(0) * 60 + offset.next().unwrap_or(0));
+    ((days * 24 + part(8, 2, 0)) * 60 + part(10, 2, 0) - minutes) * 60 + part(12, 2, 0)
 }
 
 /// Date PDF en UTC : « D:20261109183000Z ».
@@ -876,20 +909,89 @@ pub fn react(page: &mut PdfPage, parent: &str, reaction: &str, author: &str) -> 
 }
 
 /// Statut de révision (`Some("")` : aucun) et coche d'un commentaire.
-pub fn set_status(page: &mut PdfPage, id: &str, status: Option<&str>, marked: Option<bool>) -> Result<()> {
+pub fn set_status(page: &mut PdfPage, id: &str, status: Option<&str>, marked: Option<bool>, author: &str) -> Result<()> {
     let b = raw_bindings();
     let Some((_, raw)) = find(b, page, id) else { bail!("commentaire introuvable") };
-    if let Some(s) = status {
-        if !s.is_empty() && !STATUSES.contains(&s) {
-            bail!("statut inconnu : {s}");
+    if status.is_some_and(|s| !s.is_empty() && !STATUSES.contains(&s)) {
+        bail!("statut inconnu : {}", status.unwrap_or_default());
+    }
+    if id.starts_with('#') {
+        // Sans identifiant, rien ne peut lui répondre : clés privées, lues par PDFReader seul.
+        if let Some(s) = status {
+            raw.set_string(STATE_KEY, s);
         }
-        raw.set_string(STATE_KEY, s);
+        if let Some(m) = marked {
+            raw.set_string(MARKED_KEY, if m { "1" } else { "" });
+        }
+        return Ok(());
+    }
+    drop(raw);
+    let now = list(page, 0).into_iter().find(|a| a.id == id);
+    if let Some(s) = status {
+        let word = match s {
+            "accepted" => "Accepted",
+            "rejected" => "Rejected",
+            "cancelled" => "Cancelled",
+            "completed" => "Completed",
+            _ => "None",
+        };
+        put_state(page, id, ("Review", word), STATE_KEY, now.as_ref().is_some_and(|a| a.status.is_some()) || !s.is_empty(), author)?;
     }
     if let Some(m) = marked {
-        raw.set_string(MARKED_KEY, if m { "1" } else { "" });
+        put_state(page, id, ("Marked", if m { "Marked" } else { "Unmarked" }), MARKED_KEY, m || now.is_some_and(|a| a.marked), author)?;
     }
-    raw.set_string("M", &pdf_date_now());
     Ok(())
+}
+
+/// Écrit le statut de cet auteur : celui qu'il avait déjà donné change, sinon une réponse cachée le porte (`needed`).
+/// La clé privée des versions précédentes ne sert plus.
+fn put_state(page: &mut PdfPage, id: &str, (model, state): (&str, &str), old_key: &str, needed: bool, author: &str) -> Result<()> {
+    let b = raw_bindings();
+    if let Some((_, raw)) = find(b, page, id)
+        && raw.string(old_key).is_some_and(|s| !s.is_empty())
+    {
+        raw.set_string(old_key, "");
+    }
+    // Statuts de la page : (rang, identifiant, à quoi il répond, du même auteur et du même modèle, date).
+    let states: Vec<(i32, String, String, bool, String)> = (0..count(page))
+        .filter_map(|i| {
+            let raw = open_annot(b, page, i)?;
+            raw.string("State").filter(|s| !s.is_empty())?;
+            let same = raw.string("T").as_deref() == Some(author) && raw.string("StateModel").unwrap_or_default() == model;
+            Some((i, raw.string("NM").unwrap_or_default(), parent_of(&raw)?, same, raw.string("M").unwrap_or_default()))
+        })
+        .collect();
+    let above = states.iter().map(|s| (s.1.clone(), s.2.clone())).collect();
+    let mine = states.iter().filter(|s| s.3 && root(&above, s.2.clone()) == id).max_by_key(|s| instant(&s.4)).map(|s| s.0);
+    if mine.is_none() && !needed {
+        return Ok(());
+    }
+    let words = format!("{state} set by {author}");
+    let raw = match mine {
+        Some(i) => open_annot(b, page, i),
+        None => {
+            let new = add_reply(page, id, &words, author)?;
+            find(b, page, &new).map(|(_, raw)| raw)
+        }
+    };
+    let Some(raw) = raw else { bail!("statut introuvable") };
+    for (key, value) in [("State", state), ("StateModel", model), ("Contents", &words), ("M", &pdf_date_now())] {
+        raw.set_string(key, value);
+    }
+    // Cachée, comme le font les autres logiciels : elle n'est pas une remarque.
+    unsafe { b.FPDFAnnot_SetFlags(raw.annot, FLAG_PRINT | 2 | 8 | 16) };
+    Ok(())
+}
+
+/// Identifiant du commentaire auquel celui-ci répond.
+fn parent_of(raw: &Raw) -> Option<String> {
+    let parent = unsafe { raw.b.FPDFAnnot_GetLinkedAnnot(raw.annot, "IRT") };
+    if parent.is_null() {
+        return raw.string(REPLY_KEY).filter(|s| !s.is_empty());
+    }
+    let p = Raw { b: raw.b, page: raw.page, annot: parent };
+    let idx = unsafe { raw.b.FPDFPage_GetAnnotIndex(raw.page, parent) };
+    Some(p.string("NM").filter(|s| !s.is_empty()).unwrap_or_else(|| format!("#{idx}")))
 }
 
 /// Modification d'un commentaire existant. Les champs absents ne changent pas.
@@ -964,21 +1066,19 @@ pub fn delete(page: &mut PdfPage, id: &str) -> Result<()> {
         let p = if p > index { p - 1 } else { p };
         unsafe { b.FPDFPage_RemoveAnnot(page.raw_handle(), p) };
     }
-    // Réponses (et statuts) de ce commentaire : supprimées aussi, en partant de la fin.
+    // Réponses et statuts de ce commentaire, et les leurs : supprimés aussi, en partant de la fin.
     if !id.starts_with('#') {
-        let replies: Vec<i32> = (0..count(page))
-            .filter(|&i| {
-                open_annot(b, page, i).is_some_and(|r| {
-                    let linked = unsafe { b.FPDFAnnot_GetLinkedAnnot(r.annot, "IRT") };
-                    let by_link = !linked.is_null() && {
-                        let p = Raw { b, page: r.page, annot: linked };
-                        p.string("NM").as_deref() == Some(id)
-                    };
-                    by_link || r.string(REPLY_KEY).as_deref() == Some(id)
-                })
-            })
-            .collect();
-        for i in replies.into_iter().rev() {
+        let all: Vec<(i32, String, String)> = (0..count(page)).filter_map(|i| open_annot(b, page, i).and_then(|r| Some((i, r.string("NM").unwrap_or_default(), parent_of(&r)?)))).collect();
+        let mut gone = std::collections::BTreeSet::new();
+        let mut names = vec![id.to_string()];
+        while let Some(name) = names.pop() {
+            for (i, own, parent) in &all {
+                if *parent == name && gone.insert(*i) && !own.is_empty() {
+                    names.push(own.clone());
+                }
+            }
+        }
+        for i in gone.into_iter().rev() {
             unsafe { b.FPDFPage_RemoveAnnot(page.raw_handle(), i) };
         }
     }

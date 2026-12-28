@@ -626,8 +626,8 @@ fn annot(docs: &mut HashMap<u32, Entry>, doc: u32, page: i32, op: AnnotOp, data:
         AnnotOp::File { x, y, name, color, author } => Some(an::add_file(&e.doc, &mut p, x, y, &name, &data, color, &author)),
         AnnotOp::Reply { parent, contents, author } => Some(an::add_reply(&mut p, &parent, &contents, &author)),
         AnnotOp::React { parent, reaction, author } => an::react(&mut p, &parent, &reaction, &author).transpose(),
-        AnnotOp::Status { id, status, marked } => {
-            an::set_status(&mut p, &id, status.as_deref(), marked).map_err(|e| e.to_string())?;
+        AnnotOp::Status { id, status, marked, author } => {
+            an::set_status(&mut p, &id, status.as_deref(), marked, &author).map_err(|e| e.to_string())?;
             None
         }
     };

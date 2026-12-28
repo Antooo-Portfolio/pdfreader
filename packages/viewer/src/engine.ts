@@ -208,6 +208,8 @@ export interface Annot {
   filled: boolean;
   /** Statut de révision, null si aucun. */
   status: ReviewStatus | null;
+  /** Qui a donné ce statut (absent : inconnu). */
+  statusBy: string | null;
   /** Coché dans la liste des commentaires. */
   marked: boolean;
   /** Intérieur d'un rectangle ou d'une ellipse. */

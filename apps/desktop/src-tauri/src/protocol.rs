@@ -85,7 +85,7 @@ pub enum AnnotOp {
     Reply { parent: String, contents: String, author: String },
     /// Ajoute une réaction, ou retire la même du même auteur.
     React { parent: String, reaction: String, author: String },
-    Status { id: String, status: Option<String>, marked: Option<bool> },
+    Status { id: String, status: Option<String>, marked: Option<bool>, author: String },
 }
 
 /// Où est un fichier joint : dans la liste du document (rang), ou sur un commentaire.

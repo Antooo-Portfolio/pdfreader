@@ -354,9 +354,10 @@ function CommentItem({
             {date}
             {unread && <span className="rounded-pill bg-accent px-1.5 py-0.5 font-medium text-on-accent">{t("Non lu")}</span>}
             {a.status && (
-              <span data-status={a.status} className="inline-flex items-center gap-1 rounded-pill bg-surface px-1.5 py-0.5 font-medium text-fg">
+              <span data-status={a.status} title={a.statusBy ? t("{status} par {name}", { status: t(STATUS_LABELS[a.status]), name: a.statusBy }) : undefined} className="inline-flex items-center gap-1 rounded-pill bg-surface px-1.5 py-0.5 font-medium text-fg">
                 <CircleCheck size={12} aria-hidden />
                 {t(STATUS_LABELS[a.status])}
+                {a.statusBy && <span className="sr-only">{t("par {name}", { name: a.statusBy })}</span>}
               </span>
             )}
           </span>

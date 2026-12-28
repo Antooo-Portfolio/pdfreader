@@ -136,8 +136,8 @@ fn shapes_stamps_replies_status() {
         assert!(eng::fill::add_preset_stamp(&doc, &mut page, &mut Default::default(), 450.0, 700.0, "nope", "X", None, "Camille").is_err());
         note_id = an::add_note(&mut page, 500.0, 50.0, "Question", [255, 200, 0], "Camille").unwrap();
         reply_id = an::add_reply(&mut page, &note_id, "Réponse de Dominique", "Dominique").unwrap();
-        an::set_status(&mut page, &note_id, Some("accepted"), Some(true)).unwrap();
-        assert!(an::set_status(&mut page, &note_id, Some("bizarre"), None).is_err());
+        an::set_status(&mut page, &note_id, Some("accepted"), Some(true), "Camille").unwrap();
+        assert!(an::set_status(&mut page, &note_id, Some("bizarre"), None, "Camille").is_err());
 
         // Rendu : contour rouge et intérieur jaune du rectangle, trait de la ligne, nuage dessiné.
         let border = pixel(&page, 101.0, 130.0);

@@ -231,8 +231,9 @@ fn comments_set_read(keys: Vec<String>, read: bool, db: State<'_, db::Db>) -> Re
 }
 
 #[tauri::command]
-async fn annot_set_status(doc: u32, page: i32, id: String, status: Option<String>, marked: Option<bool>, engine: State<'_, Engine>) -> Result<Value, String> {
-    engine.ask(Request::Annot { doc, page, op: AnnotOp::Status { id, status, marked } }).await
+async fn annot_set_status(doc: u32, page: i32, id: String, status: Option<String>, marked: Option<bool>, engine: State<'_, Engine>, db: State<'_, db::Db>) -> Result<Value, String> {
+    let author = comment_author(&db);
+    engine.ask(Request::Annot { doc, page, op: AnnotOp::Status { id, status, marked, author } }).await
 }
 
 #[tauri::command]

@@ -4803,6 +4803,13 @@ async function runPhase2Reactions(engine: EngineClient, actions: AppActions, pat
     await waitFor(() => item(first!)?.querySelector('[data-reaction="celebrate"]'), 4000);
     await sleep(pauseMs);
 
+    // Le statut d'un autre, puis le mien : le dernier donné compte.
+    await as("Paul Martin", () => engine.setStatus(doc.id, 0, first!, "rejected", null));
+    await sleep(1100);
+    await a.setStatus(0, first!, "accepted");
+    checks.status = (await engine.annotations(doc.id, 0)).annots.find((x) => x.id === first)?.status === "accepted" && item(first!)?.querySelector("[data-status]")?.getAttribute("data-status") === "accepted";
+    await sleep(pauseMs);
+
     step = "changer de nom";
     await rename("Un autre nom");
     await sleep(200);
@@ -4817,8 +4824,9 @@ async function runPhase2Reactions(engine: EngineClient, actions: AppActions, pat
     a.openPanel("comments");
     await waitFor(() => item(third) && item(first!)?.querySelector('[data-reaction="celebrate"]') && count() > 0, 10000);
     await sleep(200);
-    r.back = { count: count() };
-    checks.back = count() === 2 && !item(first!)!.dataset.unread && !!item(third)!.dataset.unread;
+    const kept = (await engine.annotations(doc.id, 0)).annots.find((x) => x.id === first);
+    r.back = { count: count(), status: kept?.status, by: kept?.statusBy };
+    checks.back = kept?.status === "accepted" && kept.statusBy === me && count() === 2 && !item(first!)!.dataset.unread && !!item(third)!.dataset.unread;
 
     step = "tout lire";
     button("Tout marquer comme lu")!.click();
@@ -4831,7 +4839,7 @@ async function runPhase2Reactions(engine: EngineClient, actions: AppActions, pat
     await engine.setPreference("author", me).catch(() => undefined);
   }
   r.checks = checks;
-  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 8;
+  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 9;
   return r;
 }
 

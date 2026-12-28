@@ -106,6 +106,89 @@ fn duration_of_linking_a_thousand_pages() {
     std::fs::remove_file(&out).ok();
 }
 
+/// Statuts tels qu'un autre lecteur les voit : (modèle, état, auteur, commentaire visé, cachée).
+fn states(bytes: &[u8]) -> Vec<(String, String, String, String, bool)> {
+    let doc = Document::load_mem(bytes).unwrap();
+    let word = |d: &Dictionary, k: &[u8]| lopdf::decode_text_string(d.get(k).unwrap()).unwrap();
+    let page = doc.get_pages()[&1];
+    let list = doc.dereference(doc.get_dictionary(page).unwrap().get(b"Annots").unwrap()).unwrap().1.as_array().unwrap();
+    let dicts = list.iter().map(|o| doc.dereference(o).unwrap().1.as_dict().unwrap());
+    dicts.filter(|d| d.has(b"State")).map(|d| (word(d, b"StateModel"), word(d, b"State"), word(d, b"T"), word(doc.get_dictionary(d.get(b"IRT").unwrap().as_reference().unwrap()).unwrap(), b"Contents"), d.get(b"F").unwrap().as_i64().unwrap() & 2 != 0)).collect()
+}
+
+#[test]
+fn statuses_are_written_as_the_standard_says() {
+    let Some(src) = common::corpus("01-texte-10p.pdf") else { return };
+    let pdfium = common::pdfium();
+    let (one, two, three) = (temp("statut-1"), temp("statut-2"), temp("statut-3"));
+    let row = |m: &str, s: &str, t: &str| (m.to_string(), s.to_string(), t.to_string(), "À valider".to_string(), true);
+    let see = |page: &pdfium_render::prelude::PdfPage, id: &str| {
+        let list = an::list(page, 0);
+        let a = list.iter().find(|a| a.id == id).unwrap();
+        (list.len(), a.status.clone(), a.status_by.clone(), a.marked)
+    };
+
+    let doc = eng::open_typed(&pdfium, &src, None).unwrap();
+    let mut page = doc.pages().get(0).unwrap();
+    let note = an::add_note(&mut page, 300.0, 60.0, "À valider", [255, 200, 0], "Camille").unwrap();
+    // Rien à écrire pour « aucun » ou « pas coché » quand c'est déjà le cas.
+    an::set_status(&mut page, &note, Some(""), Some(false), "Paul").unwrap();
+    assert_eq!(an::raw_count(&page), 1);
+    an::set_status(&mut page, &note, Some("rejected"), Some(true), "Paul").unwrap();
+    an::set_status(&mut page, &note, Some("accepted"), None, "Paul").unwrap();
+    assert_eq!(see(&page, &note), (1, Some("accepted".into()), Some("Paul".into()), true));
+    drop(page);
+    eng::save_as(&pdfium, &doc, &one, &how(None, true, 0)).unwrap();
+    drop(doc);
+    // Un seul statut par auteur, changé sur place.
+    assert_eq!(states(&std::fs::read(&one).unwrap()), [row("Review", "Accepted", "Paul"), row("Marked", "Marked", "Paul")]);
+
+    // Un autre logiciel ajoute deux statuts, le second en réponse au premier comme le font certains ; le plus récent
+    // l'emporte, décalage horaire compris (minuit trente à Paris vient avant minuit en heure universelle).
+    let mut other = Document::load(&one).unwrap();
+    let page_id = other.get_pages()[&1];
+    let mut list = other.get_dictionary(page_id).unwrap().get(b"Annots").unwrap().as_array().unwrap().clone();
+    let mut up = list.iter().map(|o| o.as_reference().unwrap()).find(|r| !other.get_dictionary(*r).unwrap().has(b"State")).unwrap();
+    for (n, (state, date)) in [("Cancelled", "D:20990102003000+01'00'"), ("Completed", "D:20990102000000Z")].into_iter().enumerate() {
+        let mut d = Dictionary::new();
+        for (k, v) in [("State", state), ("StateModel", "Review"), ("M", date), ("T", "Dominique"), ("NM", if n == 0 { "autre-0" } else { "autre-1" }), ("Contents", "x")] {
+            d.set(k, Object::string_literal(v));
+        }
+        for (k, v) in [("Type", "Annot"), ("Subtype", "Text")] {
+            d.set(k, Object::Name(v.into()));
+        }
+        d.set("F", 30);
+        d.set("Rect", vec![Object::Integer(300), 700.into(), 320.into(), 720.into()]);
+        d.set("IRT", Object::Reference(up));
+        up = other.add_object(d);
+        list.push(Object::Reference(up));
+    }
+    other.get_dictionary_mut(page_id).unwrap().set("Annots", Object::Array(list));
+    other.save(&two).unwrap();
+    let doc = eng::open_typed(&pdfium, &two, None).unwrap();
+    let mut page = doc.pages().get(0).unwrap();
+    assert_eq!(see(&page, &note), (1, Some("completed".into()), Some("Dominique".into()), true));
+    // Le statut suivant de cet auteur remplace son dernier, sans en ajouter.
+    let before = an::raw_count(&page);
+    let changed = an::set_status(&mut page, &note, None, Some(false), "Paul");
+    changed.unwrap();
+    assert_eq!((an::raw_count(&page), see(&page, &note).3), (before, false));
+    drop(page);
+    eng::save_as(&pdfium, &doc, &three, &how(None, true, 0)).unwrap();
+    drop(doc);
+
+    // Supprimer le commentaire emporte tous ses statuts, même ceux qui répondent à un autre statut.
+    let doc = eng::open_typed(&pdfium, &three, None).unwrap();
+    let mut page = doc.pages().get(0).unwrap();
+    assert!(!see(&page, &note).3);
+    an::delete(&mut page, &note).unwrap();
+    assert_eq!(an::raw_count(&page), 0);
+    drop((page, doc));
+    for f in [one, two, three] {
+        std::fs::remove_file(f).ok();
+    }
+}
+
 #[test]
 fn linked_replies_follow_their_page() {
     let Some(src) = common::corpus("01-texte-10p.pdf") else { return };

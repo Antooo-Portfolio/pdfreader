@@ -1665,6 +1665,8 @@ EN = {
     "Tout marquer comme lu": "Mark all as read",
     "Vu": "Seen",
     "{reaction} : {names}": "{reaction}: {names}",
+    "par {name}": "by {name}",
+    "{status} par {name}": "{status} by {name}",
 }
 
 
