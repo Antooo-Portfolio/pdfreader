@@ -6,7 +6,7 @@ import { PenLine, Undo2 } from "lucide-react";
 import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
 import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
 import type { Field, FieldInput, Rotation, SavedSignature, SignatureKind, TextLayout } from "./engine";
-import { rotateBox } from "./layout";
+import { rotateBox, unrotatePoint } from "./layout";
 
 /* ---------------------------------------------------------------- champs de formulaire */
 
@@ -176,6 +176,7 @@ export function TextDraft({
   initial = "",
   font,
   layout,
+  turn,
   onCommit,
   onCancel,
 }: {
@@ -186,6 +187,8 @@ export function TextDraft({
   font?: { family: string; bold: boolean; italic: boolean; cover?: number };
   /** Paragraphe : le texte revient à la ligne dans sa colonne, comme il le fera dans la page. */
   layout?: TextLayout;
+  /** Texte écrit de côté : quarts de tour à donner à la page pour le lire droit ; `at` et `layout` y sont. */
+  turn?: number;
   /** Zone de texte : largeur en points ; le texte revient à la ligne dans le cadre. */
   boxWidth?: number;
   size: number;
@@ -201,6 +204,13 @@ export function TextDraft({
   const done = useRef(false);
   useEffect(() => ref.current?.focus(), []);
   const [dx, dy] = rotateBox([at.x, at.y, 0, 0], pageSize[0], pageSize[1], rotation);
+  /** Coin de la zone, donné dans la page où le texte est droit ; elle est couchée comme lui. */
+  const lying = (x: number, y: number) => {
+    const [px, py] = unrotatePoint(x, y, pageSize[0], pageSize[1], (((turn ?? 0) % 4) * 90) as Rotation);
+    const [left, top] = rotateBox([px, py, 0, 0], pageSize[0], pageSize[1], rotation);
+    const angle = (rotation - (turn ?? 0) * 90 + 360) % 360;
+    return { left: left * k, top: top * k, ...(angle ? { rotate: `${angle}deg`, transformOrigin: "0 0" } : {}) };
+  };
   const finish = (commit: boolean) => {
     if (done.current) return;
     done.current = true;
@@ -247,9 +257,8 @@ export function TextDraft({
       style={
         layout && font
           ? {
-              left: (dx + layout.left + Math.min(0, layout.indent) - at.x) * k,
               // Les lettres de la première ligne tombent sur celles de la page.
-              top: (dy + layout.baseline - layout.leading / 2 - size * 0.345 - at.y) * k,
+              ...lying(layout.left + Math.min(0, layout.indent), layout.baseline - layout.leading / 2 - size * 0.345),
               width: (layout.width - Math.min(0, layout.indent) + 2) * k,
               paddingLeft: Math.max(0, -layout.indent) * k,
               textIndent: layout.indent * k,
@@ -266,8 +275,7 @@ export function TextDraft({
           ? { left: dx * k, top: dy * k, width: boxWidth * k, fontSize: size * k, fontFamily: fieldFont, color, borderColor: color, padding: Math.max(3, size * 0.4) * k }
           : font
             ? {
-                left: dx * k,
-                top: dy * k,
+                ...(turn ? lying(at.x, at.y) : { left: dx * k, top: dy * k }),
                 fontSize: size * k,
                 fontFamily: font.family,
                 fontWeight: font.bold ? 700 : 400,

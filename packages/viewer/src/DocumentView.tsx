@@ -1637,6 +1637,8 @@ export function DocumentView({
   const [typed, setTyped] = useState<string | null>(null);
   /** Un clic prend tout le paragraphe (remis en page), ou une seule ligne. */
   const [wholeText, setWholeText] = useState(true);
+  /** Le décalage de ce qui suit n'est signalé qu'une fois par document. */
+  const pushTold = useRef(false);
   const canReflow = ![...editLines.values()].some((r) => !r.paragraphs);
   const [textUndo, setTextUndo] = useState(false);
   /** Annulations en cours : rien à cliquer avant la page à jour, la saisie commencée serait perdue. */
@@ -1649,6 +1651,8 @@ export function DocumentView({
   useEffect(() => {
     if (tool !== "edittext") setLineDraft(null);
   }, [tool]);
+  /** Coin et largeur de la ligne ouverte, dans la page où son texte est droit. */
+  const lineBox = lineDraft && rotateBox(lineDraft.rect, ...(info.pages[lineDraft.page] ?? ([612, 792] as [number, number])), ((lineDraft.turn ?? 0) * 90) as Rotation);
   const startLine = useCallback((l: TextLine) => {
     setTyped(null);
     setLineDraft(l);
@@ -1669,6 +1673,10 @@ export function DocumentView({
         setTextUndo(r.canUndo);
         onAnnotated(l.page);
         if (!r.keptFont) toast({ tone: "info", message: t("La police d'origine ne contient pas certains de ces caractères : une police proche a été utilisée.") });
+        if (r.pushed && !pushTold.current) {
+          pushTold.current = true;
+          toast({ tone: "info", message: t("Ce qui suit le paragraphe est descendu pour lui laisser la place.") });
+        }
         if (r.covers) toast({ tone: "info", message: t("Le paragraphe est plus long qu'avant : il touche ce qui le suit. « Annuler » revient en arrière.") });
       } catch (e) {
         const m = String(e);
@@ -1678,7 +1686,7 @@ export function DocumentView({
           setLineDraft(l);
           return;
         }
-        toast({ tone: "error", message: m.includes("stale") ? t("La page a changé entre-temps : cliquez de nouveau sur le texte.") : m.includes("page_fragile") ? t("Rien n'a été modifié : dans un document protégé ou très gros, changer ce texte abîmerait d'autres éléments de la page (dégradés, images).") : t("Le texte n'a pas pu être modifié ({detail}).", { detail: m }) });
+        toast({ tone: "error", message: m.includes("stale") ? t("La page a changé entre-temps : cliquez de nouveau sur le texte.") : m.includes("page_fragile") ? t("Rien n'a été modifié : dans un document très gros, changer ce texte abîmerait d'autres éléments de la page (dégradés, images).") : t("Le texte n'a pas pu être modifié ({detail}).", { detail: m }) });
         void loadEditLines(l.page);
       }
     },
@@ -3157,7 +3165,7 @@ export function DocumentView({
                   <ToolButton id="line" label={t("Une seule ligne")} icon={<Minus size={16} />} size="sm" />
                 </ToolGroup>
                 {wholeText && canReflow ? (
-                  <span className="min-w-0 truncate text-sm text-muted" title={t("Le paragraphe est remis en page dans sa colonne ; ce qui le suit ne bouge pas.")}>
+                  <span className="min-w-0 truncate text-sm text-muted" title={t("Le paragraphe est remis en page dans sa colonne ; ce qui le suit descend s'il prend plus de place.")}>
                     {t("Cliquez sur un paragraphe pour le modifier ; Entrée valide, Maj+Entrée va à la ligne, Échap annule.")}
                   </span>
                 ) : (
@@ -3554,13 +3562,14 @@ export function DocumentView({
                       textDraft={
                         lineDraft?.page === i
                           ? {
-                              x: lineDraft.rect[0],
-                              y: lineDraft.rect[1],
+                              x: lineBox![0],
+                              y: lineBox![1],
+                              turn: lineDraft.turn,
                               size: lineDraft.size,
                               color: toHex(lineDraft.color),
                               initial: typed ?? lineDraft.text,
                               layout: lineDraft.layout,
-                              font: { family: screenFont(lineDraft), bold: lineDraft.bold, italic: lineDraft.italic, cover: lineDraft.rect[2] + 4 },
+                              font: { family: screenFont(lineDraft), bold: lineDraft.bold, italic: lineDraft.italic, cover: lineBox![2] + 4 },
                             }
                           : ptDraft?.page === i
                           ? {

@@ -286,6 +286,7 @@ pub mod pagetext;
 pub mod textedit;
 mod embed;
 pub mod paragraph;
+mod follow;
 pub mod stamps;
 pub mod bates;
 pub mod word;

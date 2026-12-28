@@ -8,7 +8,8 @@
 //! lettre nouvelle prend le style de ses voisines : un mot gras le reste. Le nouveau texte est écrit à
 //! la place de l'ancien, dans le même opérateur, donc dans la même couleur, la même police et le même
 //! contenu balisé. Les lignes que la modification n'atteint pas gardent leurs octets ; si leur nombre
-//! change au-dessus d'elles, elles sont seulement décalées.
+//! change au-dessus d'elles, elles sont seulement décalées. Les soulignements, les liens et ce qui vient
+//! après suivent (voir `follow`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -18,9 +19,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::content::{self, Shown, num};
 use crate::embed::{self, Spare};
+use crate::follow::{self, Placed, show};
 use crate::pagetext::TextStyle;
 use crate::surgery::{self, Surgeon};
-use crate::textedit::{Obj, TextLine, all_objects, font_name, font_style, has_glyph, lines, regenerate};
+use crate::textedit::{Obj, TextLine, all_objects, all_objects_in, font_name, font_style, has_glyph, lines, regenerate};
 
 const PATH_OBJECT: i32 = 2;
 const IMAGE_OBJECT: i32 = 3;
@@ -267,10 +269,9 @@ pub(crate) struct Scene {
 }
 
 impl Scene {
-    fn of(page: &PdfPage) -> Scene {
+    fn of(page: &PdfPage, frame: &crate::Frame) -> Scene {
         let b = raw_bindings();
         let h = page.raw_handle();
-        let frame = crate::Frame::of(page);
         let count = unsafe { b.FPDFPage_CountObjects(h) };
         let mut frames = Vec::new();
         for i in (0..count).filter(|_| count <= MANY_OBJECTS) {
@@ -487,7 +488,9 @@ fn shape(rows: Vec<Row>, all: &[Row], scene: &Scene, edge: &dyn Fn(f32, f32) -> 
     Block { align, left: if align == Align::Left { first.l } else { left }, right, indent: 0.0, leading, rows }
 }
 
-fn describe(objs: &[Obj], block: &Block, index: i32, page_h: f32, text: String) -> TextLine {
+fn describe(objs: &[Obj], block: &Block, index: i32, (page, turn): (&crate::Frame, u8), text: String) -> TextLine {
+    let frame = page.turned(turn);
+    let page_h = frame.height();
     let b = raw_bindings();
     let rows = &block.rows;
     // Style de l'aperçu : celui du plus grand nombre de lettres.
@@ -500,10 +503,11 @@ fn describe(objs: &[Obj], block: &Block, index: i32, page_h: f32, text: String) 
     let (family, bold, italic) = font_style(b, main.font, &name);
     let (l, bt, r, t) = rows.iter().fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |(l, bt, r, t), o| (l.min(o.l), bt.min(o.b), r.max(o.r), t.max(o.t)));
     let color = fill(main);
+    let (cl, cb, cr, ct) = frame.rect_to_content(l, bt, r, t);
     TextLine {
         objects: rows.iter().flat_map(|r| &r.parts).map(|p| objs[*p].index).collect(),
         page: index,
-        rect: [l, page_h - t, r - l, t - bt],
+        rect: page.rect_to_top(cl, cb, cr, ct),
         text,
         font: name,
         size: (rows[0].size * 100.0).round() / 100.0,
@@ -513,29 +517,45 @@ fn describe(objs: &[Obj], block: &Block, index: i32, page_h: f32, text: String) 
         color: [color[0] as u8, color[1] as u8, color[2] as u8],
         embedded: unsafe { b.FPDFFont_GetIsEmbedded(main.font) } != 0,
         layout: Some(Layout { align: block.align, left: block.left, width: block.right - block.left, indent: block.indent, leading: block.leading, baseline: page_h - rows[0].y, lines: rows.len() }),
+        turn,
     }
 }
 
 /// Paragraphes modifiables de la page, dans l'ordre du contenu. Les textes qui ne peuvent pas être
-/// remis en page (penchés, écrits de droite à gauche) y sont ligne par ligne, sans `layout`.
+/// remis en page (penchés, écrits de droite à gauche) y sont ligne par ligne, sans `layout`. Un texte écrit
+/// de côté est lu en tournant la page.
 pub fn paragraphs(page: &PdfPage, index: i32) -> Vec<TextLine> {
-    let objs = all_objects(page);
-    let page_h = crate::Frame::of(page).height();
+    let frame = crate::Frame::of(page);
     let mut plain = lines(page, index);
     let mut out = Vec::new();
-    for block in blocks(&objs, &Scene::of(page)) {
-        let parts = block.rows.iter().flat_map(|r| &r.parts);
-        if parts.clone().any(|p| !objs[*p].horizontal || objs[*p].text.contains(right_to_left)) {
-            let own: HashSet<i32> = parts.map(|p| objs[*p].index).collect();
-            out.extend(plain.extract_if(.., |l| l.objects.iter().any(|o| own.contains(o))));
-            continue;
-        }
-        let text = text_of(&letters(&objs, &block.rows));
-        if !text.is_empty() {
-            out.push(describe(&objs, &block, index, page_h, text));
+    for (turn, objs, scene) in sides(page, &frame) {
+        for block in blocks(&objs, &scene) {
+            let parts = block.rows.iter().flat_map(|r| &r.parts);
+            let other = |p: &usize| objs[*p].turn.is_some_and(|t| t != 0);
+            if parts.clone().any(other) {
+                continue;
+            }
+            if parts.clone().any(|p| !objs[*p].horizontal || objs[*p].text.contains(right_to_left)) {
+                let own: HashSet<i32> = parts.map(|p| objs[*p].index).collect();
+                out.extend(plain.extract_if(.., |l| l.objects.iter().any(|o| own.contains(o))));
+                continue;
+            }
+            let text = text_of(&letters(&objs, &block.rows));
+            if !text.is_empty() {
+                out.push(describe(&objs, &block, index, (&frame, turn), text));
+            }
         }
     }
     out
+}
+
+/// La page vue dans chaque sens où du texte y est écrit : quarts de tour, objets et décor.
+fn sides(page: &PdfPage, frame: &crate::Frame) -> impl Iterator<Item = (u8, Vec<Obj>, Scene)> {
+    let turns: BTreeSet<u8> = all_objects_in(page, frame).iter().filter(|o| !blank(o)).filter_map(|o| o.turn).chain([0]).collect();
+    turns.into_iter().map(move |k| {
+        let f = frame.turned(k);
+        (k, all_objects_in(page, &f), Scene::of(page, &f))
+    })
 }
 
 /* ---------------------------------------------------------------- nouveau texte */
@@ -578,11 +598,13 @@ fn trace(old: &[char], looks: &[usize], new: &[char]) -> Vec<(Option<usize>, usi
     let (wa, wb) = (words(old, a), words(new, b));
     if a.0 < a.1 && b.0 < b.1 && wa.len() * wb.len() <= 4_000_000 {
         let eq = |i: usize, j: usize| old[wa[i].0..wa[i].1] == new[wb[j].0..wb[j].1];
+        // Le plus de lettres gardées ; une espace ne compte qu'à égalité.
+        let worth = |i: usize| if space(old[wa[i].0]) { 1 } else { 100 * (wa[i].1 - wa[i].0) as u32 };
         let w = wb.len() + 1;
         let mut best = vec![0u32; (wa.len() + 1) * w];
         for i in (0..wa.len()).rev() {
             for j in (0..wb.len()).rev() {
-                best[i * w + j] = if eq(i, j) { best[(i + 1) * w + j + 1] + 1 } else { best[(i + 1) * w + j].max(best[i * w + j + 1]) };
+                best[i * w + j] = if eq(i, j) { best[(i + 1) * w + j + 1] + worth(i) } else { best[(i + 1) * w + j].max(best[i * w + j + 1]) };
             }
         }
         let (mut i, mut j, mut from) = (0, 0, (a.0, b.0));
@@ -728,6 +750,15 @@ fn alike(c: char) -> &'static [char] {
     }
 }
 
+/// Signe courant de même dessin, pour une police de remplacement : bien des polices n'ont pas le trait
+/// d'union typographique.
+fn common(c: char) -> char {
+    match c {
+        '\u{2010}' | '\u{2011}' => '-',
+        c => c,
+    }
+}
+
 /// Objet texte du paragraphe et ce qu'il dessine.
 struct Part {
     /// Opérateur du contenu.
@@ -772,21 +803,6 @@ enum Line {
     Laid(Vec<(f64, Seg)>),
 }
 
-fn show(items: &[Shown]) -> String {
-    let mut s = String::from("[");
-    for i in items {
-        match i {
-            Shown::Codes(c) => {
-                s.push('<');
-                c.iter().for_each(|b| s.push_str(&format!("{b:02X}")));
-                s.push('>');
-            }
-            Shown::Back(v) => s += &format!(" {} ", num(*v)),
-        }
-    }
-    s + "] TJ"
-}
-
 /// Ajoute des codes à la suite, dans la même chaîne si rien ne les sépare.
 fn push_codes(items: &mut Vec<Shown>, back: f64, code: &[u8]) {
     if back.abs() > 1e-6 {
@@ -808,17 +824,43 @@ pub struct Reflowed {
     pub kept_font: bool,
     /// Le paragraphe, plus long, recouvre ce qui le suit.
     pub covers: bool,
+    /// Ce qui le suit est descendu pour lui faire de la place.
+    pub pushed: bool,
+}
+
+/// Document à modifier : en clair, ou protégé et son mot de passe.
+#[derive(Clone, Copy)]
+pub enum Source<'a> {
+    Plain(&'a [u8]),
+    Sealed(&'a [u8], &'a str),
+}
+
+impl Source<'_> {
+    pub(crate) fn open(self, page: i32) -> Result<Surgeon> {
+        match self {
+            Source::Plain(b) => Surgeon::open(b, &[page]),
+            Source::Sealed(b, password) => Surgeon::unseal(b, password, &[page]),
+        }
+    }
+    fn password(&self) -> Option<&str> {
+        if let Source::Sealed(_, p) = self { Some(p) } else { None }
+    }
 }
 
 /// Remplace le texte d'un paragraphe (vide : il est effacé) et le remet en page dans sa colonne ; un
 /// saut de ligne est gardé. `objects` et `expected` viennent de [`paragraphs`] : si la page a changé
 /// depuis, la modification est refusée (« stale »). `plain` : PDF en clair.
 pub fn reflow(pdfium: &Pdfium, plain: &[u8], index: i32, objects: &[i32], expected: &str, new_text: &str) -> Result<Reflowed> {
+    reflow_in(pdfium, Source::Plain(plain), index, objects, expected, new_text)
+}
+
+/// Comme [`reflow`], aussi pour un document protégé : il garde sa protection.
+pub fn reflow_in(pdfium: &Pdfium, source: Source, index: i32, objects: &[i32], expected: &str, new_text: &str) -> Result<Reflowed> {
     let wanted = tidy(new_text);
     for trust in [true, false] {
-        let r = attempt(pdfium, plain, index, objects, expected, &wanted, trust)?;
+        let r = attempt(pdfium, source, index, objects, expected, &wanted, trust)?;
         // Contrôle : le texte relu doit être celui voulu.
-        let back = pdfium.load_pdf_from_byte_vec(r.bytes.clone(), None).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        let back = pdfium.load_pdf_from_byte_vec(r.bytes.clone(), source.password()).map_err(|e| anyhow::anyhow!("{e:?}"))?;
         let read: String = all_objects(&back.pages().get(index)?).iter().map(|o| compact(&o.text)).collect();
         if read.contains(&compact(&wanted)) {
             return Ok(r);
@@ -837,28 +879,32 @@ fn compact(s: &str) -> String {
     s.chars().filter(|c| !c.is_whitespace() && !c.is_control() && !matches!(c, '-' | '\u{ad}' | '\u{2010}' | '\u{2011}')).map(|c| if c == '’' { '\'' } else { c }).collect()
 }
 
-fn attempt(pdfium: &Pdfium, plain: &[u8], index: i32, objects: &[i32], expected: &str, wanted: &str, trust: bool) -> Result<Reflowed> {
+fn attempt(pdfium: &Pdfium, source: Source, index: i32, objects: &[i32], expected: &str, wanted: &str, trust: bool) -> Result<Reflowed> {
     let b = raw_bindings();
-    let mut s = Surgeon::open(plain, &[index])?;
+    let mut s = source.open(index)?;
     let doc = pdfium.load_pdf_from_byte_vec(s.tagged()?, None).map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let page = doc.pages().get(index)?;
     let frame = crate::Frame::of(&page);
-    let objs = all_objects(&page);
-    let scene = Scene::of(&page);
 
     // Le paragraphe, retrouvé par ses objets, sinon par son texte s'il est le seul à le porter.
-    let mut all: Vec<(Block, Vec<Letter>)> = blocks(&objs, &scene).into_iter().map(|b| (letters(&objs, &b.rows), b)).map(|(l, b)| (b, l)).filter(|(_, l)| text_of(l) == expected).collect();
-    let exact = all.iter().position(|(b, _)| b.rows.iter().flat_map(|r| &r.parts).map(|p| objs[*p].index).eq(objects.iter().copied()));
-    let (block, old) = match exact {
-        Some(i) => all.swap_remove(i),
-        None if all.len() == 1 => all.remove(0),
-        None => bail!("stale"),
-    };
-    let rows = &block.rows;
-    if rows.iter().flat_map(|r| &r.parts).any(|p| !objs[*p].horizontal) {
-        bail!("stale");
+    let mut found = None;
+    for (turn, objs, scene) in sides(&page, &frame) {
+        let mut all: Vec<(Block, Vec<Letter>)> = blocks(&objs, &scene).into_iter().map(|b| (letters(&objs, &b.rows), b)).map(|(l, b)| (b, l)).filter(|(b, l)| text_of(l) == expected && b.rows.iter().flat_map(|r| &r.parts).all(|p| objs[*p].horizontal)).collect();
+        let exact = all.iter().position(|(b, _)| b.rows.iter().flat_map(|r| &r.parts).map(|p| objs[*p].index).eq(objects.iter().copied()));
+        let (block, old) = match exact {
+            Some(i) => all.swap_remove(i),
+            None if all.len() == 1 => all.remove(0),
+            None => continue,
+        };
+        found = Some((turn, objs, scene, block, old));
+        break;
     }
-
+    let (turn, objs, scene, block, old) = found.context("stale")?;
+    // Une note écrite de côté ne pousse pas le texte de la page, sauf si toute la page est dans ce sens.
+    let count = |f: &dyn Fn(&Obj) -> bool| objs.iter().filter(|o| f(o)).map(|o| o.text.len()).sum::<usize>();
+    let alone = turn != 0 && count(&|o| o.horizontal) * 2 < count(&|_| true);
+    let frame = frame.turned(turn);
+    let rows = &block.rows;
     // Lettres dessinées par chaque objet de la page : elles donnent les codes de chaque police.
     let read = read_glyphs(&page);
     let ops: Vec<Option<usize>> = objs.iter().map(|o| surgery::op_of(b, o.handle)).collect();
@@ -910,20 +956,31 @@ fn attempt(pdfium: &Pdfium, plain: &[u8], index: i32, objects: &[i32], expected:
         }
     }
 
+    // Ce que portent les mots (soulignements, liens, surlignages), et le reste de la page.
+    let own: HashSet<usize> = parts.values().map(|p| p.op).collect();
+    let items = follow::items(&page, &frame).filter(|i| i.len() <= MANY_OBJECTS as usize);
+    let notes = follow::notes(&s, &frame);
+    let from: Vec<follow::Line> = rows.iter().map(|r| follow::Line { y: r.y, size: r.size }).collect();
+    let was: Vec<char> = old.iter().map(|l| l.c).collect();
+    let spots = follow::spots(&page, &frame, &own, &from.iter().map(|l| l.y).collect::<Vec<_>>(), &was);
+    let worn = spots.map(|sp| follow::worn(items.as_deref().unwrap_or_default(), &notes, &from, &sp)).unwrap_or_default();
+
     // Chaque lettre du nouveau texte : celle qu'elle garde, son style, son code.
     let chars: Vec<char> = wanted.chars().collect();
     let mut seen = Vec::new();
     let looks: Vec<usize> = old
         .iter()
-        .map(|l| {
-            let key = (objs[l.part].font as usize, fill(&objs[l.part]));
+        .enumerate()
+        .map(|(i, l)| {
+            let wears: Vec<usize> = (0..worn.len()).filter(|w| worn[*w].letters.contains(&i)).collect();
+            let key = (objs[l.part].font as usize, fill(&objs[l.part]), wears);
             seen.iter().position(|k| *k == key).unwrap_or_else(|| {
                 seen.push(key);
                 seen.len() - 1
             })
         })
         .collect();
-    let traced = trace(&old.iter().map(|l| l.c).collect::<Vec<_>>(), &looks, &chars);
+    let traced = trace(&was, &looks, &chars);
     let glyph_of = |i: usize| -> Option<(usize, usize)> {
         let l = &old[traced.get(i)?.0?];
         Some((l.part, (*parts[&l.part].places.get(l.at?)?)?))
@@ -992,7 +1049,7 @@ fn attempt(pdfium: &Pdfium, plain: &[u8], index: i32, objects: &[i32], expected:
             let font = objs[new[i].part].font as usize;
             for n in &mut new[i..end] {
                 n.spare = Some(font);
-                lacking.entry(font).or_insert((n.part, BTreeSet::new())).1.insert(n.c);
+                lacking.entry(font).or_insert((n.part, BTreeSet::new())).1.insert(common(n.c));
             }
         }
         i = end;
@@ -1018,7 +1075,7 @@ fn attempt(pdfium: &Pdfium, plain: &[u8], index: i32, objects: &[i32], expected:
         let (spare, same) = embed::spare(&name, &style, text, &widths).context("font_missing")?;
         kept_font &= same;
         for n in new.iter_mut().filter(|n| n.spare == Some(*font)) {
-            n.code = Some(spare.code(n.c).context("font_missing")?);
+            n.code = Some(spare.code(common(n.c)).context("font_missing")?);
             n.back = 0.0;
         }
         names.insert(*font, s.add_font(|d| Spare::write(spare, d))?);
@@ -1217,7 +1274,7 @@ fn attempt(pdfium: &Pdfium, plain: &[u8], index: i32, objects: &[i32], expected:
     let near = |o: &Obj| o.y < last - 1.0 && o.y > foot - block.leading * 0.9;
     let old_bottom = rows.iter().map(|r| r.b).fold(f32::MAX, f32::min);
     let crossed = |f: &[f32; 4]| f[1] < old_bottom - 0.5 && f[3] > bottom as f32 && !(f[1] <= bottom as f32 && f[3] >= rows[0].t - 1.0);
-    let covers = out.len() > rows.len() && (objs.iter().enumerate().any(|(i, o)| !blank(o) && !parts.contains_key(&i) && under(o.l, o.r) && near(o)) || scene.frames.iter().any(|f| under(f[0], f[2]) && crossed(f)));
+    let touches = out.len() > rows.len() && (objs.iter().enumerate().any(|(i, o)| !blank(o) && !parts.contains_key(&i) && under(o.l, o.r) && near(o)) || scene.frames.iter().any(|f| under(f[0], f[2]) && crossed(f)));
 
     // Morceaux à écrire à la place de chaque objet d'origine.
     let row_of: HashMap<usize, usize> = rows.iter().enumerate().flat_map(|(r, row)| row.parts.iter().map(move |p| (*p, r))).collect();
@@ -1260,43 +1317,37 @@ fn attempt(pdfium: &Pdfium, plain: &[u8], index: i32, objects: &[i32], expected:
         if list.is_empty() && o.text.is_empty() && o.r > o.l && !parts.keys().any(|q| *q != p && !blank(&objs[*q]) && close(objs[*q].x, o.x, o.size) && close(objs[*q].y, o.y, o.size)) {
             continue;
         }
-        let g = &gauges[&part.op];
-        let op = s.op(part.op)?;
-        let det = g.x.0 * g.y.1 - g.x.1 * g.y.0;
-        if det.abs() < 1e-12 {
-            bail!("matrice non inversible");
-        }
-        let tw = op.text.word_space;
-        let mut with = format!(" {}", surgery::lead(op));
-        let (mut cx, mut cy, mut plain) = (0.0, 0.0, false);
-        for piece in &list {
-            let (px, py) = frame.to_content(piece.at.0 as f32, piece.at.1 as f32);
-            let v = (f64::from(px) - g.origin.0, f64::from(py) - g.origin.1);
-            let (tx, ty) = ((v.0 * g.y.1 - v.1 * g.y.0) / det, (v.1 * g.x.0 - v.0 * g.x.1) / det);
-            // L'espace ajouté entre les mots servait à étirer l'ancienne ligne.
-            if tw != 0.0 && plain == piece.raw {
-                plain = !piece.raw;
-                with += &format!("{} Tw ", num(if plain { 0.0 } else { tw }));
-            }
-            with += &format!("{} {} Td {} ", num(tx - cx), num(ty - cy), written(p, piece.spare, &piece.items)?);
-            (cx, cy) = (tx, ty);
-        }
-        if plain {
-            with += &format!("{} Tw ", num(tw));
-        }
-        // Retour où l'opérateur d'origine laissait la plume : ce qui le suit ne bouge pas.
-        if !list.is_empty() {
-            with += &format!("{} {} Td ", num(-cx), num(-cy));
-        }
-        let from = if list.is_empty() { g.before } else { g.origin };
-        let d = (g.after.0 - from.0, g.after.1 - from.1);
-        let n = -1000.0 * (d.0 * g.em.0 + d.1 * g.em.1) / (g.em.0 * g.em.0 + g.em.1 * g.em.1);
-        if n.abs() > 1e-3 {
-            with += &format!("[{}] TJ ", num(n));
-        }
-        s.replace(part.op, with.into_bytes())?;
+        let list: Vec<Placed> = list.iter().map(|piece| Ok(Placed { at: piece.at, raw: piece.raw, text: written(p, piece.spare, &piece.items)? })).collect::<Result<_>>()?;
+        let with = follow::placed(&gauges[&part.op], s.op(part.op)?, &frame, &list).context("matrice non inversible")?;
+        s.replace(part.op, with)?;
     }
-    Ok(Reflowed { bytes: s.finish()?, kept_font, covers })
+
+    // Soulignements, liens et surlignages : sous les mêmes mots.
+    if !worn.is_empty() {
+        let copy = pdfium.load_pdf_from_byte_vec(s.tagged()?, None).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        let lines: Vec<f32> = (0..out.len().max(1)).map(|r| base(r) as f32).collect();
+        if let Some(spots) = follow::spots(&copy.pages().get(index)?, &frame, &own, &lines, &chars) {
+            let from_old: Vec<usize> = traced.iter().map(|t| t.1).collect();
+            follow::wear(&mut s, &frame, &worn, &notes, &follow::Laid { from: &from_old, spots: &spots, lines: &lines, old: &from })?;
+        }
+    }
+
+    // Paragraphe plus long : ce qui le suit descend, si la page a la place.
+    let (mut covers, mut pushed) = (touches, false);
+    if let Some(items) = items.filter(|_| out.len() > rows.len() && !alone) {
+        let mut own = own;
+        own.extend(follow::painted(&worn));
+        let top = rows.iter().map(|r| r.t).fold(f32::MIN, f32::max);
+        let grown = follow::Grown { rect: [x0, old_bottom, x1, top], last, by: last - foot, leading: block.leading, size: rows[0].size, own };
+        if let Some(plan) = follow::plan(&items, &notes, &worn, (frame.width(), frame.height()), &grown) {
+            if plan.is_empty() {
+                covers = false;
+            } else if follow::push(&mut s, pdfium, &frame, &notes, &plan)? {
+                (covers, pushed) = (false, true);
+            }
+        }
+    }
+    Ok(Reflowed { bytes: s.finish()?, kept_font, covers, pushed })
 }
 
 /// Largeur de l'espace d'une police qui n'en écrit pas.

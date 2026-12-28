@@ -1667,6 +1667,9 @@ EN = {
     "{reaction} : {names}": "{reaction}: {names}",
     "par {name}": "by {name}",
     "{status} par {name}": "{status} by {name}",
+    "Ce qui suit le paragraphe est descendu pour lui laisser la place.": "What follows the paragraph has moved down to make room for it.",
+    "Le paragraphe est remis en page dans sa colonne ; ce qui le suit descend s'il prend plus de place.": "The paragraph is laid out again in its column; what follows moves down if it takes up more room.",
+    "Rien n'a été modifié : dans un document très gros, changer ce texte abîmerait d'autres éléments de la page (dégradés, images).": "Nothing was changed: in a very large document, changing this text would damage other items on the page (gradients, images).",
 }
 
 

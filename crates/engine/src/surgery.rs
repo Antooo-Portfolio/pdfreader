@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result, bail};
-use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
+use lopdf::{Dictionary, Document, EncryptionState, LoadOptions, Object, ObjectId, Stream};
 use pdfium_render::prelude::*;
 
 use crate::content::{self, Kind, Matrix, Op, Scan, cm, invert, mul, num, scan_from};
@@ -322,22 +322,38 @@ pub struct Surgeon {
     /// ces dernières le cadre du bloc entier).
     pub drawn_text: bool,
     probe: ObjectId,
+    /// Protection du document d'origine, remise à la fin.
+    seal: Option<EncryptionState>,
 }
 
 impl Surgeon {
     /// `plain` : PDF en clair ; `pages` : index des pages à retoucher.
     pub fn open(plain: &[u8], pages: &[i32]) -> Result<Surgeon> {
-        let mut doc = Document::load_mem(plain).context("lecture du document")?;
+        let doc = Document::load_mem(plain).context("lecture du document")?;
         if doc.is_encrypted() {
             bail!("encrypted");
         }
+        Surgeon::of(doc, pages)
+    }
+
+    /// Comme [`Surgeon::open`], pour un document protégé : il est déchiffré en mémoire seulement, et
+    /// [`Surgeon::finish`] lui remet la même protection (mêmes mots de passe, mêmes droits).
+    pub fn unseal(bytes: &[u8], password: &str, pages: &[i32]) -> Result<Surgeon> {
+        let mut doc = Document::load_mem_with_options(bytes, LoadOptions::with_password(password)).context("lecture du document")?;
+        let seal = doc.encryption_state.take().context("encrypted")?;
+        let mut s = Surgeon::of(doc, pages)?;
+        s.seal = Some(seal);
+        Ok(s)
+    }
+
+    fn of(mut doc: Document, pages: &[i32]) -> Result<Surgeon> {
         let ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
         let mut font = Dictionary::new();
         for (k, v) in [("Type", "Font"), ("Subtype", "Type1"), ("BaseFont", "Helvetica")] {
             font.set(k, Object::Name(v.into()));
         }
         let probe = doc.add_object(Object::Dictionary(font));
-        let mut s = Surgeon { doc, units: Vec::new(), edits: Vec::new(), ops: Vec::new(), opened: Vec::new(), touched: Vec::new(), drawn_text: false, probe };
+        let mut s = Surgeon { doc, units: Vec::new(), edits: Vec::new(), ops: Vec::new(), opened: Vec::new(), touched: Vec::new(), drawn_text: false, probe, seal: None };
         for p in pages {
             let id = *usize::try_from(*p).ok().and_then(|p| ids.get(p)).context("bad_page")?;
             let parts = Parts::read(&s.doc, id)?;
@@ -636,6 +652,54 @@ impl Surgeon {
         self.name(0, "Font", Object::Reference(id))
     }
 
+    /// Document et première page ouverte.
+    pub(crate) fn page(&self) -> (&Document, ObjectId) {
+        (&self.doc, self.units[0].id)
+    }
+
+    pub(crate) fn page_mut(&mut self) -> (&mut Document, ObjectId) {
+        (&mut self.doc, self.units[0].id)
+    }
+
+    /// Contenu d'origine de la première page ouverte.
+    pub(crate) fn page_scan(&self) -> (&Scan, &[u8]) {
+        (&self.units[0].scan, &self.units[0].bytes)
+    }
+
+    /// Remplace des octets [de, à) de la première page ouverte, sans toucher à ce qui la décrit.
+    pub(crate) fn graft(&mut self, edits: Vec<(usize, usize, Vec<u8>)>) {
+        self.edits.extend(edits.into_iter().map(|(from, to, with)| Edit { unit: 0, from, to, with }));
+    }
+
+    /// Dessine le tracé `ops[0]` une fois par matrice (dans le repère du contenu), et retire les autres.
+    pub(crate) fn repaint(&mut self, ops: &[usize], places: &[Matrix]) -> Result<()> {
+        let mut edits = Vec::new();
+        for (i, k) in ops.iter().enumerate() {
+            let op = self.op(*k)?;
+            let Kind::Path { from: Some(from), clip: false } = op.kind else { return Ok(()) };
+            let mut with = b" ".to_vec();
+            if i == 0 {
+                let back = invert(&op.ctm).context("matrice non inversible")?;
+                for m in places {
+                    with.extend_from_slice(format!("q {} ", cm(&mul(&mul(&op.ctm, m), &back))).as_bytes());
+                    with.extend_from_slice(&self.units[0].bytes[from..op.end]);
+                    with.extend_from_slice(b" Q ");
+                }
+            }
+            edits.push((from, op.end, with));
+        }
+        self.graft(edits);
+        Ok(())
+    }
+
+    /// Remplace les octets d'un dessin sans que son texte change : sa description reste vraie.
+    pub(crate) fn replace_plain(&mut self, k: usize, with: Vec<u8>) -> Result<()> {
+        let op = self.op(k)?;
+        let edit = (op.start, op.end, with);
+        self.graft(vec![edit]);
+        Ok(())
+    }
+
     /// Remplace les octets d'un dessin.
     pub(crate) fn replace(&mut self, k: usize, with: Vec<u8>) -> Result<()> {
         let op = self.op(k)?;
@@ -691,6 +755,9 @@ impl Surgeon {
         self.write_all()?;
         share_fonts(&mut self.doc);
         self.doc.prune_objects();
+        if let Some(seal) = self.seal.take() {
+            self.doc.encrypt(&seal).map_err(|e| anyhow::anyhow!("{e}"))?;
+        }
         self.save()
     }
 

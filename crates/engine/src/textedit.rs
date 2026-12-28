@@ -13,8 +13,9 @@ use anyhow::{Context, Result, bail};
 use pdfium_render::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::paragraph::Source;
 use crate::pagetext::{Family, FontCache, TextStyle};
-use crate::surgery::{self, Surgeon};
+use crate::surgery;
 
 const TEXT_OBJECT: i32 = 1;
 /// Mode de rendu « invisible » (texte d'OCR sous une image) : pas modifiable ici.
@@ -42,6 +43,14 @@ pub struct TextLine {
     /// Paragraphe : sa mise en page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<crate::paragraph::Layout>,
+    /// Texte écrit de côté : quarts de tour (sens horaire) à donner à la page pour le lire droit. `layout` est
+    /// dans le repère de la page ainsi tournée.
+    #[serde(default, skip_serializing_if = "upright")]
+    pub turn: u8,
+}
+
+fn upright(turn: &u8) -> bool {
+    *turn == 0
 }
 
 /// Résultat d'une modification.
@@ -67,6 +76,8 @@ pub(crate) struct Obj {
     pub size: f32,
     pub font: FPDF_FONT,
     pub horizontal: bool,
+    /// Quarts de tour à donner à la page pour lire ce texte droit (None : il penche).
+    pub turn: Option<u8>,
 }
 
 fn utf16(buf: &[u16]) -> String {
@@ -134,10 +145,13 @@ fn objects(page: &PdfPage) -> Vec<Obj> {
 
 /// Comme [`objects`], y compris ceux qui ne montrent que des espaces ou dont PDFium ne lit pas le texte.
 pub(crate) fn all_objects(page: &PdfPage) -> Vec<Obj> {
+    all_objects_in(page, &crate::Frame::of(page))
+}
+
+/// Comme [`all_objects`], dans le repère `frame`.
+pub(crate) fn all_objects_in(page: &PdfPage, frame: &crate::Frame) -> Vec<Obj> {
     let b = raw_bindings();
     let h = page.raw_handle();
-    // Positions et sens du texte lus dans le repère de la page affichée (rotation comprise).
-    let frame = crate::Frame::of(page);
     let tp = unsafe { b.FPDFText_LoadPage(h) };
     let mut out = Vec::new();
     let count = unsafe { b.FPDFPage_CountObjects(h) };
@@ -161,13 +175,19 @@ pub(crate) fn all_objects(page: &PdfPage) -> Vec<Obj> {
         let (l, bt, r, t) = frame.rect_to_view(l, bt, r, t);
         let (x, y) = frame.to_view(m.e, m.f);
         // Sens du texte ramené à l'affichage : un quart de tour de moins par quart de page.
-        let (a, mb, c) = match frame.rot {
-            1 => (m.b, -m.a, m.d),
-            2 => (-m.a, -m.b, -m.c),
-            3 => (-m.b, m.a, -m.d),
-            _ => (m.a, m.b, m.c),
+        let (a, mb, c, d) = match frame.rot {
+            1 => (m.b, -m.a, m.d, -m.c),
+            2 => (-m.a, -m.b, -m.c, -m.d),
+            3 => (-m.b, m.a, -m.d, m.c),
+            _ => (m.a, m.b, m.c, m.d),
         };
-        out.push(Obj { index: i, handle: obj, text, l, b: bt, r, t, x, y, size, font, horizontal: mb.abs() < 1e-3 && c.abs() < 1e-3 && a > 0.0 });
+        let flat = |x: f32, y: f32| x.abs() < 1e-3 && y.abs() < 1e-3;
+        let turn = match (a, mb) {
+            _ if flat(mb, c) => (a != 0.0).then_some(if a > 0.0 { 0 } else { 2 }),
+            _ if flat(a, d) => Some(if mb > 0.0 { 1 } else { 3 }),
+            _ => None,
+        };
+        out.push(Obj { index: i, handle: obj, text, l, b: bt, r, t, x, y, size, font, horizontal: turn == Some(0), turn });
     }
     if !tp.is_null() {
         unsafe { b.FPDFText_ClosePage(tp) };
@@ -242,6 +262,7 @@ pub fn lines(page: &PdfPage, index: i32) -> Vec<TextLine> {
                 color: [cr as u8, cg as u8, cb as u8],
                 embedded,
                 layout: None,
+                turn: first.turn.unwrap_or(0),
             }
         })
         .collect()
@@ -368,8 +389,13 @@ struct Insert {
 /// (dégradés, motifs et images du reste de la page intacts). `plain` : PDF en clair ; [`finish`] est à
 /// appeler sur le fichier relu.
 pub fn rewrite(pdfium: &Pdfium, plain: &[u8], index: i32, objects_idx: &[i32], expected: &str, new_text: &str) -> Result<Rewritten> {
+    rewrite_in(pdfium, Source::Plain(plain), index, objects_idx, expected, new_text)
+}
+
+/// Comme [`rewrite`], aussi pour un document protégé : il garde sa protection.
+pub fn rewrite_in(pdfium: &Pdfium, source: Source, index: i32, objects_idx: &[i32], expected: &str, new_text: &str) -> Result<Rewritten> {
     let b = raw_bindings();
-    let mut s = Surgeon::open(plain, &[index])?;
+    let mut s = source.open(index)?;
     let load = |bytes: Vec<u8>| pdfium.load_pdf_from_byte_vec(bytes, None).map_err(|e| anyhow::anyhow!("{e:?}"));
     let doc = load(s.tagged()?)?;
     let page = doc.pages().get(index)?;
@@ -413,6 +439,7 @@ pub fn rewrite(pdfium: &Pdfium, plain: &[u8], index: i32, objects_idx: &[i32], e
             let bytes = s.written()?;
             let back = load(bytes.clone())?;
             if lines(&back.pages().get(index)?, 0).into_iter().any(|l| l.text == new_text) {
+                let bytes = if let Source::Sealed(..) = source { s.finish()? } else { bytes };
                 return Ok(Rewritten { bytes, kept_font: true, insert: None });
             }
             s.reset_text();

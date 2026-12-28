@@ -44,7 +44,7 @@ const XFAWIDGET: i32 = 21;
 const FLAG_PRINT: i32 = 4;
 /// Clé privée posée par PDFium sur les apparences qu'il a générées : tant qu'elle vaut `true`,
 /// il ne régénère pas.
-const PDFIUM_GENERATED: &str = "PDFIUM_HasGeneratedAP";
+pub(crate) const PDFIUM_GENERATED: &str = "PDFIUM_HasGeneratedAP";
 
 /// Type de commentaire, tel que l'interface le connaît.
 pub fn kind_name(subtype: i32) -> &'static str {

@@ -994,6 +994,9 @@ export interface TextLine {
   embedded: boolean;
   /** Paragraphe : sa mise en page (points de la page affichée). Absente : une ligne seule. */
   layout?: TextLayout;
+  /** Écrit de côté : quarts de tour (sens horaire) à donner à la page pour le lire droit ; `layout` est
+   *  dans la page ainsi tournée. */
+  turn?: number;
 }
 export interface TextLayout {
   align: "left" | "right" | "center" | "justify";
@@ -1009,11 +1012,13 @@ export interface TextLayout {
 }
 export interface TextEditResult {
   lines: TextLine[];
-  /** Absents si le document ne peut pas être remis en page (protégé, ou trop gros). */
+  /** Absents si le document est trop gros pour être remis en page. */
   paragraphs: TextLine[] | null;
   keptFont: boolean;
   /** Le paragraphe, plus long, recouvre ce qui le suit. */
   covers: boolean;
+  /** Ce qui le suit est descendu pour lui faire de la place. */
+  pushed: boolean;
   canUndo: boolean;
 }
 /** Désigne une image du contenu d'une page (matrice de son dessin, rang à matrice égale). */

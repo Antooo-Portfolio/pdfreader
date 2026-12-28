@@ -90,6 +90,8 @@ struct PageState {
 const UNDO_STATES: usize = 20;
 const UNDO_TOTAL: usize = 512 << 20;
 const UNDO_FILE_MAX: u64 = 128 << 20;
+/// Au-delà, le texte n'est modifié que ligne par ligne : la page n'est plus relue en mémoire.
+const REFLOW_FILE_MAX: u64 = 512 << 20;
 
 /// Résultat d'une opération sur les pages : document à jour, correspondance des anciens index vers
 /// les nouveaux (absente après annuler / rétablir), possibilités d'annuler et de rétablir.
@@ -798,17 +800,20 @@ fn save(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, target
 #[serde(rename_all = "camelCase")]
 struct TextEditResult {
     lines: Vec<eng::textedit::TextLine>,
-    /// Absents si le document ne peut pas être remis en page (protégé, ou trop gros).
+    /// Absents si le document est trop gros pour être remis en page.
     paragraphs: Option<Vec<eng::textedit::TextLine>>,
     kept_font: bool,
     /// Le paragraphe, plus long, recouvre ce qui le suit.
     covers: bool,
+    /// Ce qui le suit est descendu pour lui faire de la place.
+    pushed: bool,
     can_undo: bool,
 }
 
 fn text_edit(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, doc: u32, page: i32, op: TextEditOp) -> Result<TextEditResult, String> {
     let e = docs.get_mut(&doc).ok_or("document fermé")?;
-    let (mut kept_font, mut covers) = (true, false);
+    let (mut kept_font, mut covers, mut pushed) = (true, false, false);
+    let light = std::fs::metadata(&e.path).map(|m| m.len()).unwrap_or(0) <= REFLOW_FILE_MAX;
     if let TextEditOp::Edit { objects, expected, text, whole } = op {
         if !eng::permissions(&e.doc).modify {
             return Err("modify_forbidden".into());
@@ -816,18 +821,24 @@ fn text_edit(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, doc: u32, 
         // Annulable : état complet mémorisé avant la modification (même pile que les pages).
         let before = page_state(e);
         let bytes = match &before {
-            Some(s) if !eng::is_encrypted(&e.doc) => Some(&s.bytes),
-            _ => None,
+            Some(s) => Some(std::borrow::Cow::Borrowed(&s.bytes)),
+            None if light => e.doc.save_to_bytes().ok().map(std::borrow::Cow::Owned),
+            None => None,
         };
-        if let (Some(bytes), true) = (bytes, whole) {
-            let r = eng::paragraph::reflow(pdfium, bytes, page, &objects, &expected, &text).map_err(|e| e.to_string())?;
-            e.doc = pdfium.load_pdf_from_byte_vec(r.bytes, None).map_err(|e| format!("{e:?}"))?;
+        let password = eng::is_encrypted(&e.doc).then(|| e.password.clone().unwrap_or_default());
+        let source = bytes.as_ref().map(|b| match &password {
+            Some(p) => eng::paragraph::Source::Sealed(b, p),
+            None => eng::paragraph::Source::Plain(b),
+        });
+        if let (Some(source), true) = (source, whole) {
+            let r = eng::paragraph::reflow_in(pdfium, source, page, &objects, &expected, &text).map_err(|e| e.to_string())?;
+            e.doc = pdfium.load_pdf_from_byte_vec(r.bytes, password.as_deref()).map_err(|e| format!("{e:?}"))?;
             e.fonts = eng::pagetext::FontCache::new();
             e.full_save = true;
-            (kept_font, covers) = (r.kept_font, r.covers);
-        } else if let Some(bytes) = bytes {
-            let mut r = eng::textedit::rewrite(pdfium, bytes, page, &objects, &expected, &text).map_err(|e| e.to_string())?;
-            let new = pdfium.load_pdf_from_byte_vec(std::mem::take(&mut r.bytes), None).map_err(|e| format!("{e:?}"))?;
+            (kept_font, covers, pushed) = (r.kept_font, r.covers, r.pushed);
+        } else if let Some(source) = source {
+            let mut r = eng::textedit::rewrite_in(pdfium, source, page, &objects, &expected, &text).map_err(|e| e.to_string())?;
+            let new = pdfium.load_pdf_from_byte_vec(std::mem::take(&mut r.bytes), password.as_deref()).map_err(|e| format!("{e:?}"))?;
             let mut fonts = eng::pagetext::FontCache::new();
             let p = new.pages().get(page).map_err(|e| format!("{e:?}"))?;
             eng::textedit::finish(&new, &p, &mut fonts, &r).map_err(|e| e.to_string())?;
@@ -837,8 +848,7 @@ fn text_edit(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, doc: u32, 
             e.full_save = true;
             kept_font = r.kept_font;
         } else {
-            // Document protégé (une copie en clair perdrait sa protection) ou trop gros pour être
-            // copié : PDFium réécrit la page, sauf s'il en abîmerait le reste.
+            // Document trop gros pour être copié : PDFium réécrit la page, sauf s'il en abîmerait le reste.
             if !eng::textedit::harmless(pdfium, &e.doc, page, &objects, &expected, &text).map_err(|e| e.to_string())? {
                 return Err("page_fragile".into());
             }
@@ -848,8 +858,7 @@ fn text_edit(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, doc: u32, 
         push_undo(e, before);
     }
     let p = e.doc.pages().get(page).map_err(|e| format!("{e:?}"))?;
-    let light = !eng::is_encrypted(&e.doc) && std::fs::metadata(&e.path).map(|m| m.len()).unwrap_or(0) <= UNDO_FILE_MAX;
-    Ok(TextEditResult { lines: eng::textedit::lines(&p, page), paragraphs: light.then(|| eng::paragraph::paragraphs(&p, page)), kept_font, covers, can_undo: !e.undo.is_empty() })
+    Ok(TextEditResult { lines: eng::textedit::lines(&p, page), paragraphs: light.then(|| eng::paragraph::paragraphs(&p, page)), kept_font, covers, pushed, can_undo: !e.undo.is_empty() })
 }
 
 /// Filigrane, en-têtes et pieds de page : réglage en place ; après application ou retrait, document

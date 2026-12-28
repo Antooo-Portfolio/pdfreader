@@ -432,7 +432,7 @@ impl Reader<'_> {
         let k = (a * a + mb * mb).sqrt().max(1e-9);
         let horizontal = mb.abs() < k * 5e-3 && c.abs() < k * 0.45 && a * f64::from(fs) > 0.0;
         let h = self.frame.height();
-        let obj = Obj { index: leaf as i32, handle: o, text: object_text(b, o, self.tp), l: r.x0, b: h - r.y1, r: r.x1, t: h - r.y0, x, y, size, font: unsafe { b.FPDFTextObj_GetFont(o) }, horizontal };
+        let obj = Obj { index: leaf as i32, handle: o, text: object_text(b, o, self.tp), l: r.x0, b: h - r.y1, r: r.x1, t: h - r.y0, x, y, size, font: unsafe { b.FPDFTextObj_GetFont(o) }, horizontal, turn: horizontal.then_some(0) };
         if size < 0.5 {
             return;
         }

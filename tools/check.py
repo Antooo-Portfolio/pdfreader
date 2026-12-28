@@ -144,7 +144,7 @@ def scenario(n, exe, stage=""):
             shutil.copy(os.path.join(CORPUS, f), d)
     for src, dst in (("01-texte-10p.pdf", "ext-a.pdf"), ("08-formulaire-acroform.pdf", "ext-b.pdf"), ("08-formulaire-acroform.pdf", "a-corriger.pdf"), ("01-texte-10p.pdf", "13-internet.pdf"), ("12-pieces-jointes.pdf", "a-alleger.pdf"), ("01-texte-10p.pdf", "a-joindre.pdf"), ("01-texte-10p.pdf", "a-numeroter.pdf"), ("16-contrat-v1.pdf", "serie-1.pdf"), ("17-contrat-v2.pdf", "serie-2.pdf"), ("01-texte-10p.pdf", "a-commenter.pdf")):
         shutil.copy(os.path.join(CORPUS, src), os.path.join(d, dst))
-    for f in ("calques-masques.pdf", "balise.pdf", "paragraphes.pdf", "tableaux.pdf", "scans.pdf", "plan.pdf"):
+    for f in ("calques-masques.pdf", "balise.pdf", "paragraphes.pdf", "suite.pdf", "tableaux.pdf", "scans.pdf", "plan.pdf"):
         shutil.copy(os.path.join(ROOT, "crates", "engine", "tests", "data", f), d)
     # Signatures d'un autre logiciel : une exacte, une au contenu changé après coup.
     signed = open(os.path.join(ROOT, "crates", "engine", "tests", "data", "signed", "ec-horodate.pdf"), "rb").read()

@@ -33,6 +33,11 @@ impl Frame {
         Frame { rot, left: 0.0, bottom: 0.0, cw, ch }
     }
 
+    /// Repère de la même page tournée de `quarters` quarts de tour de plus : un texte écrit de côté y est droit.
+    pub(crate) fn turned(self, quarters: u8) -> Frame {
+        Frame { rot: (self.rot + i32::from(quarters)).rem_euclid(4), ..self }
+    }
+
     /// Repère sans rotation ni décalage (tests, pages neuves).
     pub fn plain(width: f32, height: f32) -> Frame {
         Frame { rot: 0, left: 0.0, bottom: 0.0, cw: width, ch: height }

@@ -122,6 +122,8 @@ pub struct Op {
     /// Contenus marqués qui l'entourent (rangs dans [`Scan::marks`]).
     pub marks: Vec<usize>,
     pub text: TextState,
+    /// Niveau q … Q où il est.
+    pub level: usize,
 }
 
 /// Réglages du texte en vigueur : police (nom de ressource, taille) et espace ajouté entre les mots.
@@ -149,6 +151,8 @@ pub struct Scan {
     pub marks: Vec<Mark>,
     pub levels: Vec<Level>,
     pub draws: Vec<Draw>,
+    /// Blocs de texte : du BT à la fin du ET.
+    pub blocks: Vec<(usize, usize)>,
     /// Niveaux restés ouverts à la fin.
     pub open: usize,
 }
@@ -437,6 +441,7 @@ pub fn scan_from(s: &mut [u8], ctm: Matrix) -> Scan {
     let mut names: Vec<Vec<u8>> = Vec::new();
     let mut levels = vec![Level { parent: None, start: 0, end: None, ctm, paints: 0, clips: Vec::new(), state: Vec::new() }];
     let mut draws = Vec::new();
+    let mut blocks = Vec::new();
     let mut extra: Vec<usize> = Vec::new();
     let mut cur = 0usize;
     let mut ctm = ctm;
@@ -531,7 +536,11 @@ pub fn scan_from(s: &mut [u8], ctm: Matrix) -> Scan {
                 }
             }
             b"BT" => block = Some((from, ctm)),
-            b"ET" => block = None,
+            b"ET" => {
+                if let Some((from, _)) = block.take() {
+                    blocks.push((from, lx.at));
+                }
+            }
             b"sh" => {
                 paint = true;
                 kind = Some((from, Kind::Shading));
@@ -560,7 +569,7 @@ pub fn scan_from(s: &mut [u8], ctm: Matrix) -> Scan {
             _ => {}
         }
         if let Some((start, kind)) = kind {
-            ops.push(Op { kind, start, end: lx.at, ctm, block, args, marks: inside.iter().flatten().copied().collect(), text: text.clone() });
+            ops.push(Op { kind, start, end: lx.at, ctm, block, args, marks: inside.iter().flatten().copied().collect(), text: text.clone(), level: cur });
         }
         if end_path {
             path_from = None;
@@ -581,7 +590,7 @@ pub fn scan_from(s: &mut [u8], ctm: Matrix) -> Scan {
     for at in extra {
         s[at] = b' ';
     }
-    Scan { ops, marks, levels, draws, open: stack.len() }
+    Scan { ops, marks, levels, draws, blocks, open: stack.len() }
 }
 
 #[cfg(test)]

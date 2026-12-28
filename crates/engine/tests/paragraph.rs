@@ -11,7 +11,7 @@ use pdfreader_engine::paragraph::{Align, paragraphs, reflow};
 use pdfreader_engine::textedit::TextLine;
 
 /// Page de 600 × 800 avec ce contenu. F1 : Courier (0,6 em par lettre) ; F2 : Courier gras ; F3 : Times.
-fn pdf(content: &str, page_more: Vec<(&str, Object)>) -> Vec<u8> {
+pub fn pdf(content: &str, page_more: Vec<(&str, Object)>) -> Vec<u8> {
     let mut d = Document::with_version("1.5");
     let pages = d.new_object_id();
     let mut font = |name: &str| d.add_object(dictionary! {"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>name,"Encoding"=>"WinAnsiEncoding"});
@@ -32,23 +32,23 @@ fn pdf(content: &str, page_more: Vec<(&str, Object)>) -> Vec<u8> {
     bytes
 }
 
-fn list(pdfium: &Pdfium, bytes: &[u8]) -> Vec<TextLine> {
+pub fn list(pdfium: &Pdfium, bytes: &[u8]) -> Vec<TextLine> {
     let d = pdfium.load_pdf_from_byte_slice(bytes, None).unwrap();
     paragraphs(&d.pages().get(0).unwrap(), 0)
 }
 
-fn find(ps: &[TextLine], start: &str) -> TextLine {
+pub fn find(ps: &[TextLine], start: &str) -> TextLine {
     ps.iter().find(|p| p.text.starts_with(start)).unwrap_or_else(|| panic!("« {start} » absent : {:#?}", ps.iter().map(|p| &p.text).collect::<Vec<_>>())).clone()
 }
 
-fn pixels(pdfium: &Pdfium, bytes: &[u8]) -> (usize, Vec<u8>) {
+pub fn pixels(pdfium: &Pdfium, bytes: &[u8]) -> (usize, Vec<u8>) {
     let d = pdfium.load_pdf_from_byte_slice(bytes, None).unwrap();
     let t = eng::render_page(&d.pages().get(0).unwrap(), 1.0).unwrap();
     (t.width as usize, t.rgba)
 }
 
 /// Pixels nettement différents entre deux pages, hors d'une bande [haut, bas].
-fn changed(a: &(usize, Vec<u8>), b: &(usize, Vec<u8>), band: [f32; 2]) -> usize {
+pub fn changed(a: &(usize, Vec<u8>), b: &(usize, Vec<u8>), band: [f32; 2]) -> usize {
     (0..a.1.len() / 4).filter(|i| !(band[0]..=band[1]).contains(&((i / a.0) as f32)) && (0..3).any(|k| a.1[i * 4 + k].abs_diff(b.1[i * 4 + k]) > 60)).count()
 }
 
@@ -156,7 +156,10 @@ fn a_paragraph_is_laid_out_again() {
     assert_eq!(changed(&before, &pixels(&pdfium, &r.bytes), [128.0, 180.0]), 0);
 
     // Trop long pour la place : signalé ; page changée : refusé ; bas de page dépassé : refusé.
-    assert!(edit(&body, &format!("{0} {0} {0}", body.text)).unwrap().covers);
+    let r = edit(&body, &format!("{0} {0} {0}", body.text)).unwrap();
+    assert!(r.pushed && !r.covers, "ce qui suit descend");
+    let r = edit(&body, &vec![body.text.as_str(); 15].join(" ")).unwrap();
+    assert!(r.covers && !r.pushed);
     assert!(reflow(&pdfium, &bytes, 0, &body.objects, "autre texte", "x").err().unwrap().to_string().contains("stale"));
     assert!(edit(&body, &"mot ".repeat(3000)).err().unwrap().to_string().contains("no_room"));
 }

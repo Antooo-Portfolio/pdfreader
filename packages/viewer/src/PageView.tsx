@@ -49,7 +49,7 @@ interface Props {
   onSignField: (f: Field) => void;
   onSignArea?: (page: number, rect: Box, field?: Field) => void;
   /** Texte libre en cours de saisie sur cette page. */
-  textDraft: { x: number; y: number; size: number; color: string; boxWidth?: number; layout?: TextLayout; initial?: string; font?: { family: string; bold: boolean; italic: boolean; cover?: number } } | null;
+  textDraft: { x: number; y: number; size: number; color: string; boxWidth?: number; layout?: TextLayout; turn?: number; initial?: string; font?: { family: string; bold: boolean; italic: boolean; cover?: number } } | null;
   /** Texte écrit dans la page (outil « pagetext ») : blocs, bloc choisi, actions. */
   pageTexts?: TextBlock[] | null;
   selectedTextId?: string | null;
@@ -322,6 +322,7 @@ export const PageView = memo(function PageView(p: Props) {
           color={p.textDraft.color}
           boxWidth={p.textDraft.boxWidth}
           layout={p.textDraft.layout}
+          turn={p.textDraft.turn}
           k={k}
           rotation={rotation}
           pageSize={size}

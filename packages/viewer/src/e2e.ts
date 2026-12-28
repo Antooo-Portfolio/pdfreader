@@ -1974,8 +1974,9 @@ async function runPhase2TextEdit(engine: EngineClient, actions: AppActions, path
 }
 
 /** Phase 2, « Modifier le texte », par paragraphe : cadres, zone de saisie à la largeur de la colonne,
- *  texte remis en page (gras gardé, le reste immobile), saut de ligne, avertissement quand il touche la
- *  suite, refus qui rend le texte saisi, Ctrl+Z, une seule ligne, enregistré et relu. */
+ *  texte remis en page (gras gardé, le reste immobile), saut de ligne, suite descendue pour lui laisser la
+ *  place, refus qui rend le texte saisi, Ctrl+Z, une seule ligne, enregistré et relu ; puis un document
+ *  protégé : lien et trait qui suivent leurs mots, texte écrit de côté, protection gardée. */
 async function runPhase2Paragraph(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
   const r: Record<string, unknown> = {};
   const checks: Record<string, boolean> = {};
@@ -2026,15 +2027,17 @@ async function runPhase2Paragraph(engine: EngineClient, actions: AppActions, pat
     const bold = (await a.textLines(0)).filter((l) => l.bold && l.size < 12).map((l) => l.text);
     const still = (await a.textParagraphs(0)).find((p) => p.text === second.text);
     r.changed = { changed: !!changed, bold, layout: changed?.layout };
-    checks.changed = !!changed?.layout && changed.layout.width <= first.layout.width + 1 && bold.join() === "chaque membre" && still?.rect.join() === second.rect.join();
+    checks.changed = !!changed?.layout && changed.layout.width <= first.layout.width + 1 && bold.join() === "chaque membre" && !!still && still.rect[0] === second.rect[0] && still.rect[1] >= second.rect[1] - 0.1 && still.rect[1] <= second.rect[1] + first.layout.leading + 0.1 && still.rect[1] >= changed.rect[1] + changed.rect[3];
     await sleep(pauseMs);
 
-    step = "saut de ligne et avertissement";
+    step = "saut de ligne et suite descendue";
     await type(await open("Le présent règlement"), longer.replace(" Toute", "\nToute").replace("dix jours.", "dix jours. Le bureau peut demander un justificatif, et garde une trace écrite de chaque échange pendant toute la durée de l'adhésion, puis encore une année."));
-    const warned = await until(async () => (toasts().includes("touche ce qui le suit") ? true : null), 6000);
-    const split = (await a.textParagraphs(0)).some((p) => p.text.startsWith("Toute demande"));
-    r.covers = { warned, split };
-    checks.covers = !!warned && split;
+    const told = await until(async () => (toasts().includes("descendu pour lui laisser la place") ? true : null), 6000);
+    const after = await a.textParagraphs(0);
+    const split = after.find((p) => p.text.startsWith("Toute demande"));
+    const lower = after.find((p) => p.text === second.text);
+    r.pushed = { told, split: split?.rect, lower: lower?.rect, before: second.rect };
+    checks.pushed = !!told && !!split && !!lower && lower.rect[1] > second.rect[1] + 5 && lower.rect[1] >= split.rect[1] + split.rect[3] && Math.abs(lower.rect[0] - second.rect[0]) < 0.1;
     await sleep(pauseMs);
 
     step = "annuler";
@@ -2070,6 +2073,50 @@ async function runPhase2Paragraph(engine: EngineClient, actions: AppActions, pat
     const texts = (await a2.textParagraphs(0)).map((p) => p.text);
     checks.reload = saved && texts.length === 4 && texts[1] === longer && texts[2] === second.text;
     await actions.closeDoc(again.id);
+
+    step = "document protégé";
+    const sealed = await actions.openPath(dir + "suite.pdf");
+    if (!sealed) throw new Error("document protégé introuvable");
+    const b = await waitFor(() => (actions.activeId() === sealed.id ? actions.doc() : null));
+    await waitFor(() => Array.from(document.querySelectorAll('[data-page-index="0"] img')).find((el) => !el.closest("[hidden]")), 8000);
+    b.setTool("edittext");
+    const list = await b.textParagraphs(0);
+    const site = list.find((p) => p.text.startsWith("Les cotisations"));
+    const next = list.find((p) => p.text.startsWith("Le paragraphe suivant"));
+    const side = list.find((p) => p.turn);
+    const linksOf = async () => (await engine.links(sealed.id, 0)).map((l) => [l.x, l.y, l.w, l.h] as const);
+    const [link] = await linksOf();
+    if (!site || !next || !side?.layout || !link) throw new Error(`contenu inattendu : ${JSON.stringify(list.map((p) => p.text))}`);
+    await type(await open("Les cotisations"), site.text.replace("au bureau", "au bureau ou aupres de l'accueil de la maison des associations, pendant les heures d'ouverture,"));
+    const moved = await until(async () => (await b.textParagraphs(0)).find((p) => p.text === next.text && p.rect[1] > next.rect[1] + 5) ?? null, 6000);
+    const [link2] = await linksOf();
+    r.sealed = { moved: moved?.rect, before: next.rect, link, link2 };
+    checks.sealed = !!moved && !!link2 && link2[1] > link[1] + 5 && Math.abs(link2[2] - link[2]) < 3;
+    await sleep(pauseMs);
+
+    step = "texte de côté";
+    const lying = await open("Mention ecrite");
+    const [sx, sy, sw, sh] = side.rect;
+    const page = document.querySelector('[data-page-index="0"]:not([hidden] *)')!.getBoundingClientRect();
+    const over = lying.getBoundingClientRect();
+    const z = page.width / 595.28;
+    r.side = { turn: side.turn, box: [(over.left - page.left) / z, (over.top - page.top) / z, over.width / z, over.height / z], text: side.rect };
+    checks.side = over.height > over.width * 2 && Math.abs((over.left + over.right) / 2 - page.left - (sx + sw / 2) * z) < 6 * z && Math.abs(over.bottom - page.top - (sy + sh) * z) < 6 * z;
+    await sleep(pauseMs);
+    const aside = side.text.replace("a lire de cote", "a lire en tournant la page");
+    await type(lying, aside);
+    checks.sideChanged = !!(await until(async () => (await b.textParagraphs(0)).find((p) => p.text === aside && p.turn === side.turn) ?? null, 6000));
+    await sleep(pauseMs);
+    b.setTool("select");
+    const kept = await actions.save(sealed.id);
+    await actions.closeDoc(sealed.id);
+    await sleep(200);
+    const back2 = await actions.openPath(dir + "suite.pdf");
+    if (!back2) throw new Error("relecture du document protégé impossible");
+    const c = await waitFor(() => (actions.activeId() === back2.id ? actions.doc() : null));
+    r.sealedKept = { kept, copy: back2.permissions.copy, texts: (await c.textParagraphs(0)).map((p) => p.text) };
+    checks.sealedKept = kept && !back2.permissions.copy && (await c.textParagraphs(0)).some((p) => p.text === aside);
+    await actions.closeDoc(back2.id);
   } catch (err) {
     r.error = `${step} : ${String(err)}`;
   }
