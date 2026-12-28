@@ -1,6 +1,7 @@
 //! Tous les tests du moteur dans un seul programme : un seul assemblage final au lieu d'un par
 //! fichier. Un fichier ajouté dans ce dossier doit être déclaré ici (vérifié par `all_files_are_run`).
 
+mod articles;
 mod common;
 
 mod annotations;

@@ -67,17 +67,21 @@ struct LayerState {
     /// Calques lus, et la génération du document qu'ils décrivent.
     list: Option<(u32, eng::layerview::Layers)>,
     choices: eng::layerview::Choices,
+    /// Articles (fils de lecture), lus en même temps que les calques.
+    articles: Vec<eng::articles::Article>,
     /// Copie à dessiner à la place du document (absente : le document lui-même convient).
     view: Option<PdfDocument<'static>>,
     /// L'affichage ne se remet à jour après une modification que si le panneau a servi.
     used: bool,
     stale: bool,
+    /// Pages à redessiner, pas encore dit à l'interface.
+    redraw: bool,
 }
 
 impl LayerState {
     /// Les choix restent quand le document est enregistré puis relu.
     fn carried(&self) -> Self {
-        LayerState { list: self.list.clone(), choices: self.choices.clone(), view: None, used: self.used, stale: true }
+        LayerState { list: self.list.clone(), choices: self.choices.clone(), articles: self.articles.clone(), view: None, used: self.used, stale: true, redraw: self.redraw }
     }
 }
 
@@ -325,6 +329,9 @@ pub fn main(lib_dir: PathBuf) {
             }
             Request::EditLink { doc, op } => {
                 out.reply(id, links_op(pdfium, &mut docs, doc, op));
+            }
+            Request::Articles { doc, list } => {
+                out.reply(id, articles(pdfium, &mut docs, doc, list));
             }
             Request::EditDocument { doc, op } => {
                 out.reply(id, document_op(pdfium, &mut docs, doc, op));
@@ -1050,6 +1057,48 @@ struct LayersResult {
     changed: bool,
     /// Les pages sont à redessiner.
     redraw: bool,
+    /// Nombre d'articles, comptés à la même lecture du document.
+    articles: usize,
+}
+
+/// Articles du document ; après une modification, document à jour.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ArticlesResult {
+    articles: Vec<eng::articles::Article>,
+    info: Option<DocInfo>,
+    can_undo: bool,
+    can_redo: bool,
+}
+
+fn articles(pdfium: &'static Pdfium, docs: &mut HashMap<u32, Entry>, id: u32, list: Option<Vec<eng::articles::Article>>) -> Result<ArticlesResult, String> {
+    let mut info = None;
+    if let Some(list) = list {
+        info = Some(rewrite(pdfium, docs, id, |bytes, doc| eng::articles::write(bytes, &list, &frames(doc)))?.info);
+    }
+    let e = docs.get_mut(&id).ok_or("document fermé")?;
+    survey(pdfium, e)?;
+    Ok(ArticlesResult { articles: e.layers.articles.clone(), info, can_undo: !e.undo.is_empty(), can_redo: !e.redo.is_empty() })
+}
+
+/// Lit les calques et les articles, si le document a changé depuis.
+fn survey(pdfium: &'static Pdfium, e: &mut Entry) -> Result<(), String> {
+    if e.layers.list.as_ref().is_some_and(|(g, _)| *g == e.generation) {
+        return Ok(());
+    }
+    let (list, articles) = read_plain(e, eng::articles::survey)?;
+    let list = list.unwrap_or_default();
+    let count = e.doc.pages().len();
+    e.layers.articles = eng::articles::shown(articles, |p| (0..count).contains(&p).then(|| e.doc.pages().get(p).ok().map(|p| eng::Frame::of(&p))).flatten());
+    // Annotations d'un calque masqué : la copie les cache, que l'utilisateur ait choisi ou non.
+    let redraw = list.hidden_notes && !e.layers.used;
+    e.layers.used |= list.hidden_notes;
+    e.layers.stale |= redraw;
+    e.layers.redraw |= redraw;
+    e.layers.list = Some((e.generation, list));
+    // Choix faits sur d'autres calques (pages remplacées, nettoyage…) : vérifiés aussitôt.
+    shown(pdfium, e);
+    Ok(())
 }
 
 /// Contenu en clair du document : le fichier lui-même tant que rien n'a changé (bien plus rapide
@@ -1092,17 +1141,7 @@ fn shown<'a>(pdfium: &'static Pdfium, e: &'a mut Entry) -> &'a PdfDocument<'stat
 }
 
 fn layers(pdfium: &'static Pdfium, e: &mut Entry, op: LayerOp) -> Result<LayersResult, String> {
-    let mut redraw = false;
-    if e.layers.list.as_ref().is_none_or(|(g, _)| *g != e.generation) {
-        let list = read_plain(e, eng::layerview::read)?.unwrap_or_default();
-        // Annotations d'un calque masqué : la copie les cache, que l'utilisateur ait choisi ou non.
-        redraw = list.hidden_notes && !e.layers.used;
-        e.layers.used |= list.hidden_notes;
-        e.layers.stale |= redraw;
-        e.layers.list = Some((e.generation, list));
-        // Choix faits sur d'autres calques (pages remplacées, nettoyage…) : vérifiés aussitôt.
-        shown(pdfium, e);
-    }
+    survey(pdfium, e)?;
     let Some((_, list)) = &e.layers.list else { return Ok(LayersResult::default()) };
     let mut choices = e.layers.choices.clone();
     match op {
@@ -1116,7 +1155,7 @@ fn layers(pdfium: &'static Pdfium, e: &mut Entry, op: LayerOp) -> Result<LayersR
         match arrange(pdfium, e) {
             Ok(view) => {
                 (e.layers.view, e.layers.used, e.layers.stale) = (view, true, false);
-                redraw = true;
+                e.layers.redraw = true;
             }
             Err(err) => {
                 e.layers.choices = before;
@@ -1124,12 +1163,14 @@ fn layers(pdfium: &'static Pdfium, e: &mut Entry, op: LayerOp) -> Result<LayersR
             }
         }
     }
+    let redraw = std::mem::take(&mut e.layers.redraw);
     let Some((_, list)) = &e.layers.list else { return Ok(LayersResult::default()) };
     Ok(LayersResult {
         on: (0..list.len()).filter(|i| list.is_on(&e.layers.choices, *i)).collect(),
         rows: list.rows.clone(),
         changed: !e.layers.choices.is_empty(),
         redraw,
+        articles: e.layers.articles.len(),
     })
 }
 

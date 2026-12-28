@@ -35,6 +35,10 @@ interface LayerProps {
   onRemoveRedact?: (index: number) => void;
   /** Outil Liens : liens de la page (contour), rectangle tracé (création), clic sur un lien. */
   links?: PageLink[] | null;
+  /** Articles : cadres de la page (numéro, rectangle) ; en tracé, un clic en retire un. */
+  beads?: ShownBead[];
+  onCreateBead?: (rect: Box) => void;
+  onRemoveBead?: (n: number) => void;
   onCreateLink?: (rect: Box) => void;
   onPickLink?: (link: PageLink) => void;
   /** Signer avec un certificat : champs encore vides, cadre tracé ou cliqué, champ cliqué. */
@@ -43,6 +47,13 @@ interface LayerProps {
 }
 
 /** Cadre d'une signature par certificat posée d'un clic (points). */
+/** Cadre d'article à montrer : `n` son rang, `reading` si on le lit. */
+export interface ShownBead {
+  n: number;
+  rect: Box;
+  reading: boolean;
+}
+
 export const SIGN_SIZE: [number, number] = [210, 60];
 
 /** Calque des outils Note, Dessin et Gomme (au-dessus de la page, qui n'est pas tournée) et
@@ -66,7 +77,8 @@ export function AnnotLayer(p: LayerProps) {
   const linking = p.tool === "link";
   /** Outils qui tracent un rectangle. */
   const certifying = p.tool === "certsign";
-  const boxing = redacting || linking || certifying;
+  const beading = p.tool === "article";
+  const boxing = redacting || linking || certifying || beading;
   // Départ du rectangle à caviarder (référence : le relâchement peut suivre avant un rendu).
   const redactStart = useRef<[number, number] | null>(null);
   const multi = shaping && isMultiPoint(p.shapeKind);
@@ -141,6 +153,16 @@ export function AnnotLayer(p: LayerProps) {
             style={{ left: l * p.k, top: (ph - t) * p.k, width: (r - l) * p.k, height: (t - b) * p.k }}
           />
         ))}
+        {p.beads?.map(({ n, rect: [x, y, w, h], reading }) => (
+          <div
+            key={n}
+            data-bead={n}
+            className={clsx("absolute rounded-[2px] border-2 border-accent forced-colors:border-[Highlight]", reading ? "border-dashed opacity-60" : "bg-accent/10")}
+            style={{ left: x * p.k, top: y * p.k, width: w * p.k, height: h * p.k }}
+          >
+            {!reading && <span className="absolute -top-3 -left-3 grid min-w-6 place-items-center rounded-pill bg-accent px-1.5 py-0.5 text-xs font-semibold text-on-accent">{n + 1}</span>}
+          </div>
+        ))}
         {linking &&
           p.links?.map((l, i) => (
             <div key={i} data-link-box className="absolute rounded-[2px] border-2 border-dashed border-accent bg-accent/10 forced-colors:border-[Highlight]" style={{ left: l.x * p.k, top: l.y * p.k, width: l.w * p.k, height: l.h * p.k }} />
@@ -151,7 +173,7 @@ export function AnnotLayer(p: LayerProps) {
           ))}
         {boxing && drag && (
           <div
-            className={clsx("absolute border-2 border-dashed", linking || certifying ? "border-accent bg-accent/10" : "border-danger bg-danger/10")}
+            className={clsx("absolute border-2 border-dashed", linking || certifying || beading ? "border-accent bg-accent/10" : "border-danger bg-danger/10")}
             style={{ left: Math.min(drag.a[0], drag.b[0]) * p.k, top: Math.min(drag.a[1], drag.b[1]) * p.k, width: Math.abs(drag.b[0] - drag.a[0]) * p.k, height: Math.abs(drag.b[1] - drag.a[1]) * p.k }}
           />
         )}
@@ -236,6 +258,17 @@ export function AnnotLayer(p: LayerProps) {
                 // Clic sur un lien existant : il s'ouvre pour être modifié.
                 const hit = (p.links ?? []).find((l) => x >= l.x && x <= l.x + l.w && y >= l.y && y <= l.y + l.h);
                 if (hit) p.onPickLink?.(hit);
+              }
+            }
+            if (beading) {
+              const a0 = redactStart.current;
+              redactStart.current = null;
+              setDrag(null);
+              if (a0 && Math.abs(x - a0[0]) >= 8 && Math.abs(y - a0[1]) >= 8) {
+                p.onCreateBead?.([Math.min(a0[0], x), Math.min(a0[1], y), Math.abs(x - a0[0]), Math.abs(y - a0[1])]);
+              } else {
+                const hit = [...(p.beads ?? [])].reverse().find(({ rect: [l, t, w, h] }) => x >= l && x <= l + w && y >= t && y <= t + h);
+                if (hit) p.onRemoveBead?.(hit.n);
               }
             }
             if (certifying) {

@@ -55,7 +55,7 @@ export interface Permissions {
 export type ZoomMode = "fit-page" | "fit-width" | "custom";
 export type Layout = "continuous" | "single" | "double" | "continuous-double";
 export type Rotation = 0 | 90 | 180 | 270;
-export type PanelId = "thumbnails" | "bookmarks" | "comments" | "attachments" | "signatures" | "layers" | "search";
+export type PanelId = "thumbnails" | "bookmarks" | "comments" | "attachments" | "signatures" | "layers" | "articles" | "search";
 
 export interface ViewState {
   page: number;
@@ -732,6 +732,8 @@ export interface EngineClient {
   /** Propriétés du document (titre, auteur…) ou numéros des pages ; annulable comme une opération sur les pages. */
   editDocument(doc: number, op: DocOp): Promise<{ info: DocInfo; canUndo: boolean; canRedo: boolean }>;
   editLink(doc: number, op: LinkOp): Promise<{ info: DocInfo; canUndo: boolean; canRedo: boolean }>;
+  /** Articles (fils de lecture) : liste (`list` nul), ou remplacement (annulable avec les pages). */
+  articles(doc: number, list: Article[] | null): Promise<ArticlesResult>;
   /** Caviarder : supprime réellement ce qui est sous les zones, recouvertes de `fill`. */
   redact(doc: number, areas: RedactArea[], fill: [number, number, number]): Promise<RedactResult>;
   /** Écrit des pages dans un nouveau fichier ; renvoie sa taille. */
@@ -1278,6 +1280,30 @@ export interface LayersResult {
   changed: boolean;
   /** Les pages sont à redessiner. */
   redraw: boolean;
+  /** Nombre d'articles du document. */
+  articles: number;
+}
+
+/** Cadre d'un article : page (à partir de 0), rectangle en points depuis le haut à gauche. */
+export interface ArticleBead {
+  page: number;
+  rect: Box;
+}
+/** Fil de lecture : cadres à lire dans l'ordre. */
+export interface Article {
+  /** Rang dans le document (null : nouvel article). */
+  from: number | null;
+  title: string;
+  author: string;
+  subject: string;
+  beads: ArticleBead[];
+}
+export interface ArticlesResult {
+  articles: Article[];
+  /** Document à jour, après une modification. */
+  info: DocInfo | null;
+  canUndo: boolean;
+  canRedo: boolean;
 }
 
 /** Caviarder : zones d'une page, en points PDF depuis le bas à gauche (gauche, bas, droite, haut). */

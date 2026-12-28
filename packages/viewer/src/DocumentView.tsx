@@ -74,17 +74,19 @@ import {
   Strikethrough,
   Underline,
   Pilcrow,
+  Newspaper,
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_STYLES, hitTest, isMarkupTool, isMultiPoint, KIND_LABELS, SHAPE_KINDS, STAMP_LABELS, STROKE_KINDS, type Tool, type ToolStyle, type ToolStyles, tint, toHex } from "./annot";
 import { JoinedFile, PropertyBar, SIGN_SIZE } from "./AnnotTools";
+import type { ShownBead } from "./AnnotTools";
 import { barcodeMessage, FieldPropsDialog, FORM_KINDS, FormBar, useFormEditor } from "./FormEditor";
 import { CommentsPanel } from "./CommentsPanel";
 import { useUnread } from "./unread";
 import { CertSignDialog, type SignPlace } from "./CertSignDialog";
 import { CustomStampDialog, fillStamp } from "./CustomStampDialog";
 import { SignatureDialog } from "./FillTools";
-import type { CustomStamp, DocInfo, DocOp, SignatureReport, FormFieldKind, LinkTarget, PdfRect, FontFamily, ImageKey, ImageOp, PageImage, SaveResult, TextBlock, TextEditResult, TextLine, TextStyle, Reaction, ReviewStatus, ShapeKind, StampPreset, AttachmentSource, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, Wanted, ZoomMode } from "./engine";
+import type { Article, ArticleBead, CustomStamp, DocInfo, DocOp, SignatureReport, FormFieldKind, LinkTarget, PdfRect, FontFamily, ImageKey, ImageOp, PageImage, SaveResult, TextBlock, TextEditResult, TextLine, TextStyle, Reaction, ReviewStatus, ShapeKind, StampPreset, AttachmentSource, Annot, AnnotPatch, AnnotResult, Field, FieldInput, SavedSignature, SignatureKind, Bookmark, Box, EngineClient, Layout, LinkAction, MarkupKind, PageLink, PanelId, Rotation, TextWord, ViewState, Wanted, ZoomMode } from "./engine";
 import { PT_TO_CSS } from "./engine";
 import { clampZoom, computeLayout, type DocLayout, fitZoom, groupRows, isContinuous, isSpread, PAGE_GAP, rotateBox, rowAt, unrotatePoint } from "./layout";
 import { CompressDialog } from "./CompressDialog";
@@ -101,6 +103,8 @@ import { ExportOfficeDialog } from "./ExportOfficeDialog";
 import { OrganizeView } from "./OrganizeView";
 import { ProtectDialog } from "./ProtectDialog";
 import { PageView } from "./PageView";
+import { ArticleBar, ArticlesPanel, useArticles } from "./ArticlesPanel";
+import type { ArticleDraft } from "./ArticlesPanel";
 import { LayersPanel, useLayers } from "./LayersPanel";
 import { AttachmentsPanel, BookmarksPanel, ThumbnailsPanel } from "./Panels";
 import type { OpenFile } from "./CompareDialog";
@@ -307,10 +311,15 @@ const TOOL_LABELS: Record<Exclude<Tool, "select" | "eraser">, string> = {
   pagetext: msg("Texte dans la page"),
   edittext: msg("Modifier le texte"),
   redact: msg("Caviarder"),
+  article: msg("Articles"),
   link: msg("Liens"),
   image: msg("Images"),
   form: msg("Champs"),
 };
+
+/** Lecture d'un article : marge autour du cadre (px) et agrandissement le plus fort. */
+const BEAD_MARGIN = 24;
+const BEAD_ZOOM_MAX = 2.5;
 
 /** Police d'écran pour corriger un texte : la même si elle est installée, sinon une proche. */
 function screenFont(l: TextLine): string {
@@ -2207,7 +2216,143 @@ export function DocumentView({
 
   // ------------------------------------------------------------ signatures numériques
   const signatures = useSignatures(engine, info);
-  const layers = useLayers(engine, info, isActive, panel === "layers", onRedraw);
+  const layers = useLayers(engine, info, isActive, panel === "layers" || panel === "articles", onRedraw);
+
+  // ------------------------------------------------------------ articles (fils de lecture)
+  const articles = useArticles(engine, info, panel === "articles", (next, canUndo, canRedo, message) => {
+    onPagesChanged(next);
+    setPageHistory({ canUndo, canRedo });
+    setTextUndo(canUndo);
+    toast({ tone: "success", message, action: undoAction(canUndo) });
+  });
+  const [articleDraft, setArticleDraft] = useState<ArticleDraft | null>(null);
+  const draftArticle = useCallback(
+    (d: ArticleDraft | null) => {
+      setArticleDraft(d);
+      if (!d) onToolChange("select");
+    },
+    [onToolChange],
+  );
+  const openDraft = useCallback(
+    (d: ArticleDraft | null) => {
+      const fresh = !!d && !articleDraft;
+      if (fresh || !d) setReadingArticle(null);
+      if (d) setArticleDraft(d);
+      else draftArticle(null);
+      if (fresh) onToolChange("article");
+      if (fresh && d.beads[0]) goTo(d.beads[0].page + 1, d.beads[0].rect[1]);
+    },
+    [articleDraft, draftArticle, goTo, onToolChange],
+  );
+  // Pages déplacées ou supprimées, panneau fermé : les cadres en cours ne valent plus.
+  useEffect(() => setArticleDraft(null), [info.id, info.pageCount, organizing]);
+  useEffect(() => {
+    if (articleDraft && panel !== "articles") draftArticle(null);
+  }, [articleDraft, panel, draftArticle]);
+  useEffect(() => {
+    if (isActive && tool === "article" && !articleDraft) onToolChange("select");
+  }, [isActive, tool, articleDraft, onToolChange]);
+
+  /** Lecture en cours : l'article, le cadre, et la vue à retrouver à la fin. */
+  const [readingArticle, setReadingArticle] = useState<{ article: Article; step: number; before: { page: number; fy: number; mode: ZoomMode; zoom: number } } | null>(null);
+  /** Change de zoom et de page, puis fait défiler. La vue déjà à la bonne taille ne prévient pas : on s'en assure. */
+  const arrange = useCallback((mode: ZoomMode, z: number, p: number, scroll: () => void) => {
+    anchor.current = null;
+    pendingScroll.current = scroll;
+    setZoomMode(mode);
+    setCustomZoom(clampZoom(z));
+    setPage(p);
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (pendingScroll.current !== scroll) return;
+        pendingScroll.current = null;
+        scroll();
+      }),
+    );
+  }, []);
+  const beadBox = useCallback(
+    (bead: ArticleBead) => {
+      const size = info.pages[bead.page] ?? [612, 792];
+      return rotateBox(bead.rect, size[0], size[1], rotation);
+    },
+    [info.pages, rotation],
+  );
+  const showBead = useCallback(
+    (article: Article, step: number, before: { page: number; fy: number; mode: ZoomMode; zoom: number }, atEnd = false) => {
+      const bead = article.beads[step];
+      if (!bead) return;
+      const [x, y, w, h] = beadBox(bead);
+      const z = clampZoom(Math.min(BEAD_ZOOM_MAX, (viewport.w - 2 * BEAD_MARGIN) / Math.max(1, w * PT_TO_CSS)));
+      setReadingArticle({ article, step, before });
+      arrange("custom", z, bead.page + 1, () => {
+        const el = scroller.current;
+        const b = LRef.current.boxes[bead.page];
+        if (!el || !b) return;
+        const k = PT_TO_CSS * z;
+        el.scrollLeft = b.left + (x + w / 2) * k - el.clientWidth / 2;
+        const top = b.top + y * k - BEAD_MARGIN;
+        el.scrollTop = atEnd ? Math.max(top, b.top + (y + h) * k + BEAD_MARGIN * 3 - el.clientHeight) : top;
+      });
+    },
+    [arrange, beadBox, viewport.w],
+  );
+  const stopArticle = useCallback(() => {
+    if (!readingArticle) return;
+    const { page: p, fy, mode, zoom: z } = readingArticle.before;
+    setReadingArticle(null);
+    arrange(mode, z, p, () => {
+      const el = scroller.current;
+      const b = LRef.current.boxes[p - 1];
+      if (el && b) el.scrollTop = b.top + fy * b.height - PAGE_GAP / 2;
+    });
+  }, [arrange, readingArticle]);
+  const readArticle = useCallback(
+    (index: number) => {
+      const article = articles.list?.[index];
+      if (!article?.beads.length) return;
+      showBead(article, 0, readingArticle?.before ?? { ...currentPos(), mode: zoomModePref, zoom: customZoom });
+      scroller.current?.closest<HTMLElement>('[role="document"]')?.focus({ preventScroll: true });
+    },
+    [articles.list, currentPos, customZoom, readingArticle, showBead, zoomModePref],
+  );
+  /** Suite de l'article : le reste d'un cadre plus haut que l'écran, puis le cadre suivant. */
+  const stepArticle = useCallback(
+    (dir: 1 | -1) => {
+      const el = scroller.current;
+      if (!readingArticle || !el) return;
+      const { article, step, before } = readingArticle;
+      const bead = article.beads[step]!;
+      const b = LRef.current.boxes[bead.page];
+      const [, y, , h] = beadBox(bead);
+      if (b) {
+        const k = PT_TO_CSS * zoom;
+        const left = dir === 1 ? b.top + (y + h) * k - (el.scrollTop + el.clientHeight - BEAD_MARGIN * 2) : el.scrollTop - (b.top + y * k - BEAD_MARGIN);
+        const room = dir === 1 ? el.scrollHeight - el.clientHeight - el.scrollTop : el.scrollTop;
+        if (left > 12 && room > 2) {
+          el.scrollTop += dir * Math.min(left, el.clientHeight - BEAD_MARGIN * 5);
+          return;
+        }
+      }
+      if (step + dir < 0) return;
+      if (step + dir >= article.beads.length) {
+        stopArticle();
+        toast({ tone: "info", message: t("Fin de l'article.") });
+        return;
+      }
+      showBead(article, step + dir, before, dir === -1);
+    },
+    [beadBox, readingArticle, showBead, stopArticle, toast, zoom],
+  );
+  // Document modifié ou réorganisé pendant la lecture : les cadres ont pu bouger.
+  useEffect(() => setReadingArticle(null), [info.id, info.generation, organizing]);
+  const articleKeys = useRef({ reading: false, step: stepArticle, stop: stopArticle });
+  articleKeys.current = { reading: !!readingArticle, step: stepArticle, stop: stopArticle };
+  const shownBeads = useMemo(() => {
+    const out = new Map<number, ShownBead[]>();
+    const list = articleDraft ? articleDraft.beads.map((b, n) => ({ ...b, n, reading: false })) : readingArticle ? [{ ...readingArticle.article.beads[readingArticle.step]!, n: readingArticle.step, reading: true }] : [];
+    for (const { page: p, ...b } of list) out.set(p, [...(out.get(p) ?? []), b]);
+    return out;
+  }, [articleDraft, readingArticle]);
   const [signatureFocus, setSignatureFocus] = useState<{ field: string; signal: number } | null>(null);
   const [signatureBannerClosed, setSignatureBannerClosed] = useState<string | null>(null);
   const signatureSummary = signaturesSummary(signatures.state, signatures.trusted);
@@ -2462,6 +2607,20 @@ export function DocumentView({
         c.closeFind();
         return;
       }
+      // Lecture d'un article : cadre suivant ou précédent, arrêt.
+      if (articleKeys.current.reading && !typing && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        const back = key === "PageUp" || ((key === "Enter" || key === " ") && e.shiftKey);
+        if (key === "Escape") {
+          e.preventDefault();
+          articleKeys.current.stop();
+          return;
+        }
+        if (inDoc && (back || key === "PageDown" || key === "Enter" || key === " ")) {
+          e.preventDefault();
+          articleKeys.current.step(back ? -1 : 1);
+          return;
+        }
+      }
       // Alt+← / Alt+→ : vue précédente / suivante.
       if (e.altKey && !e.shiftKey && !typing && (key === "ArrowLeft" || key === "ArrowRight")) {
         e.preventDefault();
@@ -2627,7 +2786,7 @@ export function DocumentView({
     annots.forEach((list, p) => m.set(p, list.some((a) => a.replyTo) ? list.filter((a) => !a.replyTo) : list));
     return m;
   }, [annots]);
-  const styleTool = tool === "select" || tool === "eraser" ? null : tool;
+  const styleTool = tool === "select" || tool === "article" || tool === "eraser" ? null : tool;
   const sig = sigs[sigKind];
   const notice = !search.searching && search.flat.length === 0 && search.pagesWithText === 0 ? t("Aucun texte dans ce document (numérisé ?)") : null;
 
@@ -2858,6 +3017,13 @@ export function DocumentView({
             aria-pressed={tool === "link"}
             onPress={() => onToolChange(tool === "link" ? "select" : "link")}
             isDisabled={!canEditContent}
+          />
+          <IconButton
+            label={t("Articles (fils de lecture)")}
+            icon={<Newspaper size={18} />}
+            variant={panel === "articles" ? "secondary" : "ghost"}
+            aria-pressed={panel === "articles"}
+            onPress={() => setPanel(panel === "articles" ? null : "articles")}
           />
           <IconButton
             label={
@@ -3524,12 +3690,15 @@ export function DocumentView({
                       annots={pageAnnots.get(i) ?? null}
                       selectedId={selected?.page === i ? selected.id : null}
                       editing={editing?.page === i ? editing : null}
-                      tool={!immersive && (tool === "pagetext" || tool === "edittext" || tool === "redact" || tool === "link" || tool === "image" || tool === "form" ? canEditContent : canAnnotate) ? tool : "select"}
+                      tool={!immersive && (tool === "pagetext" || tool === "edittext" || tool === "redact" || tool === "article" || tool === "link" || tool === "image" || tool === "form" ? canEditContent : canAnnotate) ? tool : "select"}
                       images={pageImages.get(i) ?? null}
                       selectedImage={imgSel?.page === i ? imgSel.index : null}
                       onSelectImage={selectImage}
                       onPlaceImage={placeImage}
                       formEditor={tool === "form" ? formEd : undefined}
+                      beads={shownBeads.get(i)}
+                      onCreateBead={(pg, r) => setArticleDraft((d) => d && { ...d, beads: [...d.beads, { page: pg, rect: r }] })}
+                      onRemoveBead={(n) => setArticleDraft((d) => d && { ...d, beads: d.beads.filter((_, j) => j !== n) })}
                       onCreateLink={(pg, r) => {
                         setLinkError(null);
                         setLinkDraft({ page: pg, rect: r });
@@ -3626,7 +3795,8 @@ export function DocumentView({
                 })}
             </div>
           </div>
-          {immersive && (
+          {readingArticle && <ArticleBar article={readingArticle.article} step={readingArticle.step} onStep={stepArticle} onStop={stopArticle} />}
+          {immersive && !readingArticle && (
             <div
               data-immersive-bar
               className={clsx(
@@ -3667,6 +3837,17 @@ export function DocumentView({
               />
             ) : panel === "attachments" ? (
               <AttachmentsPanel engine={engine} docId={info.id} joined={joinedFiles} reading={annots.size < info.pageCount} onOpenJoined={(a) => void openAttachment(a)} onSaveJoined={(a) => void saveAttachment(a, a.file ?? "")} onGoTo={selectAnnot} onOpenPdf={(a) => void openAttachment(a.index)} onSave={(a) => void saveAttachment(a.index, a.name)} onClose={() => setPanel(null)} />
+            ) : panel === "articles" ? (
+              <ArticlesPanel
+                state={articles}
+                canEdit={canEditContent}
+                draft={articleDraft}
+                drawing={tool === "article"}
+                onDraft={openDraft}
+                onDraw={() => onToolChange("article")}
+                onRead={readArticle}
+                onClose={() => setPanel(null)}
+              />
             ) : panel === "layers" ? (
               <LayersPanel layers={layers} onClose={() => setPanel(null)} />
             ) : panel === "signatures" ? (
@@ -3741,6 +3922,9 @@ export function DocumentView({
           )}
           {(!!layers.data?.rows.length || panel === "layers") && (
             <ToolButton label={t("Calques")} icon={<LayersIcon size={18} />} isSelected={panel === "layers"} onChange={(on) => setPanel(on ? "layers" : null)} />
+          )}
+          {(!!layers.data?.articles || panel === "articles") && (
+            <ToolButton label={t("Articles")} icon={<Newspaper size={18} />} isSelected={panel === "articles"} onChange={(on) => setPanel(on ? "articles" : null)} />
           )}
           {(info.signatureCount > 0 || panel === "signatures") && (
             <ToolButton label={t("Signatures ({count})", { count: info.signatureCount })} icon={<ShieldCheck size={18} />} isSelected={panel === "signatures"} onChange={(on) => setPanel(on ? "signatures" : null)} />

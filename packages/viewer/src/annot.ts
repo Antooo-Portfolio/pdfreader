@@ -4,7 +4,7 @@ import { locale, msg, t } from "@pdfreader/ui";
  *  détection du commentaire sous le pointeur). */
 import type { Annot, AnnotKind, MarkupKind, Reaction, ReviewStatus, Rgb, ShapeKind, StampPreset } from "./engine";
 
-export type Tool = "select" | MarkupKind | "note" | "file" | "ink" | "eraser" | "text" | "textbox" | "callout" | "check" | "sign" | "certsign" | "shape" | "stamp" | "pagetext" | "edittext" | "redact" | "link" | "image" | "form";
+export type Tool = "select" | MarkupKind | "note" | "file" | "ink" | "eraser" | "text" | "textbox" | "callout" | "check" | "sign" | "certsign" | "shape" | "stamp" | "pagetext" | "edittext" | "redact" | "article" | "link" | "image" | "form";
 export const MARKUP_TOOLS: MarkupKind[] = ["highlight", "underline", "strikeout"];
 export const isMarkupTool = (t: Tool): t is MarkupKind => (MARKUP_TOOLS as string[]).includes(t);
 

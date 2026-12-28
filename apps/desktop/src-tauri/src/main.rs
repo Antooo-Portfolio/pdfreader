@@ -685,6 +685,12 @@ async fn doc_edit_link(doc: u32, op: pdfreader_engine::links::LinkOp, engine: St
     engine.ask(Request::EditLink { doc, op }).await
 }
 
+/// Articles (fils de lecture) : liste, ou remplacement.
+#[tauri::command]
+async fn doc_articles(doc: u32, list: Option<Vec<pdfreader_engine::articles::Article>>, engine: State<'_, Engine>) -> Result<Value, String> {
+    engine.ask(Request::Articles { doc, list }).await
+}
+
 /// Propriétés du document (titre, auteur…) ou numéros des pages.
 #[tauri::command]
 async fn doc_edit_document(doc: u32, op: protocol::DocOp, engine: State<'_, Engine>) -> Result<Value, String> {
@@ -1517,6 +1523,7 @@ fn main() {
             doc_layers,
             doc_redact,
             doc_edit_link,
+            doc_articles,
             doc_edit_document,
             doc_page_images,
             doc_form_edit,

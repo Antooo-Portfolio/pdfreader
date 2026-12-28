@@ -3,6 +3,7 @@ import { clsx } from "clsx";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Tool, ToolStyle } from "./annot";
 import { AnnotLayer, NoteEditor } from "./AnnotTools";
+import type { ShownBead } from "./AnnotTools";
 import { FormLayer, TextDraft } from "./FillTools";
 import { type FormEditor, FormFieldsLayer } from "./FormEditor";
 import { PageImagesLayer } from "./PageImagesLayer";
@@ -78,6 +79,10 @@ interface Props {
   redactArea?: boolean;
   onCreateRedact?: (page: number, rect: PdfRect) => void;
   onRemoveRedact?: (page: number, index: number) => void;
+  /** Articles : cadres de la page, ajout et retrait. */
+  beads?: ShownBead[];
+  onCreateBead?: (page: number, rect: Box) => void;
+  onRemoveBead?: (n: number) => void;
   /** Outil Liens : création (rectangle) et choix d'un lien existant. */
   onCreateLink?: (page: number, rect: Box) => void;
   onPickLink?: (page: number, link: PageLink) => void;
@@ -276,6 +281,9 @@ export const PageView = memo(function PageView(p: Props) {
           redactArea={p.redactArea}
           onCreateRedact={(r) => p.onCreateRedact?.(index, r)}
           onRemoveRedact={(i) => p.onRemoveRedact?.(index, i)}
+          beads={p.beads}
+          onCreateBead={(r) => p.onCreateBead?.(index, r)}
+          onRemoveBead={p.onRemoveBead}
           links={links}
           onCreateLink={(r) => p.onCreateLink?.(index, r)}
           onPickLink={(l) => p.onPickLink?.(index, l)}

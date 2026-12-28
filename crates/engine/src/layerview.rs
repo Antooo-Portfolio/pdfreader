@@ -62,25 +62,29 @@ pub fn read(plain: &[u8]) -> Result<Option<Layers>> {
     if doc.is_encrypted() {
         bail!("encrypted");
     }
-    let Some(oc) = properties(&doc) else { return Ok(None) };
-    let ids = groups(&doc, &oc);
+    Ok(layers(&doc))
+}
+
+pub(crate) fn layers(doc: &Document) -> Option<Layers> {
+    let oc = properties(doc)?;
+    let ids = groups(doc, &oc);
     if ids.is_empty() {
-        return Ok(None);
+        return None;
     }
-    let config = config_of(&doc, &oc);
-    let off = hidden_groups(&doc);
-    let locked: HashSet<ObjectId> = list(&doc, config.get(b"Locked").ok()).iter().filter_map(|o| o.as_reference().ok()).collect();
-    let names: Vec<String> = ids.iter().map(|id| text(&doc, doc.get_dictionary(*id).ok().and_then(|g| g.get(b"Name").ok()))).collect();
+    let config = config_of(doc, &oc);
+    let off = hidden_groups(doc);
+    let locked: HashSet<ObjectId> = list(doc, config.get(b"Locked").ok()).iter().filter_map(|o| o.as_reference().ok()).collect();
+    let names: Vec<String> = ids.iter().map(|id| text(doc, doc.get_dictionary(*id).ok().and_then(|g| g.get(b"Name").ok()))).collect();
     let row = |i: usize, level: usize| Row {
         index: Some(i),
         name: names[i].clone(),
         level,
         initial: !off.contains(&ids[i]),
-        locked: locked.contains(&ids[i]) || !doc.get_dictionary(ids[i]).is_ok_and(|g| viewable(&doc, g)),
+        locked: locked.contains(&ids[i]) || !doc.get_dictionary(ids[i]).is_ok_and(|g| viewable(doc, g)),
     };
     let mut rows = Vec::new();
     let mut seen = HashSet::new();
-    order(&doc, &list(&doc, config.get(b"Order").ok()), 0, &mut |item, level| {
+    order(doc, &list(doc, config.get(b"Order").ok()), 0, &mut |item, level| {
         if rows.len() >= ROWS_MAX {
             return;
         }
@@ -95,13 +99,13 @@ pub fn read(plain: &[u8]) -> Result<Option<Layers>> {
     });
     // Calques que le document ne range nulle part : à la suite.
     rows.extend((0..ids.len()).filter(|i| !seen.contains(i)).map(|i| row(i, 0)));
-    let radio = list(&doc, config.get(b"RBGroups").ok())
+    let radio = list(doc, config.get(b"RBGroups").ok())
         .iter()
-        .map(|g| list(&doc, Some(g)).iter().filter_map(|o| ids.iter().position(|x| o.as_reference().is_ok_and(|r| r == *x))).collect::<Vec<_>>())
+        .map(|g| list(doc, Some(g)).iter().filter_map(|o| ids.iter().position(|x| o.as_reference().is_ok_and(|r| r == *x))).collect::<Vec<_>>())
         .filter(|g| g.len() > 1)
         .collect();
-    let hidden_notes = !off.is_empty() && !notes(&doc, &off).is_empty();
-    Ok(Some(Layers { rows, names, radio, hidden_notes }))
+    let hidden_notes = !off.is_empty() && !notes(doc, &off).is_empty();
+    Some(Layers { rows, names, radio, hidden_notes })
 }
 
 /// Parcourt /Order : un calque, puis le tableau de ce qu'il contient ; un tableau qui commence par un

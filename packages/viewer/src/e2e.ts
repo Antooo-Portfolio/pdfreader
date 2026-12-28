@@ -97,6 +97,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2links = await runPhase2Links(engine, actions, path);
     steps.phase2pageimages = await runPhase2PageImages(engine, actions, path);
     steps.phase2forms = await runPhase2Forms(engine, actions, path);
+    steps.phase2articles = await runPhase2Articles(engine, actions, path);
     steps.phase2detect = await runPhase2Detect(engine, actions, path);
     steps.phase2compare = await runPhase2Compare(actions, path);
     steps.phase2sign = await runPhase2Sign(engine, actions, path);
@@ -146,6 +147,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2links as { ok: boolean }).ok &&
       (steps.phase2pageimages as { ok: boolean }).ok &&
       (steps.phase2forms as { ok: boolean }).ok &&
+      (steps.phase2articles as { ok: boolean }).ok &&
       (steps.phase2detect as { ok: boolean }).ok &&
       (steps.phase2compare as { ok: boolean }).ok &&
       (steps.phase2sign as { ok: boolean }).ok &&
@@ -2458,6 +2460,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.reading = await runPhase2Reading(engine, actions, path, await engine.e2ePause());
       r.ok = (r.reading as { ok: boolean }).ok;
+    } else if (stage === "articles") {
+      // Seulement les articles.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.articles = await runPhase2Articles(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.articles as { ok: boolean }).ok;
     } else if (stage === "champs") {
       // Seulement les champs de formulaire.
       const path = first?.path;
@@ -3933,6 +3941,154 @@ async function runPhase2Forms(engine: EngineClient, actions: AppActions, path: s
   }
   r.checks = checks;
   r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 11;
+  return r;
+}
+
+/** Phase 2, « Articles » : tracer des cadres sur deux pages, lire de cadre en cadre au clavier, retrouver la vue,
+ *  renommer, supprimer et annuler, relire le fichier enregistré. */
+async function runPhase2Articles(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const dir = dirOf(path);
+  let step = "début";
+  try {
+    const visible = <E extends HTMLElement>(css: string) => Array.from(document.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]"));
+    const button = (label: string) =>
+      waitFor(() => visible<HTMLButtonElement>("button").find((b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === label && !b.disabled), 6000).catch(() => {
+        throw new Error(`bouton « ${label} » introuvable`);
+      });
+    const work = dir + "articles.pdf";
+    await engine.combine([dir + "01-texte-10p.pdf"], work, { size: { kind: "a4" }, margin: 0 });
+    const doc = await actions.openPath(work);
+    if (!doc) throw new Error("copie introuvable");
+    await waitFor(() => (actions.activeId() === doc.id ? actions.doc() : null));
+    const pageAt = (i: number) => waitFor(() => visible(`[data-page-index="${i}"]`).find((el) => el.querySelector("img")), 8000);
+    await pageAt(0);
+    const scroller = visible('[role="document"]')[0]!;
+
+    step = "panneau vide";
+    (await button("Articles (fils de lecture)")).click();
+    (await button("Nouvel article")).click();
+    const count = () => Number(visible("[data-article-count]")[0]?.dataset.articleCount ?? -1);
+    await waitFor(() => (count() === 0 ? true : null), 4000);
+
+    step = "tracer";
+    const drag = async (page: number, x0: number, y0: number, x1: number, y1: number) => {
+      const layer = await waitFor(() => visible(`[data-page-index="${page}"] [data-draw-layer]`)[0], 5000);
+      const lr = layer.getBoundingClientRect();
+      const fire = (type: string, x: number, y: number) => layer.dispatchEvent(new PointerEvent(type, { clientX: lr.left + lr.width * x, clientY: lr.top + lr.height * y, pointerId: 14, button: 0, bubbles: true, cancelable: true }));
+      fire("pointerdown", x0, y0);
+      await sleep(30);
+      fire("pointermove", x1, y1);
+      await sleep(30);
+      fire("pointerup", x1, y1);
+      await sleep(60);
+    };
+    await drag(0, 0.1, 0.1, 0.45, 0.8);
+    await drag(0, 0.55, 0.1, 0.9, 0.3);
+    await drag(0, 0.2, 0.85, 0.4, 0.9);
+    const three = count();
+    // Un clic sur un cadre le retire.
+    await drag(0, 0.3, 0.87, 0.3, 0.87);
+    const two = count();
+    actions.doc()?.jumpTo(2);
+    await sleep(200);
+    await drag(1, 0.1, 0.1, 0.9, 0.25);
+    r.drawn = { three, two, end: count(), shown: visible("[data-bead]").length };
+    checks.drawn = three === 3 && two === 2 && count() === 3;
+    await sleep(pauseMs);
+    const title = await waitFor(() => visible<HTMLInputElement>('[data-article-draft] input[type="text"]')[0], 3000);
+    setNativeValue(title, "Grande enquête");
+    await sleep(60);
+    (await button("Terminer")).click();
+    const row = (name: string) => waitFor(() => visible(`[data-article="${name}"]`)[0], 8000);
+    await row("Grande enquête");
+    let list = (await engine.articles(doc.id, null)).articles;
+    r.created = list;
+    checks.created = list.length === 1 && list[0]!.beads.map((b) => b.page).join() === "0,0,1" && Math.abs(list[0]!.beads[0]!.rect[0] - 59.5) < 2 && Math.abs(list[0]!.beads[1]!.rect[1] - 84) < 2;
+
+    step = "lire";
+    actions.doc()?.jumpTo(4);
+    await sleep(200);
+    const zoom = () => visible('[data-page-index]')[0]!.getBoundingClientRect().width;
+    const before = { width: zoom(), top: scroller.scrollTop };
+    (await row("Grande enquête")).querySelector("button")!.click();
+    const at = () => visible("[data-article-bar] [role='status']")[0]?.textContent ?? "";
+    await waitFor(() => (at().startsWith("Cadre 1") ? true : null), 4000);
+    await sleep(300);
+    const seen: string[] = [];
+    const inView = () => {
+      const b = visible("[data-bead]")[0]?.getBoundingClientRect();
+      const s = scroller.getBoundingClientRect();
+      return !!b && b.left >= s.left - 1 && b.right <= s.right + 1 && b.top < s.bottom && b.bottom > s.top;
+    };
+    const widened = zoom() > before.width * 1.2;
+    await sleep(pauseMs);
+    let framed = true;
+    for (let i = 0; i < 20 && at(); i++) {
+      if (seen[seen.length - 1] !== at()) seen.push(at());
+      framed &&= inView();
+      (document.activeElement ?? scroller).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await sleep(250);
+    }
+    await sleep(300);
+    r.read = { seen, widened, framed, before, after: { width: zoom(), top: scroller.scrollTop } };
+    checks.read = seen.join() === "Cadre 1 sur 3,Cadre 2 sur 3,Cadre 3 sur 3" && widened && framed;
+    checks.restored = Math.abs(zoom() - before.width) < 1 && Math.abs(scroller.scrollTop - before.top) < 3;
+
+    step = "revenir et arrêter";
+    const press = async (key: string, shiftKey = false) => {
+      (document.activeElement ?? scroller).dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true }));
+      await sleep(250);
+    };
+    (await row("Grande enquête")).querySelector("button")!.click();
+    await waitFor(() => (at().startsWith("Cadre 1") ? true : null), 4000);
+    await sleep(200);
+    for (let i = 0; i < 12 && !at().startsWith("Cadre 2"); i++) await press("Enter");
+    const onSecond = at();
+    await press("Enter", true);
+    const back = at();
+    await press("Escape");
+    r.back = { onSecond, back, end: at() };
+    checks.back = onSecond.startsWith("Cadre 2") && back.startsWith("Cadre 1") && at() === "";
+
+    step = "renommer";
+    (await button("Modifier « Grande enquête »")).click();
+    const field = await waitFor(() => visible<HTMLInputElement>('[data-article-draft] input[type="text"]')[0], 3000);
+    setNativeValue(field, "Enquête");
+    await sleep(60);
+    (await button("Terminer")).click();
+    await row("Enquête");
+    list = (await engine.articles(doc.id, null)).articles;
+    checks.renamed = list.length === 1 && list[0]!.title === "Enquête" && list[0]!.beads.length === 3;
+
+    step = "supprimer et annuler";
+    (await button("Supprimer « Enquête »")).click();
+    await waitFor(() => (visible("[data-article]").length === 0 ? true : null), 8000);
+    const none = (await engine.articles(doc.id, null)).articles.length;
+    const undo = await waitFor(() => Array.from(document.querySelectorAll<HTMLButtonElement>('[aria-label="Notifications"] button')).find((b) => b.textContent?.trim() === "Annuler" && /Article supprimé/.test(b.parentElement?.textContent ?? "")), 4000);
+    undo.click();
+    const undone = await row("Enquête").then(() => true).catch(() => false);
+    checks.deleted = none === 0 && undone;
+
+    step = "enregistrer, relire";
+    const saved = await actions.save(doc.id);
+    await actions.closeDoc(doc.id);
+    await sleep(200);
+    const again = await actions.openPath(work);
+    if (!again) throw new Error("relecture impossible");
+    list = (await engine.articles(again.id, null)).articles;
+    const count2 = (await engine.layers(again.id, { kind: "list" })).articles;
+    r.reload = { saved, list, count2 };
+    checks.reload = saved && list.length === 1 && list[0]!.title === "Enquête" && list[0]!.beads.length === 3 && count2 === 1;
+    actions.doc()?.openPanel(null);
+    await actions.closeDoc(again.id);
+  } catch (err) {
+    r.error = `${step} : ${String(err)}`;
+    r.notices = document.querySelector('[aria-label="Notifications"]')?.textContent?.slice(-300) ?? "";
+  }
+  r.checks = checks;
+  r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length >= 8;
   return r;
 }
 

@@ -156,6 +156,8 @@ pub enum Request {
     Redact { doc: u32, areas: Vec<RedactArea>, fill: [u8; 3] },
     /// Ajouter, modifier ou supprimer un lien (annulable avec les pages).
     EditLink { doc: u32, op: eng::links::LinkOp },
+    /// Articles (fils de lecture) : liste, ou remplacement par `list` (annulable avec les pages).
+    Articles { doc: u32, list: Option<Vec<eng::articles::Article>> },
     /// Images du contenu d'une page : liste (`op` absent), ajout, placement, remplacement, suppression
     /// (annulables avec les pages).
     PageImages { doc: u32, page: i32, op: Option<eng::pageimages::ImageOp> },
@@ -252,6 +254,7 @@ impl Request {
             | Layers { doc, .. }
             | Redact { doc, .. }
             | EditLink { doc, .. }
+            | Articles { doc, .. }
             | PageImages { doc, .. }
             | FormEdit { doc, .. }
             | FormDetect { doc, .. }
@@ -285,6 +288,7 @@ impl Request {
                 | TextLayer { .. }
                 | Reading { .. }
                 | Layers { .. }
+                | Articles { list: None, .. }
                 | CountHighlights { .. }
                 | Print { .. }
                 | Snapshot { .. }
@@ -335,6 +339,7 @@ impl Request {
             | Scan { .. }
             | Redact { .. }
             | EditLink { .. }
+            | Articles { list: Some(_), .. }
             | EditDocument { .. }
             | PageImages { .. }
             | FormEdit { .. }
@@ -357,7 +362,7 @@ impl Request {
             | NumberFile { .. }
             | Create { .. } => 600,
             // Lus sans que l'utilisateur le demande : un fichier qui bloque ne doit pas tout retenir.
-            Layers { .. } | Audit { .. } => 60,
+            Layers { .. } | Articles { .. } | Audit { .. } => 60,
             _ => 30,
         };
         std::time::Duration::from_secs(secs)
