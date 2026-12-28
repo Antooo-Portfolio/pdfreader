@@ -18,6 +18,8 @@ use crate::protocol::Created;
 
 /// Temps laissé à la page pour se charger, images comprises ; passé ce délai, elle est prise telle quelle si elle s'affiche.
 const LOAD: Duration = Duration::from_secs(60);
+/// Sans aucune réponse du site au bout de ce temps, la page est demandée une seconde fois.
+const SILENCE: Duration = Duration::from_secs(12);
 /// Au-delà, le processus est arrêté.
 const LIMIT: Duration = Duration::from_secs(150);
 
@@ -165,7 +167,7 @@ mod browser {
     use windows::Win32::UI::WindowsAndMessaging::*;
     use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, w};
 
-    use super::{Job, LOAD, is_web};
+    use super::{Job, LOAD, SILENCE, is_web};
 
     /// Fait défiler la page (les images n'arrivent souvent qu'à leur tour), attend images et polices ; dit où elle en est.
     const SETTLE: &str = r#"(() => {
@@ -267,9 +269,19 @@ mod browser {
         said
     }
 
+    /// Rien n'a encore remplacé la page vide du départ.
+    fn empty(view: &ICoreWebView2) -> bool {
+        run(view, "location.href", Instant::now() + std::time::Duration::from_secs(2)).map_or(true, |url| url.trim_matches('"') == "about:blank")
+    }
+
     fn shoot(env: &ICoreWebView2Environment10, view: &ICoreWebView2, job: &Job, until: Instant) -> Result<()> {
         let mut token = 0;
         let (tx, rx) = mpsc::channel::<std::result::Result<(), String>>();
+        let url = HSTRING::from(job.page.url.as_str());
+        // Le site a répondu, quoi qu'il dise.
+        let heard = Rc::new(Cell::new(false));
+        // Demande en cours : la fin d'une demande abandonnée ne compte pas.
+        let current = Rc::new(Cell::new(0u64));
         unsafe {
             let s = view.Settings().map_err(failed)?;
             s.SetAreDefaultScriptDialogsEnabled(false).map_err(failed)?;
@@ -279,9 +291,12 @@ mod browser {
 
             // Adresse de la page elle-même, redirections suivies.
             let main = Rc::new(RefCell::new(String::new()));
-            let at = main.clone();
+            let (at, now) = (main.clone(), current.clone());
             let starting = NavigationStartingEventHandler::create(Box::new(move |_, args| {
                 if let Some(a) = args {
+                    let mut id = 0;
+                    a.NavigationId(&mut id)?;
+                    now.set(id);
                     let url = text(|p| a.Uri(p));
                     if !is_web(&url) {
                         a.SetCancel(true)?;
@@ -299,19 +314,31 @@ mod browser {
             let asked = PermissionRequestedEventHandler::create(Box::new(|_, args| args.map_or(Ok(()), |a| a.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY))));
             view.add_PermissionRequested(&asked, &mut token).map_err(failed)?;
 
-            let download = DownloadStartingEventHandler::create(Box::new(|_, args| args.map_or(Ok(()), |a| a.SetCancel(true))));
+            // Un fichier à télécharger n'est pas une page. Le navigateur l'annonce ici ou par la réponse du site (plus bas), dans un
+            // ordre qui change d'une fois à l'autre ; la page, elle, finit seulement « interrompue ».
+            let (at, file) = (main.clone(), tx.clone());
+            let download = DownloadStartingEventHandler::create(Box::new(move |_, args| {
+                let Some(a) = args else { return Ok(()) };
+                a.SetCancel(true)?;
+                let what = a.DownloadOperation()?;
+                let own = bare(&text(|p| what.Uri(p))) == *at.borrow();
+                if own {
+                    let _ = file.send(Err("web_file".into()));
+                }
+                Ok(())
+            }));
             view.cast::<ICoreWebView2_4>().map_err(failed)?.add_DownloadStarting(&download, &mut token).map_err(failed)?;
 
-            // Le site a répondu, et par quoi : un fichier à télécharger n'est pas une page. Le navigateur, lui, dirait seulement
-            // que le chargement a été interrompu.
+            // Le site a répondu, et par quoi.
             let answered = Rc::new(Cell::new(false));
-            let (seen, file) = (answered.clone(), tx.clone());
+            let (seen, any, file) = (answered.clone(), heard.clone(), tx.clone());
             let replied = WebResourceResponseReceivedEventHandler::create(Box::new(move |_, args| {
                 let Some(a) = args else { return Ok(()) };
                 let request = a.Request()?;
                 if bare(&text(|p| request.Uri(p))) != *main.borrow() {
                     return Ok(());
                 }
+                any.set(true);
                 let reply = a.Response()?;
                 let mut status = 0;
                 reply.StatusCode(&mut status)?;
@@ -326,8 +353,14 @@ mod browser {
             }));
             view.cast::<ICoreWebView2_2>().map_err(failed)?.add_WebResourceResponseReceived(&replied, &mut token).map_err(failed)?;
 
+            let now = current.clone();
             let loaded = NavigationCompletedEventHandler::create(Box::new(move |_, args| {
                 let Some(a) = args else { return Ok(()) };
+                let mut id = 0;
+                a.NavigationId(&mut id)?;
+                if id != now.get() {
+                    return Ok(());
+                }
                 let mut good = BOOL(0);
                 a.IsSuccess(&mut good)?;
                 let mut status = 0;
@@ -346,17 +379,37 @@ mod browser {
                     Ok(())
                 } else if answered.get() && why == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED {
                     Err("web_file".into())
+                } else if why == COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN {
+                    Err("web_silent".into())
                 } else {
                     Err("web_unreachable".into())
                 });
                 Ok(())
             }));
             view.add_NavigationCompleted(&loaded, &mut token).map_err(failed)?;
-            view.Navigate(&HSTRING::from(job.page.url.as_str())).map_err(|_| anyhow!("web_address"))?;
+            view.Navigate(&url).map_err(|_| anyhow!("web_address"))?;
         }
 
         // Une page qui n'en finit pas de charger est prise dans l'état où elle est.
-        if let Some(Err(m)) = pump(&rx, until - LOAD / 4) {
+        let mut first = pump(&rx, Instant::now() + SILENCE);
+        // Il arrive, rarement, que le navigateur reste muet au démarrage sans avoir rien demandé au site.
+        if matches!(&first, Some(Err(m)) if m == "web_silent") || (first.is_none() && !heard.get() && empty(view)) {
+            current.set(0);
+            unsafe { view.Stop().and_then(|()| view.Navigate(&url)) }.map_err(failed)?;
+            first = None;
+        }
+        let answer = first.or_else(|| pump(&rx, until - LOAD / 4));
+        if answer.is_none() && empty(view) {
+            bail!("web_unreachable");
+        }
+        if let Some(Err(mut m)) = answer {
+            if m == "web_silent" {
+                m = "web_unreachable".into();
+            }
+            // L'interruption arrive parfois avant l'annonce du téléchargement : un instant pour la recevoir.
+            if m == "web_unreachable" && let Some(Err(better)) = pump(&rx, Instant::now() + std::time::Duration::from_secs(2)) {
+                m = better;
+            }
             bail!(m);
         }
         loop {
