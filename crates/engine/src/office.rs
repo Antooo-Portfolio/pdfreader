@@ -210,7 +210,7 @@ pub fn convert(source: &Path, target: &Path, base: &Path, how: How, stop: &Atomi
         }
     };
     let bytes = std::fs::read(&pdf).map_err(|_| anyhow!("office_export"))?;
-    let pages = lopdf::Document::load_mem(&bytes).map(|d| d.get_pages().len()).unwrap_or(0);
+    let pages = crate::pages::count(&bytes);
     if pages == 0 {
         bail!("office_export");
     }

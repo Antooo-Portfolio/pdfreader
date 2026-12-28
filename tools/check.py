@@ -213,7 +213,7 @@ def main():
     a.add_argument("--exe", default=os.path.join(ROOT, "target", "release", "PDFReader.exe"))
     a.add_argument("--runs", type=int, default=3)
     a.add_argument("--serial", action="store_true")
-    a.add_argument("--stage", default="", help="une seule étape du scénario, à répéter (« annotations », « filigrane », « lecture », « paragraphe », « champs », « articles », « certificat », « word », « excel », « powerpoint », « rogner », « numeros », « impression », « tampons », « creer », « dossier », « scan », « calques », « certifier », « numeriser », « defilement », « office », « orthographe », « optimiser », « joindre », « bates », « reactions »)")
+    a.add_argument("--stage", default="", help="une seule étape du scénario, à répéter (« annotations », « filigrane », « lecture », « paragraphe », « champs », « articles », « certificat », « word », « excel », « powerpoint », « rogner », « numeros », « impression », « tampons », « creer », « dossier », « scan », « calques », « certifier », « numeriser », « defilement », « office », « web », « orthographe », « optimiser », « joindre », « bates », « reactions »)")
     a = a.parse_args()
     if a.tests is not None:
         programs = test_programs()

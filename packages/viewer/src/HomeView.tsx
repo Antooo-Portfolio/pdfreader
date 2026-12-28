@@ -1,11 +1,12 @@
 import { t, Button, Checkbox, Dialog, GridList, GridListItem, IconButton, isModalOpen, Kbd, EmptyState, Menu, MenuItem, MenuTrigger, Select, ToolButton, ToolGroup, SearchField, Spinner, locale, useToast } from "@pdfreader/ui";
 import { clsx } from "clsx";
-import { ArrowDown, ArrowUp, ChevronDown, ClipboardPaste, Columns2, Combine, Ellipsis, File, FileImage, FilePlus2, FileSpreadsheet, FileText, FolderOpen, FolderSearch, Image as ImageIcon, LayoutGrid, List, ListOrdered, ScanLine, Star, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, ClipboardPaste, Columns2, Combine, Ellipsis, File, FileImage, FilePlus2, FileSpreadsheet, FileText, FolderOpen, FolderSearch, Globe, Image as ImageIcon, LayoutGrid, List, ListOrdered, ScanLine, Star, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Tab, TabList, Tabs } from "react-aria-components";
 import { BatesDialog } from "./BatesDialog";
 import { BlankPdfDialog, ClipboardPdfDialog } from "./CreatePdfDialog";
 import { ScannerDialog } from "./ScannerDialog";
+import { WebPageDialog } from "./WebPageDialog";
 import { type ClipboardContent, type EngineClient, type ImagePageOptions, isImagePath, isOfficePath, type RecentFile } from "./engine";
 
 function when(ms: number): string {
@@ -37,7 +38,7 @@ export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick, onC
   const [query, setQuery] = useState("");
   const [combining, setCombining] = useState<{ files: string[]; images: boolean } | null>(null);
   const [numbering, setNumbering] = useState<string[] | null>(null);
-  const [creating, setCreating] = useState<"blank" | "scan" | ClipboardContent | null>(null);
+  const [creating, setCreating] = useState<"blank" | "scan" | "web" | ClipboardContent | null>(null);
   const toast = useToast();
 
   const fromImages = async () => {
@@ -151,6 +152,9 @@ export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick, onC
                 >
                   {t("Depuis Word, Excel ou PowerPoint…")}
                 </MenuItem>
+                <MenuItem icon={<Globe size={16} />} onAction={() => setCreating("web")}>
+                  {t("Depuis une page web…")}
+                </MenuItem>
                 <MenuItem icon={<ScanLine size={16} />} onAction={() => setCreating("scan")}>
                   {t("Depuis un scanner…")}
                 </MenuItem>
@@ -192,6 +196,7 @@ export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick, onC
         </header>
         {creating === "blank" && <BlankPdfDialog engine={engine} onDone={(path) => (setCreating(null), path && onOpenPath(path))} />}
         {creating === "scan" && <ScannerDialog engine={engine} onDone={(path) => (setCreating(null), path && onOpenPath(path))} />}
+        {creating === "web" && <WebPageDialog engine={engine} onDone={(path) => (setCreating(null), path && onOpenPath(path))} />}
         {creating && typeof creating !== "string" && (
           <ClipboardPdfDialog
             engine={engine}

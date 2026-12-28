@@ -766,6 +766,11 @@ export interface EngineClient {
   /** Le convertit avec le logiciel installé. Erreurs : « office_… », « cancelled ». */
   createFromOffice(source: string, path: string, how: OfficeHow): Promise<CreatedPdf>;
   cancelOffice(): Promise<void>;
+  /** Charge une page web à part et la met en PDF. Erreurs : « web_… », « cancelled ». */
+  createFromWeb(page: WebPage, path: string): Promise<CreatedPdf>;
+  cancelWeb(): Promise<void>;
+  /** Tests seulement : adresse d'un petit site servi par l'application. */
+  e2eSite(): Promise<string>;
   /** Langues que le correcteur de Windows sait vérifier (« fr-FR »…). */
   spellLanguages(): Promise<string[]>;
   /** Fautes de plusieurs textes, dans l'ordre. */
@@ -913,6 +918,16 @@ export interface ClipboardContent {
   text: string | null;
   /** `preview` : image réduite, en adresse « data: ». L'original reste côté application. */
   image: { width: number; height: number; preview: string } | null;
+}
+/** Page web à mettre en PDF ; papier en points. */
+export interface WebPage {
+  url: string;
+  width: number;
+  height: number;
+  /** Couleurs et images de fond. */
+  backgrounds: boolean;
+  /** Titre, adresse et date sur chaque page. */
+  header: boolean;
 }
 export interface CreatedPdf {
   pages: number;

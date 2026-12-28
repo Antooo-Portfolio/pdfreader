@@ -10,6 +10,11 @@ use pdfium_render::prelude::*;
 
 use crate::outline::OutlineItem;
 
+/// Nombre de pages d'un fichier (0 : illisible).
+pub fn count(bytes: &[u8]) -> usize {
+    lopdf::Document::load_mem(bytes).map_or(0, |d| d.get_pages().len())
+}
+
 /// Index valides, triés, sans doublon.
 pub(crate) fn checked(doc: &PdfDocument, pages: &[i32]) -> Result<Vec<i32>> {
     let n = doc.pages().len();

@@ -113,6 +113,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2create = await runPhase2Create(engine, actions, path);
     steps.phase2autoscroll = await runPhase2AutoScroll(engine, actions, path);
     steps.phase2office = await runPhase2Office(engine, actions, path);
+    steps.phase2web = await runPhase2Web(engine, actions, path);
     steps.phase2spelling = await runPhase2Spelling(engine, actions, path);
     steps.phase2joined = await runPhase2Joined(engine, actions, path);
     steps.phase2bates = await runPhase2Bates(engine, actions, path);
@@ -168,6 +169,7 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
       (steps.phase2create as { ok: boolean }).ok &&
       (steps.phase2autoscroll as { ok: boolean }).ok &&
       (steps.phase2office as { ok: boolean }).ok &&
+      (steps.phase2web as { ok: boolean }).ok &&
       (steps.phase2spelling as { ok: boolean }).ok &&
       (steps.phase2joined as { ok: boolean }).ok &&
       (steps.phase2bates as { ok: boolean }).ok &&
@@ -2565,6 +2567,12 @@ export async function runStage(stage: string, engine: EngineClient, actions: App
       if (!first || !path) throw new Error("aucun fichier passé en argument");
       r.autoscroll = await runPhase2AutoScroll(engine, actions, path, await engine.e2ePause());
       r.ok = (r.autoscroll as { ok: boolean }).ok;
+    } else if (stage === "web") {
+      // Seulement la création depuis une page web.
+      const path = first?.path;
+      if (!first || !path) throw new Error("aucun fichier passé en argument");
+      r.web = await runPhase2Web(engine, actions, path, await engine.e2ePause());
+      r.ok = (r.web as { ok: boolean }).ok;
     } else if (stage === "office") {
       // Seulement la création depuis Word, Excel ou PowerPoint.
       const path = first?.path;
@@ -5418,6 +5426,8 @@ async function runPhase2Optimise(engine: EngineClient, actions: AppActions, path
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(dpi, "100");
     dpi.dispatchEvent(new Event("input", { bubbles: true }));
     await sleep(50);
+    // Validé par Entrée : une fenêtre en arrière-plan ne reçoit pas toujours la sortie du champ.
+    dpi.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     dpi.blur();
     check("niveaux de gris")!.click();
     await waitFor(() => check("niveaux de gris")?.checked, 3000);
@@ -5602,6 +5612,106 @@ async function runPhase2Spelling(engine: EngineClient, actions: AppActions, path
   }
   r.checks = checks;
   r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 13;
+  return r;
+}
+
+/** Créer un PDF depuis une page web, servie par l'application elle-même (webpage::fake) : rien ne part sur Internet. */
+async function runPhase2Web(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
+  const r: Record<string, unknown> = {};
+  const checks: Record<string, boolean> = {};
+  const target = dirOf(path) + "depuis-web.pdf";
+  const visible = <E extends HTMLElement>(css: string, root: ParentNode = document) => Array.from(root.querySelectorAll<E>(css)).filter((e) => !e.closest("[hidden]") && !e.closest(".hidden"));
+  const dialog = () => visible('[role="dialog"]').find((d) => d.querySelector("[data-create-pdf]")) ?? null;
+  const button = (label: string, root: ParentNode | null) => (root ? visible<HTMLButtonElement>("button", root).find((b) => b.textContent?.trim() === label && !b.disabled && b.getAttribute("aria-disabled") !== "true") : undefined);
+  const click = async (label: string, root: () => ParentNode | null = dialog) => (await waitFor(() => button(label, root()), 8000)).click();
+  // Le navigateur lancé pour chaque page est lent à démarrer quand trois passages tournent ensemble.
+  const took: number[] = [];
+  const says = async (part: string) => {
+    const t = performance.now();
+    const ok = await waitFor(() => dialog()?.textContent?.includes(part), 45000).then(() => true, () => false);
+    took.push(Math.round(performance.now() - t));
+    return ok;
+  };
+  const type = async (text: string) => {
+    setNativeValue(await waitFor(() => dialog()?.querySelector<HTMLInputElement>("input:not([type='checkbox'])"), 4000), text);
+    await sleep(60);
+  };
+  const { pickSavePath } = engine;
+  const offered: string[] = [];
+  let step = "accueil";
+  try {
+    for (let id = actions.activeId(); id; id = actions.activeId()) {
+      await actions.closeDoc(id);
+      await sleep(200);
+    }
+    engine.pickSavePath = async (suggested) => (offered.push(suggested), target);
+    const site = await engine.e2eSite();
+    await click("Créer un PDF", () => document);
+    (await waitFor(() => visible('[role="menuitem"]').find((m) => m.textContent?.startsWith("Depuis une page web…")), 4000)).click();
+    await waitFor(dialog, 4000);
+
+    step = "adresses refusées";
+    checks.address = true;
+    for (const bad of ["", "bonjour", "file:///C:/Windows/win.ini", "javascript:alert(1)", "deux mots.fr"]) {
+      await type(bad);
+      checks.address &&= !button("Créer le PDF…", dialog());
+    }
+    await type("www.exemple.fr/article");
+    checks.address &&= !!button("Créer le PDF…", dialog());
+
+    step = "page perdue";
+    await type(site + "/perdu");
+    await click("Créer le PDF…");
+    checks.missing = await says("n'existe pas (erreur 404)");
+    await sleep(pauseMs);
+    step = "fichier";
+    await type(site + "/fichier");
+    await click("Créer le PDF…");
+    checks.file = await says("un fichier à télécharger");
+    step = "déjà un PDF";
+    await type(site + "/deja.pdf");
+    await click("Créer le PDF…");
+    checks.isPdf = await says("est déjà un PDF");
+    step = "personne ne répond";
+    await type("http://127.0.0.1:9/");
+    await click("Créer le PDF…");
+    checks.unreachable = await says("n'a pas pu être chargée");
+    r.took = took;
+
+    step = "arrêt";
+    await type(site + "/lent");
+    await click("Créer le PDF…");
+    await sleep(600);
+    await click("Arrêter");
+    await waitFor(() => button("Créer le PDF…", dialog()), 12000);
+    checks.stop = !dialog()?.querySelector('[role="alert"]') && !actions.activeId();
+
+    step = "article";
+    const t0 = performance.now();
+    await type(site + "/redirige");
+    await click("Créer le PDF…");
+    const made = await waitFor(() => actions.openDocs().find((d) => d.id === actions.activeId() && d.path.endsWith("depuis-web.pdf")), 40000);
+    r.ms = Math.round(performance.now() - t0);
+    const text = (await Promise.all(made.pages.map((_, i) => engine.textLayer(made.id, i)))).flat(2).map((w) => w.t).join(" ").replace(/\s+/g, " ");
+    r.text = text.slice(0, 400);
+    const links = (await Promise.all(made.pages.map((_, i) => engine.links(made.id, i)))).flat();
+    r.links = links;
+    checks.pages = made.pages.length >= 2 && Math.abs(made.pages[0]![0] - (navigator.language === "en-US" ? 612 : 595)) < 2;
+    checks.name = offered.at(-1) === "127.0.0.1.pdf";
+    checks.link = JSON.stringify(links).includes("https://exemple.fr/suite");
+    // L'image qui n'arrive qu'en faisant défiler est là ; la page n'a lu aucun fichier et ne voit pas l'application.
+    checks.image = text.includes("Image tardive reçue");
+    checks.apart = text.includes("Rien lu") && text.includes("Rien vu");
+    await sleep(pauseMs * 2);
+    await actions.closeDoc(made.id);
+    await sleep(200);
+  } catch (e) {
+    r.error = `${step} : ${String(e)}`;
+  } finally {
+    engine.pickSavePath = pickSavePath;
+  }
+  r.checks = checks;
+  r.ok = !r.error && Object.values(checks).every(Boolean) && Object.keys(checks).length === 11;
   return r;
 }
 

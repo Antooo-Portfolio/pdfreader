@@ -19,14 +19,14 @@ export const MAX_TEXT = 1_000_000;
 /** Écritures de droite à gauche, ou dont les lettres changent de forme : pas encore mises en forme. */
 const COMPLEX = /[\u0590-\u08ff\u0900-\u0dff\ufb1d-\ufdff\ufe70-\ufefc]/;
 
-function usePageFormat() {
+export function usePageFormat() {
   const [format, setFormat] = useState<Format>(() => (american() ? "letter" : "a4"));
   const [landscape, setLandscape] = useState(false);
   const [w, h] = FORMATS.find((f) => f.id === format)?.size ?? FORMATS[0].size;
   return { format, setFormat, landscape, setLandscape, width: landscape ? h : w, height: landscape ? w : h };
 }
 
-function PageFormat({ page: p, isDisabled }: { page: ReturnType<typeof usePageFormat>; isDisabled: boolean }) {
+export function PageFormat({ page: p, isDisabled }: { page: ReturnType<typeof usePageFormat>; isDisabled: boolean }) {
   return (
     <>
       <Select label={t("Format des pages")} options={FORMATS.map((f) => ({ id: f.id, label: t(f.label) }))} selectedKey={p.format} onSelectionChange={(k) => setFormatFrom(k, p.setFormat)} isDisabled={isDisabled} className="w-60" />
@@ -67,8 +67,9 @@ function officeFailure(code: string, detail: string) {
   return detail && !/0x[0-9a-f]{8}/i.test(detail) ? `${why} ${t("Il répond : « {detail} »", { detail })}` : why;
 }
 
-/** Demande où enregistrer, crée le fichier, dit ce qui s'est passé ; `onDone` reçoit son chemin. */
-export function useCreate(engine: EngineClient, onDone: (path: string | null) => void) {
+/** Demande où enregistrer, crée le fichier, dit ce qui s'est passé ; `onDone` reçoit son chemin.
+ *  `explain` : explication propre à une source, ou `null`. */
+export function useCreate(engine: EngineClient, onDone: (path: string | null) => void, explain?: (error: string) => string | null) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -87,6 +88,8 @@ export function useCreate(engine: EngineClient, onDone: (path: string | null) =>
       const m = String(e);
       setBusy(false);
       if (m.includes("cancelled")) return;
+      const known = explain?.(m);
+      if (known) return setError(known);
       const [, code, detail] = /(office_\w+)(?: : (.*))?/s.exec(m) ?? [];
       if (code) return setError(officeFailure(code, detail ?? ""));
       setError(

@@ -104,7 +104,12 @@ export function AboutDialog({ engine, onUpdateFound, onClose }: { engine: Engine
               <li>{t("Aucune statistique d'utilisation, aucune publicité, aucun compte.")}</li>
               <li>
                 {t(
-                  "La seule connexion possible est la recherche de mises à jour, seulement si vous l'avez acceptée ou si vous la demandez. Elle ne transmet que la version de PDFReader et le type de système, avec l'adresse IP que voit tout serveur.",
+                  "La recherche de mises à jour n'a lieu que si vous l'avez acceptée ou si vous la demandez. Elle ne transmet que la version de PDFReader et le type de système, avec l'adresse IP que voit tout serveur.",
+                )}
+              </li>
+              <li>
+                {t(
+                  "Deux autres connexions, seulement quand vous les demandez : horodater une signature (le service choisi reçoit une empreinte, jamais le document) et créer un PDF depuis une page web (la page est chargée depuis son site).",
                 )}
               </li>
               <li>{t("Les liens d'un document ne s'ouvrent qu'après votre confirmation.")}</li>

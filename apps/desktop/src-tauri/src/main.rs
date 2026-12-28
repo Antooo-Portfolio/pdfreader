@@ -7,6 +7,7 @@ mod folder;
 mod host;
 mod protocol;
 mod office;
+mod webpage;
 mod scan;
 mod spelling;
 
@@ -1436,6 +1437,11 @@ fn main() {
         host::main(PathBuf::from(args.get(2).cloned().unwrap_or_default()));
         return;
     }
+    // Page web mise en PDF : voir `webpage.rs`.
+    if args.get(1).map(String::as_str) == Some("--web-page") {
+        webpage::main();
+        return;
+    }
     let mut builder = tauri::Builder::default();
     // Tests de bout en bout : plusieurs passages en même temps, chacun avec ses données. En usage
     // normal, une seule fenêtre.
@@ -1472,6 +1478,7 @@ fn main() {
             app.manage(db);
             app.manage(scan::ScanDesk::new(dir.join("numerisation")));
             app.manage(office::OfficeDesk::new(dir.join("conversion")));
+            app.manage(webpage::WebDesk::new(dir.join("page-web")));
             app.manage(DataDir(dir));
             app.manage(PendingUpdate::default());
             app.manage(OfficeFiles::default());
@@ -1592,6 +1599,9 @@ fn main() {
             office::office_source,
             office::office_create,
             office::office_cancel,
+            webpage::web_create,
+            webpage::web_cancel,
+            webpage::e2e_site,
             spelling::spell_languages,
             spelling::spell_check,
             spelling::spell_suggest,

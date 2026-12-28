@@ -19,8 +19,9 @@
       <li>La liste des fichiers récents, l'état de vue de chaque document, vos préférences, votre signature et vos initiales, les copies de récupération : dans le dossier de données de l'application (<code>%APPDATA%\app.pdfreader.desktop</code>). La désinstallation vous propose de les supprimer.</li>
     </ul>
     <h2>Ce qui est envoyé</h2>
-    <p>Rien, sauf dans deux cas. La recherche de mises à jour, d'abord : seulement si vous l'avez acceptée au premier lancement ou si vous cliquez sur « Rechercher des mises à jour ». PDFReader demande alors à GitHub (hébergeur des versions) le fichier qui décrit la dernière version. Cette demande contient le numéro de version de PDFReader et le type de système ; comme toute connexion, elle laisse votre adresse IP à GitHub, qui la traite selon sa propre politique de confidentialité. Aucun identifiant, aucune statistique, aucun contenu de document n'est envoyé.</p>
-    <p>L'horodatage d'une signature numérique, ensuite : seulement si vous cochez cette case pour la signature en cours. PDFReader envoie alors au service que vous choisissez (DigiCert, FreeTSA ou une autre adresse) une empreinte de votre signature, sans le document ni votre nom. Ce service voit votre adresse IP.</p>
+    <p>Rien, sauf dans trois cas. La recherche de mises à jour, d'abord : seulement si vous l'avez acceptée au premier lancement ou si vous cliquez sur « Rechercher des mises à jour ». PDFReader demande alors à GitHub (hébergeur des versions) le fichier qui décrit la dernière version. Cette demande contient le numéro de version de PDFReader et le type de système ; comme toute connexion, elle laisse votre adresse IP à GitHub, qui la traite selon sa propre politique de confidentialité. Aucun identifiant, aucune statistique, aucun contenu de document n'est envoyé.</p>
+    <p>L'horodatage d'une signature numérique : seulement si vous cochez cette case pour la signature en cours. PDFReader envoie alors au service que vous choisissez (DigiCert, FreeTSA ou une autre adresse) une empreinte de votre signature, sans le document ni votre nom. Ce service voit votre adresse IP.</p>
+    <p>La création d'un PDF depuis une page web, enfin : PDFReader charge l'adresse que vous indiquez, dans une session vide effacée aussitôt après. Le site voit votre adresse IP, comme avec un navigateur, mais ni vos cookies ni vos comptes.</p>
     <h2>Liens dans les documents</h2>
     <p>Un lien vers un site web ne s'ouvre qu'après votre confirmation, dans votre navigateur.</p>
     <h2>Vos droits</h2>
@@ -37,8 +38,9 @@
         <li>The recent file list, each document's view state, your preferences, your signature and initials, recovery copies: in the application data folder (<code>%APPDATA%\app.pdfreader.desktop</code>). Uninstalling offers to delete them.</li>
       </ul>
       <h2>What is sent</h2>
-      <p>Nothing, except in two cases. First, the update check: only if you accepted it on first launch or click “Check for updates”. PDFReader then asks GitHub (which hosts the releases) for the file describing the latest version. This request contains the PDFReader version and the type of system; like any connection, it gives GitHub your IP address, which GitHub handles under its own privacy policy. No identifier, no statistics and no document content is sent.</p>
+      <p>Nothing, except in three cases. First, the update check: only if you accepted it on first launch or click “Check for updates”. PDFReader then asks GitHub (which hosts the releases) for the file describing the latest version. This request contains the PDFReader version and the type of system; like any connection, it gives GitHub your IP address, which GitHub handles under its own privacy policy. No identifier, no statistics and no document content is sent.</p>
       <p>Second, timestamping a digital signature: only if you tick that box for the signature you are making. PDFReader then sends the service you choose (DigiCert, FreeTSA or another address) a hash of your signature, without the document or your name. That service sees your IP address.</p>
+      <p>Third, creating a PDF from a web page: PDFReader loads the address you enter, in an empty session erased right afterwards. The site sees your IP address, as with a browser, but neither your cookies nor your accounts.</p>
       <h2>Links in documents</h2>
       <p>A link to a website only opens after you confirm, in your browser.</p>
       <h2>Your rights</h2>
