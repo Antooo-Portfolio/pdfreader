@@ -92,7 +92,7 @@ def build_tokens_css(t):
     # --- Windows « contraste élevé » (forced-colors) : couleurs système, rien d'autre
     fc = {
         "bg": "Canvas", "surface": "Canvas", "surface-raised": "Canvas",
-        "surface-hover": "Canvas", "surface-selected": "Highlight", "canvas": "Canvas",
+        "surface-hover": "Canvas", "surface-selected": "Canvas", "canvas": "Canvas",
         "border": "CanvasText", "border-strong": "CanvasText", "border-input": "ButtonBorder",
         "text": "CanvasText", "text-muted": "CanvasText", "accent": "Highlight",
         "accent-hover": "Highlight", "accent-text": "LinkText", "on-accent": "HighlightText",
@@ -102,7 +102,9 @@ def build_tokens_css(t):
         "search-hit": "Mark", "search-hit-current": "Highlight",
     }
     fc_vars = color_block(fc, "    ") + "\n" + shadow_block({k: "none" for k in t["shadow"]}, "    ")
-    out.append("@media (forced-colors: active) {\n  :root {\n%s\n    --page-outline: 1px solid CanvasText;\n  }\n}" % fc_vars)
+    # Sélecteurs aussi forts que ceux des thèmes : sans quoi le thème choisi, ou « contraste » (que Windows demande en même
+    # temps), l'emporterait.
+    out.append("@media (forced-colors: active) {\n  :root:not([data-theme]),\n  :root[data-theme] {\n%s\n    --page-outline: 1px solid CanvasText;\n  }\n}" % fc_vars)
 
     # --- tactile : cibles plus grandes
     coarse = "\n".join("    --%s: %s;" % (k, rem(size[k + "-coarse"]))

@@ -43,8 +43,62 @@ function boundsOf(n: ReadNode): Box | undefined {
   }, undefined);
 }
 
+/** Ce qui se trouve dans la page en plus de son texte : champ ou lien (`owns` : son élément, ailleurs dans le document) ou
+ *  commentaire (`text`). */
+export interface Extra {
+  rect: Box;
+  owns?: string;
+  text?: string;
+}
+
+/** Où annoncer chaque extra : dans la ligne ou le paragraphe qui le contient, sinon celui juste à sa gauche, sinon le plus
+ *  proche au-dessus. Sans rien de tel (`null`), en tête de page. */
+export function placeExtras(nodes: ReadNode[], extras: Extra[]): Map<ReadNode | null, Extra[]> {
+  const spots: { node: ReadNode; rect: Box }[] = [];
+  const walk = (list: ReadNode[]) =>
+    list.forEach((n) => {
+      // Le contenu d'une image n'est pas lu, seulement sa description.
+      if (n.role === "figure") return;
+      // Jamais directement dans un tableau ou une liste : dans une case, un point.
+      if (n.rect && n.role !== "table" && n.role !== "row" && n.role !== "list") spots.push({ node: n, rect: n.rect });
+      if (n.kids) walk(n.kids);
+    });
+  walk(nodes);
+  const out = new Map<ReadNode | null, Extra[]>();
+  const sorted = [...extras].sort((a, b) => a.rect[1] - b.rect[1] || a.rect[0] - b.rect[0]);
+  for (const e of sorted) {
+    const [x, y, w, h] = e.rect;
+    const [cx, cy] = [x + w / 2, y + h / 2];
+    let best: ReadNode | null = null;
+    let least = Infinity;
+    for (const { node, rect: [nx, ny, nw, nh] } of spots) {
+      const inside = cx >= nx && cx <= nx + nw && cy >= ny - 1 && cy <= ny + nh + 1;
+      const level = Math.min(ny + nh, y + h) - Math.max(ny, y) > Math.min(nh, h) * 0.4;
+      const above = ny + nh <= cy;
+      if (!inside && !(level && nx <= cx) && !above) continue;
+      const aside = Math.max(0, nx - cx, x - (nx + nw));
+      // Même ligne d'abord ; au-dessus, la distance verticale compte plus que le décalage.
+      const far = inside ? nw * nh * 1e-7 : level ? 1 + aside : 1e4 + (cy - ny - nh) * 10 + aside;
+      if (far < least) [best, least] = [node, far];
+    }
+    out.set(best, [...(out.get(best) ?? []), e]);
+  }
+  return out;
+}
+
+const Extras = ({ list }: { list?: Extra[] }) =>
+  list?.map((e, i) =>
+    e.owns ? (
+      <span key={`x${i}`} aria-owns={e.owns} />
+    ) : (
+      <span key={`x${i}`} role="note">
+        {e.text}
+      </span>
+    ),
+  );
+
 /** `placed` : un parent a déjà sa place dans la page, le texte y coule ; `from` : son coin. */
-function render(nodes: ReadNode[], k: number, placed: boolean, from: [number, number] = [0, 0]): ReactNode {
+function render(nodes: ReadNode[], k: number, placed: boolean, extras: Map<ReadNode | null, Extra[]>, from: [number, number] = [0, 0]): ReactNode {
   return nodes.map((n, i) => {
     const here = !placed && n.rect !== undefined;
     // Un tableau sans cadre à lui serait annoncé sans position.
@@ -65,20 +119,23 @@ function render(nodes: ReadNode[], k: number, placed: boolean, from: [number, nu
         }}
       >
         {n.text}
-        {n.kids && render(n.kids, k, placed || here, frame ? [frame[0], frame[1]] : from)}
+        {n.kids && render(n.kids, k, placed || here, extras, frame ? [frame[0], frame[1]] : from)}
+        <Extras list={extras.get(n)} />
       </div>
     );
   });
 }
 
 /** Ce que lit un lecteur d'écran : des phrases entières, dans l'ordre de lecture, avec titres,
- *  listes, tableaux et images décrites. Invisible, hors de la sélection et de la souris. La couche
+ *  listes, tableaux et images décrites, champs, liens et commentaires à leur place. Invisible, hors de la sélection et de la souris. La couche
  *  de mots (un cadre par mot, pour la sélection) lui est cachée : il la lirait mot à mot. */
-export const ReadingLayer = memo(function ReadingLayer({ lines, reading, k }: { lines: TextWord[][]; reading: Reading | null; k: number }) {
+export const ReadingLayer = memo(function ReadingLayer({ lines, reading, k, extras }: { lines: TextWord[][]; reading: Reading | null; k: number; extras: Extra[] }) {
   const nodes = useMemo(() => reading?.nodes ?? plainReading(lines), [reading, lines]);
+  const placed = useMemo(() => placeExtras(nodes, extras), [nodes, extras]);
   return (
     <div data-reading={reading ? "tags" : "lines"} lang={reading?.lang || undefined} className="pointer-events-none absolute inset-0 text-transparent select-none">
-      {render(nodes, k, false)}
+      <Extras list={placed.get(null)} />
+      {render(nodes, k, false, placed)}
     </div>
   );
 });

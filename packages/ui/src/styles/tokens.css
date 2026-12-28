@@ -107,7 +107,7 @@
   --layout-dialog-sm: 25rem;
   --layout-dialog-md: 35rem;
   --layout-dialog-lg: 50rem;
-  --layout-home-max: 72rem;
+  --layout-home-max: 70rem;
   --layout-page-gap: 1rem;
   --z-base: 0;
   --z-panel: 10;
@@ -265,12 +265,13 @@
 }
 
 @media (forced-colors: active) {
-  :root {
+  :root:not([data-theme]),
+  :root[data-theme] {
     --bg: Canvas;
     --surface: Canvas;
     --surface-raised: Canvas;
     --surface-hover: Canvas;
-    --surface-selected: Highlight;
+    --surface-selected: Canvas;
     --canvas: Canvas;
     --border: CanvasText;
     --border-strong: CanvasText;

@@ -422,7 +422,7 @@ function CommentItem({
                 title={x.names.join(", ")}
                 disabled={!canReply}
                 onClick={() => onReact(x.id)}
-                className={clsx("focus-ring inline-flex h-6 items-center gap-1 rounded-pill border px-2 text-xs tabular-nums", mine ? "border-accent bg-surface-selected" : "border-border bg-surface enabled:hover:bg-surface-hover")}
+                className={clsx("focus-ring inline-flex h-6 items-center gap-1 rounded-pill border px-2 text-xs tabular-nums", mine ? "border-accent bg-surface-selected forced-colors:border-2" : "border-border bg-surface enabled:hover:bg-surface-hover")}
               >
                 <span aria-hidden>{x.sign}</span>
                 {x.names.length}

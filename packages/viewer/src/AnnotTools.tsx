@@ -432,7 +432,7 @@ export function NoteEditor({
   return (
     <div
       role="dialog"
-      aria-label={`Note de ${annot.author || "auteur inconnu"}`}
+      aria-label={annot.author ? t("Note de {author}", { author: annot.author }) : t("Note")}
       className="absolute z-(--z-popover) flex w-64 flex-col gap-2 rounded-lg border border-border bg-surface-raised p-3 shadow-pop select-text"
       style={{ left: (x + w) * k + 6, top: y * k }}
       onPointerDown={(e) => e.stopPropagation()}

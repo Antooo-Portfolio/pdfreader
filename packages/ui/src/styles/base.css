@@ -68,10 +68,42 @@
 }
 
 @media (forced-colors: active) {
-  /* Les états sélectionnés restent visibles quand le système impose ses couleurs. */
-  [data-selected] {
+  /* Les états sélectionnés restent visibles quand le système impose ses couleurs. Tout ce que l'élément contient prend
+     les couleurs inverses. Sauf les cases, boutons radio et interrupteurs (label) : leur marque suffit. */
+  [data-selected]:not(label) {
     forced-color-adjust: none;
     background: Highlight;
     color: HighlightText;
+    --bg: Highlight;
+    --surface: Highlight;
+    --surface-raised: Highlight;
+    --surface-hover: Highlight;
+    --surface-selected: Highlight;
+    --border: HighlightText;
+    --border-strong: HighlightText;
+    --border-input: HighlightText;
+    --text: HighlightText;
+    --text-muted: HighlightText;
+    --accent: HighlightText;
+    --accent-hover: HighlightText;
+    --accent-text: HighlightText;
+    --on-accent: Highlight;
+    --focus: HighlightText;
+    --danger: HighlightText;
+    --danger-hover: HighlightText;
+    --on-danger: Highlight;
+    --success: HighlightText;
+    --warning: HighlightText;
+    --info-bg: Highlight;
+    --warning-bg: Highlight;
+    --danger-bg: Highlight;
+    --success-bg: Highlight;
+  }
+  /* Fonds pleins (bouton principal, pastille, message, bulle) : sans cela, le navigateur glisse un fond derrière le texte,
+     de la couleur même du texte. */
+  .bg-accent,
+  .bg-danger,
+  .bg-fg {
+    forced-color-adjust: none;
   }
 }

@@ -15,6 +15,7 @@ import { rotateBox, unrotatePoint } from "./layout";
  *  formulaires de PDFium, qui met à jour la valeur et l'apparence du champ dans le PDF. */
 export function FormLayer({
   fields,
+  idOf,
   k,
   canFill,
   highlight,
@@ -22,6 +23,8 @@ export function FormLayer({
   onSign,
 }: {
   fields: Field[];
+  /** Identifiant de l'élément, pour l'annoncer à sa place dans le texte. */
+  idOf: (index: number) => string;
   k: number;
   canFill: boolean;
   highlight: boolean;
@@ -31,7 +34,7 @@ export function FormLayer({
   return (
     <div className="absolute inset-0">
       {fields.map((f) => (
-        <FieldControl key={f.index} f={f} k={k} disabled={!canFill || f.readOnly} highlight={highlight} onSet={onSet} onSign={onSign} />
+        <FieldControl key={f.index} id={idOf(f.index)} f={f} k={k} disabled={!canFill || f.readOnly} highlight={highlight} onSet={onSet} onSign={onSign} />
       ))}
     </div>
   );
@@ -39,12 +42,12 @@ export function FormLayer({
 
 const fieldFont = "Helvetica, Arial, sans-serif";
 
-function FieldControl({ f, k, disabled, highlight, onSet, onSign }: { f: Field; k: number; disabled: boolean; highlight: boolean; onSet: (index: number, input: FieldInput) => void; onSign: (f: Field) => void }) {
+function FieldControl({ id, f, k, disabled, highlight, onSet, onSign }: { id: string; f: Field; k: number; disabled: boolean; highlight: boolean; onSet: (index: number, input: FieldInput) => void; onSign: (f: Field) => void }) {
   const [x, y, w, h] = f.rect;
   const box = { left: x * k, top: y * k, width: w * k, height: h * k };
   const [draft, setDraft] = useState(f.value);
   useEffect(() => setDraft(f.value), [f.value]);
-  const label = f.label || f.name || "Champ";
+  const label = f.label || f.name || t("Champ");
   // Fond opaque : il masque l'apparence du champ rendue dans la page, que le contrôle remplace.
   const fill = highlight ? "bg-[color-mix(in_srgb,var(--accent)_12%,var(--page))]" : "bg-page";
   const size = f.fontSize > 0 ? f.fontSize * k : Math.min(h * k * 0.62, 14 * k);
@@ -58,6 +61,7 @@ function FieldControl({ f, k, disabled, highlight, onSet, onSign }: { f: Field; 
       if (draft !== f.value) onSet(f.index, { kind: "text", value: draft });
     };
     const props = {
+      id,
       "aria-label": label,
       "aria-required": f.required || undefined,
       title: label,
@@ -84,6 +88,7 @@ function FieldControl({ f, k, disabled, highlight, onSet, onSign }: { f: Field; 
   if (f.kind === "checkbox" || f.kind === "radio") {
     return (
       <input
+        id={id}
         type={f.kind}
         name={f.kind === "radio" ? `champ-${f.page}-${f.name}` : undefined}
         aria-label={f.kind === "radio" && f.exportValue ? `${label} : ${f.exportValue}` : label}
@@ -103,6 +108,7 @@ function FieldControl({ f, k, disabled, highlight, onSet, onSign }: { f: Field; 
     const selected = f.options.findIndex((o) => o.selected);
     return (
       <select
+        id={id}
         aria-label={label}
         title={label}
         disabled={disabled}
@@ -125,7 +131,7 @@ function FieldControl({ f, k, disabled, highlight, onSet, onSign }: { f: Field; 
   }
 
   if (f.kind === "barcode") {
-    return <div role="img" aria-label={t("Code-barres « {name} » : {value}", { name: label, value: f.value || t("vide") })} className="pointer-events-none absolute" style={box} data-barcode-field />;
+    return <div id={id} role="img" aria-label={t("Code-barres « {name} » : {value}", { name: label, value: f.value || t("vide") })} className="pointer-events-none absolute" style={box} data-barcode-field />;
   }
 
   if (f.kind === "signature") {
@@ -134,6 +140,7 @@ function FieldControl({ f, k, disabled, highlight, onSet, onSign }: { f: Field; 
       return (
         <button
           type="button"
+          id={id}
           aria-label={t("Signature « {name} » : voir ce qu'elle vaut", { name: label })}
           title={t("Voir ce que vaut cette signature")}
           data-signed-field
@@ -148,8 +155,9 @@ function FieldControl({ f, k, disabled, highlight, onSet, onSign }: { f: Field; 
     return (
       <button
         type="button"
+        id={id}
         disabled={disabled}
-        aria-label={`Signer ici : ${label}`}
+        aria-label={t("Signer ici : {name}", { name: label })}
         title={t("Signer ici")}
         onClick={(e) => {
           e.stopPropagation();

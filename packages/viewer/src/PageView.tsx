@@ -1,14 +1,14 @@
 import { t } from "@pdfreader/ui";
 import { clsx } from "clsx";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Tool, ToolStyle } from "./annot";
-import { AnnotLayer, NoteEditor } from "./AnnotTools";
+import { AnnotLayer, kindLabel, NoteEditor } from "./AnnotTools";
 import type { ShownBead } from "./AnnotTools";
 import { FormLayer, TextDraft } from "./FillTools";
 import { type FormEditor, FormFieldsLayer } from "./FormEditor";
 import { PageImagesLayer } from "./PageImagesLayer";
 import { type Annot, type Box, type PdfRect, type ShapeKind, type Field, type FieldInput, type EngineClient, type LinkAction, type PageImage, type PageLink, PT_TO_CSS, type Reading, type Rotation, TILE, type TextBlock, type TextLayout, type TextLine, type TextWord, thumbScale } from "./engine";
-import { ReadingLayer } from "./ReadingLayer";
+import { type Extra, ReadingLayer } from "./ReadingLayer";
 import { type PageBox, rotateBox, rotationTransform } from "./layout";
 
 const measureCtx = typeof document !== "undefined" ? document.createElement("canvas").getContext("2d") : null;
@@ -112,7 +112,22 @@ export const PageView = memo(function PageView(p: Props) {
   const [links, setLinks] = useState<PageLink[] | null>(() => linkCache.get(cacheKey) ?? null);
   const [textError, setTextError] = useState(false);
   // Un champ masqué par un rognage recouvrirait la page voisine, et Tab s'y arrêterait.
+  // Champs, liens et commentaires annoncés à leur place dans le texte par un lecteur d'écran.
+  const uid = useId();
+  const fieldId = (i: number) => `${uid}f${i}`;
+  const linkId = (i: number) => `${uid}l${i}`;
   const shownFields = useMemo(() => (p.fields ?? []).filter(({ rect: [x, y, w, h] }) => x < pw && y < ph && x + w > 0 && y + h > 0), [p.fields, pw, ph]);
+  const formShown = p.tool !== "form";
+  const extras = useMemo<Extra[]>(
+    () => [
+      ...(formShown ? shownFields.filter((f) => f.kind !== "button").map((f) => ({ rect: f.rect, owns: `${uid}f${f.index}` })) : []),
+      ...(links ?? []).map((l, i) => ({ rect: [l.x, l.y, l.w, l.h] as Box, owns: `${uid}l${i}` })),
+      ...(p.annots ?? [])
+        .filter((a) => !a.replyTo && a.contents.trim())
+        .map((a) => ({ rect: a.rect, text: a.author ? t("{kind} de {author} : {text}", { kind: kindLabel(a), author: a.author, text: a.contents }) : t("{kind} : {text}", { kind: kindLabel(a), text: a.contents }) })),
+    ],
+    [formShown, shownFields, links, p.annots, uid],
+  );
 
   useEffect(() => {
     setLines(textCache.get(textKey) ?? null);
@@ -247,12 +262,13 @@ export const PageView = memo(function PageView(p: Props) {
         {tileLayer(shownVersion, false)}
         {shownVersion !== version && tileLayer(version, true)}
         {p.hits && <Hits hits={p.hits} current={p.currentHit} k={k} />}
-        {active && lines && reading !== undefined && <ReadingLayer lines={lines} reading={reading} k={k} />}
+        {active && lines && reading !== undefined && <ReadingLayer lines={lines} reading={reading} k={k} extras={extras} />}
         {active && lines && <TextLayer lines={lines} k={k} />}
-        {active && links && links.length > 0 && <Links links={links} k={k} onLink={p.onLink} />}
+        {active && links && links.length > 0 && <Links links={links} lines={lines} k={k} idOf={linkId} onLink={p.onLink} />}
         {active && p.tool !== "form" && shownFields.length > 0 && (
           <FormLayer
             fields={shownFields}
+            idOf={fieldId}
             k={k}
             canFill={p.canFill}
             highlight={p.highlightFields}
@@ -379,20 +395,27 @@ function Hits({ hits, current, k }: { hits: Box[][]; current: number; k: number 
   );
 }
 
+/** Texte de la page sous un lien. */
+function textUnder(l: PageLink, lines: TextWord[][] | null): string {
+  const under = (w: TextWord) => w.x + w.w / 2 >= l.x && w.x + w.w / 2 <= l.x + l.w && w.y + w.h / 2 >= l.y && w.y + w.h / 2 <= l.y + l.h;
+  return (lines ?? []).map((line) => line.filter(under).map((w) => w.t).join("").trim()).filter(Boolean).join(" ").slice(0, 200);
+}
+
 function linkLabel(a: LinkAction): string {
   if (a.kind === "goto") return t("Lien vers la page {page}", { page: a.page + 1 });
   if (a.kind === "uri") return a.uri.toLowerCase().startsWith("mailto:") ? t("Lien e-mail : {address}", { address: a.uri.slice(7) }) : t("Lien vers {address}", { address: a.uri });
   return t("Lien");
 }
 
-function Links({ links, k, onLink }: { links: PageLink[]; k: number; onLink: (a: LinkAction) => void }) {
+function Links({ links, lines, k, idOf, onLink }: { links: PageLink[]; lines: TextWord[][] | null; k: number; idOf: (i: number) => string; onLink: (a: LinkAction) => void }) {
   return (
     <div className="absolute inset-0">
       {links.map((l, i) => (
         <a
           key={i}
           href="#"
-          aria-label={linkLabel(l.action)}
+          id={idOf(i)}
+          aria-label={[textUnder(l, lines), linkLabel(l.action)].filter(Boolean).join(" — ")}
           title={l.action.kind === "uri" ? l.action.uri : linkLabel(l.action)}
           onClick={(e) => {
             e.preventDefault();

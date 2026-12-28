@@ -368,7 +368,7 @@ export function CompareView({ engine, comparison, isActive }: { engine: EngineCl
             {list.length > 0 && (
               <GridList aria-label={t("Différences")} onAction={(key) => choose(Number(key))} className="flex flex-col gap-px">
                 {list.slice(0, limit).map((c, i) => (
-                  <GridListItem key={i} id={i} textValue={summary(c)} className={clsx("px-2 py-1.5", i === index && "bg-surface-selected")}>
+                  <GridListItem key={i} id={i} textValue={summary(c)} className={clsx("px-2 py-1.5", i === index && "bg-surface-selected forced-colors:outline-2 forced-colors:-outline-offset-2 forced-colors:outline-[Highlight]")}>
                     <ChangeRow c={c} i={i} current={i === index} />
                   </GridListItem>
                 ))}

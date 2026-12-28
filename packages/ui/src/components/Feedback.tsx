@@ -69,7 +69,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const nextId = useRef(1);
   const push = useCallback((t: Omit<ToastItem, "id">) => {
-    setItems((list) => [...list, { ...t, id: nextId.current++ }]);
+    // Quatre à la fois au plus : au-delà, la pile couvrirait la page.
+    setItems((list) => [...list, { ...t, id: nextId.current++ }].slice(-4));
   }, []);
   const remove = useCallback((id: number) => setItems((list) => list.filter((i) => i.id !== id)), []);
   return (

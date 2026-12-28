@@ -20,12 +20,16 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 CORPUS = os.path.join(ROOT, "corpus", "generated")
-WORK = os.path.join(ROOT, "target", "e2e")
+# Les scénarios écrivent beaucoup (profils du navigateur, copies) : dans le dossier temporaire, sur le disque du système,
+# souvent bien plus rapide que celui du projet. Les rapports sont recopiés dans REPORTS.
+WORK = os.path.join(tempfile.gettempdir(), "pdfreader-e2e")
+REPORTS = os.path.join(ROOT, "target", "e2e")
 START = time.time()
 # Tests qui comparent des durées à quelques millisecondes : lancés seuls, la machine libre.
 ALONE = {"engine_host_round_trip_crash_and_garbage"}
@@ -129,9 +133,13 @@ def tests(programs, alone, word=""):
     return bool(results) and not bad
 
 
+# Couleurs imposées par le navigateur, comme en contraste élevé de Windows, pour cette application seulement.
+CONTRAST = {}
+
+
 def scenario(n, exe, stage=""):
     """Un passage du scénario, dans son dossier, avec ses données et son profil WebView2."""
-    d = os.path.join(WORK, f"passage-{n}")
+    d = os.path.join(WORK, f"{'contraste' if CONTRAST else 'passage'}-{n}")
     # Juste après un autre passage, WebView2 peut tenir encore quelques fichiers.
     for _ in range(40):
         shutil.rmtree(d, ignore_errors=True)
@@ -164,7 +172,7 @@ def scenario(n, exe, stage=""):
     with open(os.path.join(d, "13-internet.pdf") + ":Zone.Identifier", "w") as f:
         f.write("[ZoneTransfer]\nZoneId=3\n")
     report = os.path.join(d, "report.json")
-    env = {**os.environ, "PDFREADER_E2E": report, "PDFREADER_E2E_WATCHDOG_MS": "3000", "WEBVIEW2_USER_DATA_FOLDER": os.path.join(d, "webview"), "PDFREADER_E2E_STAGE": stage}
+    env = {**os.environ, "PDFREADER_E2E": report, "PDFREADER_E2E_WATCHDOG_MS": "3000", "WEBVIEW2_USER_DATA_FOLDER": os.path.join(d, "webview"), "PDFREADER_E2E_STAGE": stage, **CONTRAST}
     t = time.time()
     p = subprocess.Popen([exe, os.path.join(d, "01-texte-10p.pdf")], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -174,6 +182,9 @@ def scenario(n, exe, stage=""):
         return n, 0, ["pas de réponse après 400 s"], time.time() - t
     if not os.path.exists(report):
         return n, 0, [f"pas de rapport (code {p.returncode})"], time.time() - t
+    kept = os.path.join(REPORTS, os.path.basename(d))
+    os.makedirs(kept, exist_ok=True)
+    shutil.copy(report, kept)
     r = json.load(open(report, encoding="utf-8"))
     parts = {k: v for k, v in r.items() if isinstance(v, dict) and "ok" in v}
     bad = [f"{k} : {json.dumps(v, ensure_ascii=False)[:1500]}" for k, v in parts.items() if not v["ok"]]
@@ -213,8 +224,11 @@ def main():
     a.add_argument("--exe", default=os.path.join(ROOT, "target", "release", "PDFReader.exe"))
     a.add_argument("--runs", type=int, default=3)
     a.add_argument("--serial", action="store_true")
+    a.add_argument("--contraste", action="store_true", help="scénario en contraste élevé (couleurs imposées à la page seulement, sans toucher aux réglages de Windows)")
     a.add_argument("--stage", default="", help="une seule étape du scénario, à répéter (« annotations », « filigrane », « lecture », « paragraphe », « champs », « articles », « certificat », « word », « excel », « powerpoint », « rogner », « numeros », « impression », « tampons », « creer », « dossier », « scan », « calques », « certifier », « numeriser », « defilement », « office », « web », « orthographe », « optimiser », « joindre », « bates », « reactions »)")
     a = a.parse_args()
+    if a.contraste:
+        CONTRAST["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--force-high-contrast"
     if a.tests is not None:
         programs = test_programs()
         done = [tests(programs, False, a.tests), tests(programs, True, a.tests)]

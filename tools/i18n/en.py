@@ -1776,6 +1776,10 @@ EN = {
     "Une page est déjà en cours de conversion.": "A page is already being converted.",
     "Deux autres connexions, seulement quand vous les demandez : horodater une signature (le service choisi reçoit une empreinte, jamais le document) et créer un PDF depuis une page web (la page est chargée depuis son site).": "Two other connections, only when you ask for them: timestamping a signature (the chosen service receives a hash, never the document) and creating a PDF from a web page (the page is loaded from its site).",
     "La recherche de mises à jour n'a lieu que si vous l'avez acceptée ou si vous la demandez. Elle ne transmet que la version de PDFReader et le type de système, avec l'adresse IP que voit tout serveur.": "The update check only takes place if you accepted it or ask for it. It only sends the PDFReader version and the type of system, along with the IP address that any server sees.",
+    "Note de {author}": "Note by {author}",
+    "Signer ici : {name}": "Sign here: {name}",
+    "{kind} : {text}": "{kind}: {text}",
+    "{kind} de {author} : {text}": "{kind} by {author}: {text}",
 }
 
 

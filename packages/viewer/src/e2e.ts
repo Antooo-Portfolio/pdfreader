@@ -1,3 +1,4 @@
+import { watchAccessibility } from "./a11yAudit";
 import type { AppActions } from "./App";
 import { type Annot, type DocInfo, type EngineClient, type EngineRestart, isOpenError, type PageOp, type OfficeReport, type SpaceAudit } from "./engine";
 import { parseRange, subset } from "./prefs";
@@ -22,6 +23,7 @@ async function waitFor<T>(fn: () => T | null | undefined, timeout = 10000): Prom
  *  PDFREADER_E2E). Mêmes fonctions que les boutons : seul le geste de souris est simulé. */
 export async function runE2E(engine: EngineClient, actions: AppActions, first: DocInfo | null, path: string | null) {
   const steps: Record<string, unknown> = { focus: watchFocus() };
+  const accessibility = watchAccessibility();
   const t0 = performance.now();
   try {
     if (!first || !path) throw new Error("aucun fichier passé en argument");
@@ -121,8 +123,12 @@ export async function runE2E(engine: EngineClient, actions: AppActions, first: D
     steps.phase2optimise = await runPhase2Optimise(engine, actions, path);
     steps.phase2scanner = await runPhase2Scanner(engine, actions, path);
     steps.phase2folder = await runPhase2Folder(engine, actions, path);
+    // Relevé fait pendant tout le scénario.
+    const read = accessibility();
+    steps.accessibility = { ...read, ok: read.screens > 100 && read.issues.length === 0 };
     steps.ok =
       m1 &&
+      (steps.accessibility as { ok: boolean }).ok &&
       (steps.m2 as { ok: boolean }).ok &&
       (annot.report.ok as boolean) &&
       (steps.fill as { ok: boolean }).ok &&
@@ -3469,6 +3475,24 @@ async function runPhase2Reading(engine: EngineClient, actions: AppActions, path:
     if (pauseMs) await sleep(pauseMs);
     await actions.closeDoc(doc.id);
 
+    step = "champs à leur place";
+    const form = await actions.openPath(dir + "08-formulaire-acroform.pdf");
+    if (!form) throw new Error("formulaire introuvable");
+    await waitFor(() => (actions.activeId() === form.id ? actions.doc() : null));
+    const formLines = await waitFor(() => layer("lines"), 8000);
+    const inputs = await waitFor(() => {
+      const f = Array.from(formLines.closest("[data-page-index]")!.querySelectorAll<HTMLElement>("input, select, textarea"));
+      return f.length ? f : null;
+    }, 5000);
+    // Chaque champ est rattaché une fois, et une seule, à une ligne du texte.
+    r.fields = inputs.map((f) => {
+      const at = Array.from(formLines.querySelectorAll(`[aria-owns="${CSS.escape(f.id)}"]`));
+      return `${f.getAttribute("aria-label")} → ${at.length === 1 ? (at[0]!.closest('[role="paragraph"]')?.textContent ?? "tête de page") : `${at.length} fois`}`;
+    });
+    if (pauseMs) await sleep(pauseMs * 4);
+    checks.fields = (r.fields as string[]).some((x) => /^Nom → Nom/.test(x)) && !(r.fields as string[]).some((x) => x.endsWith("fois"));
+    await actions.closeDoc(form.id);
+
     step = "document sans balises";
     const copy = dir + "lecture.pdf";
     await engine.combine([dir + "01-texte-10p.pdf"], copy, { size: { kind: "a4" }, margin: 0 });
@@ -3500,12 +3524,16 @@ async function runPhase2Reading(engine: EngineClient, actions: AppActions, path:
     r.selection = { wanted, got, pages: Array.from(rects.keys()), tallest, rawTallest };
     checks.selection = got === wanted && rects.size === 2 && tallest < 40;
     sel.removeAllRanges();
+    step = "commentaire à sa place";
+    // Un commentaire est annoncé là où il est posé.
+    await actions.doc()!.createNote(0, 60, 60, "Remarque lue à sa place");
+    checks.comment = await waitFor(() => layer("lines")?.querySelector('[role="note"]')?.textContent?.includes("Remarque lue à sa place"), 4000).catch(() => false) === true;
     await actions.closeDoc(plain.id);
   } catch (err) {
     r.error = `${step} : ${String(err)}`;
   }
   r.checks = checks;
-  r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length === 5;
+  r.ok = Object.values(checks).every(Boolean) && Object.keys(checks).length === 7;
   return r;
 }
 
