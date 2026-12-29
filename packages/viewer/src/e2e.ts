@@ -19,7 +19,7 @@ async function waitFor<T>(fn: () => T | null | undefined, timeout = 10000): Prom
   }
 }
 
-/** Scénario de bout en bout de la tranche M1, piloté dans la vraie WebView (variable
+/** Scénario de bout en bout piloté dans la vraie WebView (variable
  *  PDFREADER_E2E). Mêmes fonctions que les boutons : seul le geste de souris est simulé. */
 export async function runE2E(engine: EngineClient, actions: AppActions, first: DocInfo | null, path: string | null) {
   const steps: Record<string, unknown> = { focus: watchFocus() };
@@ -211,7 +211,7 @@ function selectWord(page: HTMLElement, re: RegExp): boolean {
   return true;
 }
 
-/** M2, lot « lecture » : signets, recherche (moteur et interface), rotation, mot de passe et droits. */
+/** Lot « lecture » : signets, recherche (moteur et interface), rotation, mot de passe et droits. */
 async function runM2(engine: EngineClient, actions: AppActions, doc: DocInfo, path: string) {
   const r: Record<string, unknown> = {};
   const checks: boolean[] = [];
@@ -288,7 +288,7 @@ async function runM2(engine: EngineClient, actions: AppActions, doc: DocInfo, pa
   return r;
 }
 
-/** M2, lot « annotations » : nom d'auteur, souligné, note, dessin, changement de couleur, gomme,
+/** Lot « annotations » : nom d'auteur, souligné, note, dessin, changement de couleur, gomme,
  *  panneau Commentaires, puis enregistrement et relecture. */
 async function runAnnotations(actions: AppActions, doc: DocInfo, path: string, pauseMs = 0): Promise<{ report: Record<string, unknown>; doc: DocInfo | null }> {
   const r: Record<string, unknown> = {};
@@ -439,7 +439,7 @@ async function until<T>(f: () => Promise<T | null | undefined | false>, ms = 600
   return null;
 }
 
-/** M2, lot « formulaires et signature » : champs AcroForm remplis par les vrais contrôles de la
+/** Lot « formulaires et signature » : champs AcroForm remplis par les vrais contrôles de la
  *  page, texte libre, coche, signature mémorisée puis posée ; enregistrement et relecture. */
 async function runFill(actions: AppActions, formPath: string, pauseMs = 0) {
   const r: Record<string, unknown> = {};
@@ -536,7 +536,7 @@ async function runFill(actions: AppActions, formPath: string, pauseMs = 0) {
 
 const dirOf = (path: string) => path.replace(/[^\\/]+$/, "");
 
-/** M2, lots « impression », « préférences » et « fichier » : plages de pages, boîte Imprimer,
+/** Lots « impression », « préférences » et « fichier » : plages de pages, boîte Imprimer,
  *  impression réelle vers « Microsoft Print to PDF », taille de l'interface, raccourcis à une
  *  touche, fichier modifié par un autre programme, copies de récupération. */
 async function runSettings(engine: EngineClient, actions: AppActions, path: string, pauseMs = 0) {
@@ -756,7 +756,7 @@ async function runSettings(engine: EngineClient, actions: AppActions, path: stri
   return r;
 }
 
-/** M3, lot « lecture » : vue précédente / suivante, mode lecture, plein écran, propriétés du
+/** Lot « lecture » : vue précédente / suivante, mode lecture, plein écran, propriétés du
  *  document, export et import des préférences. */
 async function runM3Reading(engine: EngineClient, actions: AppActions, path: string) {
   const r: Record<string, unknown> = {};
@@ -871,7 +871,7 @@ async function runM3Reading(engine: EngineClient, actions: AppActions, path: str
   return r;
 }
 
-/** M3, lot « navigation » : pièces jointes, recherche avancée, lecture à voix haute, vue protégée. */
+/** Lot « navigation » : pièces jointes, recherche avancée, lecture à voix haute, vue protégée. */
 async function runM3Navigation(engine: EngineClient, actions: AppActions, path: string) {
   const r: Record<string, unknown> = {};
   const checks: Record<string, boolean> = {};
@@ -973,7 +973,7 @@ async function runM3Navigation(engine: EngineClient, actions: AppActions, path: 
   return r;
 }
 
-/** M3, lot « commentaires » : formes (à la souris et par les actions), tampon prédéfini,
+/** Lot « commentaires » : formes (à la souris et par les actions), tampon prédéfini,
  *  réponse et statut depuis le panneau Commentaires, persistance après enregistrement. */
 async function runM3Comments(actions: AppActions, path: string) {
   const r: Record<string, unknown> = {};
@@ -1084,7 +1084,7 @@ async function runM3Comments(actions: AppActions, path: string) {
   return r;
 }
 
-/** M3, lot « signets » : créer, renommer, réordonner, imbriquer, supprimer des signets, les
+/** Lot « signets » : créer, renommer, réordonner, imbriquer, supprimer des signets, les
  *  enregistrer dans le fichier ; document chiffré non modifiable ; barre d'outils personnalisée. */
 async function runM3Bookmarks(engine: EngineClient, actions: AppActions, path: string) {
   const r: Record<string, unknown> = {};
@@ -1184,7 +1184,7 @@ async function runM3Bookmarks(engine: EngineClient, actions: AppActions, path: s
   return r;
 }
 
-/** M3, lot « formulaires » : calculs en chaîne déclenchés par la saisie dans l'interface,
+/** Lot « formulaires » : calculs en chaîne déclenchés par la saisie dans l'interface,
  *  refus d'une valeur hors plage (message, valeur rétablie), champs calculés en lecture seule,
  *  préférence qui coupe les calculs. */
 async function runM3FormCalc(actions: AppActions, path: string) {
@@ -1250,7 +1250,7 @@ async function runM3FormCalc(actions: AppActions, path: string) {
 /** Scénarios en deux lancements : « crash » modifie un document, fait sa copie de récupération et
  *  quitte sans rien nettoyer ; « recover » vérifie qu'au lancement suivant la copie est proposée,
  *  rouverte avec la modification, puis effacée à l'enregistrement. */
-/** M3, lot « moteur séparé » : le moteur PDF tourne dans un processus à part. Plantage provoqué
+/** Lot « moteur séparé » : le moteur PDF tourne dans un processus à part. Plantage provoqué
  *  pendant une demande sur un document : moteur relancé, documents rouverts sous le même numéro
  *  (celui qui avait des modifications, depuis sa copie de récupération), tuiles de nouveau servies,
  *  message à l'écran. Deuxième plantage sur le même document : il est fermé. Blocage : le moteur

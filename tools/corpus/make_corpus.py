@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Génère le corpus de test « maison » du spike M0 dans corpus/generated/.
+"""Génère le corpus de test « maison » dans corpus/generated/.
 
 Outil de développement (jamais livré). Dépendances de test : reportlab, pypdf, pikepdf, pillow.
 Tout est fabriqué ici : aucun fichier venu d'ailleurs.

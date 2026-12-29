@@ -1,5 +1,5 @@
 # Contrôle des licences (code fermé) : seules les licences permissives sont acceptées.
-# Interdit : GPL, AGPL, LGPL (liaison statique). 
+# Interdit : GPL, AGPL, LGPL (liaison statique).
 [graph]
 targets = ["x86_64-pc-windows-msvc"]
 all-features = false
@@ -27,4 +27,7 @@ ignore = true
 multiple-versions = "allow"
 
 [advisories]
-ignore = []
+ignore = [
+  # chrono n'est plus entretenu, sans faille connue : seul pdfium-render s'en sert, pour lire des dates.
+  "RUSTSEC-2026-0543",
+]

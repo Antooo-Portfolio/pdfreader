@@ -1,4 +1,4 @@
-//! Tests du lot « annotations » (M2) : création, lecture, modification de l'apparence,
+//! Tests du lot « annotations » : création, lecture, modification de l'apparence,
 //! suppression, puis enregistrement incrémental et relecture.
 
 
@@ -108,7 +108,7 @@ fn create_update_delete_save_reload() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// M3 : formes (rectangle rempli, ellipse, ligne, flèche, polygone, polyligne, nuage), tampon
+/// Formes (rectangle rempli, ellipse, ligne, flèche, polygone, polyligne, nuage), tampon
 /// prédéfini, réponses et statuts ; tout survit à l'enregistrement et à la relecture.
 #[test]
 fn shapes_stamps_replies_status() {

@@ -1,8 +1,8 @@
-//! M3 : calculs, validations et contrôle de saisie des formulaires.
+//! Calculs, validations et contrôle de saisie des formulaires.
 //!
 //! Les formulaires portent des scripts JavaScript (actions /AA : calcul /C, validation /V,
 //! frappe /K). PDFium sans V8 ne les exécute pas. Ici :
-//! - les fonctions standard (AFSimple_Calculate, notation simplifiée « BVCALC »,
+//! - les fonctions standard des formulaires PDF (AFSimple_Calculate, notation simplifiée « BVCALC »,
 //!   AFRange_Validate, AFNumber_Keystroke) sont reconnues et calculées en Rust, sans exécuter
 //!   le code du document ;
 //! - tout autre script tourne dans QuickJS, isolé : ni fichier, ni réseau, ni accès à

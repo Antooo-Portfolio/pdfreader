@@ -47,6 +47,10 @@ def main():
         "-Clink-arg=/PDBALTPATH:%_PDB%",
     ]
     env["RUSTFLAGS"] = (env.get("RUSTFLAGS", "") + " " + " ".join(flags)).strip()
+    # Version livrée : optimisation de tout le programme d'un bloc (plus petit, plus rapide, plus long à construire).
+    if env.get("CARGO_PROFILE_RELEASE_INCREMENTAL") != "true":
+        env.setdefault("CARGO_PROFILE_RELEASE_LTO", "fat")
+        env.setdefault("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1")
     if unsigned or offline:
         env.pop("TAURI_SIGNING_PRIVATE_KEY", None)
     elif not env.get("TAURI_SIGNING_PRIVATE_KEY") and os.path.exists(KEY):

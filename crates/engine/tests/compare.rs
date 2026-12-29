@@ -295,7 +295,7 @@ fn comments_are_ignored_and_form_values_are_not() {
         let doc = pdfium.load_pdf_from_byte_slice(&text, None).unwrap();
         let mut page = doc.pages().get(0).unwrap();
         pdfreader_engine::add_highlight(&mut page, &[[60.0, 600.0, 300.0, 640.0]], (255, 230, 0), "Test").unwrap();
-        pdfreader_engine::add_note(&mut page, 300.0, 400.0, "Note", "Test").unwrap();
+        pdfreader_engine::annotations::add_note(&mut page, 300.0, 400.0, "Note", [255, 200, 0], "Test").unwrap();
         drop(page);
         let noted = doc.save_to_bytes().unwrap();
         let doc = pdfium.load_pdf_from_byte_slice(&form, None).unwrap();

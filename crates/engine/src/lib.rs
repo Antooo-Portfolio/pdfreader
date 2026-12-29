@@ -1,13 +1,11 @@
-//! Moteur PDF de PDFReader (spike M0) : fines enveloppes autour de PDFium via pdfium-render.
+//! Moteur PDF de PDFReader : fines enveloppes autour de PDFium via pdfium-render.
 //!
-//! PDFium n'est pas thread-safe : dans l'application, tous les appels passeront par un thread
-//! moteur dédié. Ici, le spike reste mono-thread.
+//! PDFium n'est pas thread-safe : dans l'application, tous les appels passent par un même fil,
+//! dans le processus du moteur.
 
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result, bail};
 use pdfium_render::prelude::*;
@@ -20,60 +18,6 @@ pub fn load_pdfium(lib_dir: &Path) -> Result<Pdfium> {
     // Japonais, chinois et coréen non embarqués : police installée de la bonne écriture.
     fonts::install_cjk_fallback();
     Ok(pdfium)
-}
-
-/// Compteurs de lecture : prouvent que l'ouverture lit par blocs et non tout le fichier.
-#[derive(Clone, Default)]
-pub struct ReadStats {
-    pub bytes: Arc<AtomicU64>,
-    pub calls: Arc<AtomicU64>,
-}
-
-impl ReadStats {
-    pub fn bytes(&self) -> u64 {
-        self.bytes.load(Ordering::Relaxed)
-    }
-    pub fn calls(&self) -> u64 {
-        self.calls.load(Ordering::Relaxed)
-    }
-}
-
-/// Lecteur de fichier qui compte les octets lus. PDFium lit à la demande (FPDF_LoadCustomDocument).
-pub struct CountingReader {
-    inner: BufReader<File>,
-    stats: ReadStats,
-}
-
-impl CountingReader {
-    pub fn open(path: &Path) -> Result<(Self, ReadStats)> {
-        let file = File::open(path).with_context(|| format!("ouverture de {}", path.display()))?;
-        let stats = ReadStats::default();
-        Ok((Self { inner: BufReader::with_capacity(64 * 1024, file), stats: stats.clone() }, stats))
-    }
-}
-
-impl Read for CountingReader {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let n = self.inner.read(buf)?;
-        self.stats.bytes.fetch_add(n as u64, Ordering::Relaxed);
-        self.stats.calls.fetch_add(1, Ordering::Relaxed);
-        Ok(n)
-    }
-}
-
-impl Seek for CountingReader {
-    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
-        self.inner.seek(pos)
-    }
-}
-
-/// Ouvre un PDF en lecture par blocs.
-pub fn open_document<'a>(pdfium: &'a Pdfium, path: &Path, password: Option<&str>) -> Result<(PdfDocument<'a>, ReadStats)> {
-    let (reader, stats) = CountingReader::open(path)?;
-    let doc = pdfium
-        .load_pdf_from_reader(reader, password)
-        .map_err(|e| anyhow::anyhow!("PDFium n'a pas pu ouvrir {} : {e:?}", path.display()))?;
-    Ok((doc, stats))
 }
 
 /// Une tuile rendue : pixels RGBA (pdfium-render active FPDF_REVERSE_BYTE_ORDER par défaut),
@@ -102,7 +46,7 @@ pub fn render_tile(page: &PdfPage, scale: f32, x: i32, y: i32, size: i32) -> Res
     Ok(Tile { width: w, height: h, rgba: bitmap.as_raw_bytes() })
 }
 
-/// Rend la page entière (pour les vérifications visuelles du spike).
+/// Rend la page entière.
 pub fn render_page(page: &PdfPage, scale: f32) -> Result<Tile> {
     let w = (page.width().value * scale).ceil() as i32;
     let h = (page.height().value * scale).ceil() as i32;
@@ -138,42 +82,6 @@ pub fn highlight_first(page: &mut PdfPage, needle: &str, author: &str, rgb: (u8,
     // Drapeau « Imprimer » (/F 4) : sans lui, les lecteurs n'impriment pas l'annotation.
     annot.set_is_printed(true).map_err(|e| anyhow::anyhow!("{e:?}"))?;
     Ok(rect)
-}
-
-/// Ajoute une note (annotation Text) en (`x`, `y`) points PDF.
-pub fn add_note(page: &mut PdfPage, x: f32, y: f32, text: &str, author: &str) -> Result<()> {
-    let mut annot = page.annotations_mut().create_text_annotation(text).map_err(|e| anyhow::anyhow!("{e:?}"))?;
-    annot
-        .set_bounds(PdfRect::new_from_values(y, x, y + 20.0, x + 20.0))
-        .map_err(|e| anyhow::anyhow!("{e:?}"))?;
-    annot.set_creator(author).map_err(|e| anyhow::anyhow!("{e:?}"))?;
-    annot.set_fill_color(PdfColor::new(140, 200, 255, 255)).map_err(|e| anyhow::anyhow!("{e:?}"))?;
-    annot.set_is_printed(true).map_err(|e| anyhow::anyhow!("{e:?}"))?;
-    Ok(())
-}
-
-/// Remplit un champ par le moteur de formulaires interactif de PDFium (comme un utilisateur :
-/// clic au point (`x`, `y`) en points PDF, puis saisie). Contrairement à `set_value`, PDFium
-/// régénère alors l'apparence (/AP) du champ, indispensable pour que la valeur s'affiche partout.
-/// `value = None` : simple clic (case à cocher, bouton radio).
-pub fn fill_field_interactive(doc: &PdfDocument, page: &PdfPage, x: f64, y: f64, value: Option<&str>) -> Result<()> {
-    let form = doc.form().context("pas de formulaire")?.raw_handle();
-    let page_h = page.raw_handle();
-    let b = raw_bindings();
-    unsafe {
-        b.FORM_OnAfterLoadPage(page_h, form);
-        b.FORM_OnLButtonDown(form, page_h, 0, x, y);
-        b.FORM_OnLButtonUp(form, page_h, 0, x, y);
-        if let Some(text) = value {
-            let mut utf16: Vec<u16> = text.encode_utf16().collect();
-            utf16.push(0);
-            b.FORM_SelectAllText(form, page_h);
-            b.FORM_ReplaceSelection(form, page_h, utf16.as_ptr() as _);
-        }
-        b.FORM_ForceToKillFocus(form);
-        b.FORM_OnBeforeClosePage(page_h, form);
-    }
-    Ok(())
 }
 
 /// Écriture atomique : fichier temporaire à côté de la cible, fsync, puis renommage.
@@ -257,11 +165,6 @@ pub fn save_as(pdfium: &Pdfium, doc: &PdfDocument, target: &Path, how: &Saving) 
     })
 }
 
-/// Mémoire du processus (octets), pour les mesures.
-pub fn process_memory() -> u64 {
-    memory_stats::memory_stats().map(|m| m.physical_mem as u64).unwrap_or(0)
-}
-
 pub mod reading;
 pub use reading::*;
 pub mod annotations;
@@ -337,7 +240,7 @@ pub use frame::Frame;
 #[cfg(windows)]
 pub mod print_win;
 
-// ============================================================================ M1
+// ============================================================================ Ouverture et rendu
 
 /// Erreur d'ouverture typée, pour que l'interface réagisse (demander le mot de passe, etc.).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -369,8 +272,8 @@ pub fn open_typed<'a>(pdfium: &'a Pdfium, path: &Path, password: Option<&str>) -
     if !path.exists() {
         return Err(OpenError::NotFound);
     }
-    let (reader, _) = CountingReader::open(path).map_err(|e| OpenError::Other(e.to_string()))?;
-    pdfium.load_pdf_from_reader(reader, password).map_err(|e| match e {
+    let file = File::open(path).map_err(|e| OpenError::Other(format!("ouverture de {} : {e}", path.display())))?;
+    pdfium.load_pdf_from_reader(BufReader::with_capacity(64 * 1024, file), password).map_err(|e| match e {
         PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => {
             if password.is_some() { OpenError::WrongPassword } else { OpenError::PasswordRequired }
         }
@@ -532,7 +435,7 @@ pub fn fingerprint(path: &Path) -> Result<String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// Vignette PNG de la première page, `width` pixels de large (accueil, S01).
+/// Vignette PNG de la première page, `width` pixels de large (accueil).
 pub fn thumbnail_png(doc: &PdfDocument, width: u32) -> Result<Vec<u8>> {
     let page = doc.pages().get(0).map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let tile = render_page(&page, width as f32 / page.width().value)?;
@@ -541,7 +444,7 @@ pub fn thumbnail_png(doc: &PdfDocument, width: u32) -> Result<Vec<u8>> {
     Ok(out.into_inner())
 }
 
-/// Encode une tuile en WebP sans perte (format retenu au spike M0 : 5 ms par tuile 512 px).
+/// Encode une tuile en WebP sans perte (5 ms par tuile 512 px).
 pub fn tile_webp(tile: &Tile) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     image::codecs::webp::WebPEncoder::new_lossless(&mut out).encode(&tile.rgba, tile.width as u32, tile.height as u32, image::ExtendedColorType::Rgba8)?;

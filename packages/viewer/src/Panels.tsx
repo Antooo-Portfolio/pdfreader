@@ -12,7 +12,7 @@ import type { OpenDoc } from "./state";
 const THUMB_PAD = 8;
 const THUMB_LABEL = 20;
 
-/* ---------------------------------------------------------------- S06 Vignettes */
+/* ---------------------------------------------------------------- Vignettes */
 
 export function ThumbnailsPanel({
   engine,
@@ -150,7 +150,7 @@ export function ThumbnailsPanel({
   );
 }
 
-/* ---------------------------------------------------------------- S07 Signets */
+/* ---------------------------------------------------------------- Signets */
 
 interface Indexed {
   nodes: TreeNode[];
@@ -395,7 +395,7 @@ export function BookmarksPanel({
   );
 }
 
-/* ---------------------------------------------------------------- S09 Pièces jointes */
+/* ---------------------------------------------------------------- Pièces jointes */
 
 export function AttachmentsPanel({
   engine,

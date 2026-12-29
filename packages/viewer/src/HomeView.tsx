@@ -29,7 +29,7 @@ function Thumb({ src, size }: { src: string | null; size: number }) {
   return <img src={src} alt="" className="h-full w-full object-cover object-top" onError={() => setFailed(src)} />;
 }
 
-/** S01 Accueil : fichiers récents et favoris, recherche, liste ou vignettes. */
+/** Accueil : fichiers récents et favoris, recherche, liste ou vignettes. */
 export function HomeView({ engine, isActive, refreshKey, onOpenPath, onPick, onCompare, onOffice, onSearchFolder }: { engine: EngineClient; isActive: boolean; refreshKey: number; onOpenPath: (path: string) => void; onPick: () => void; onCompare: () => void; onOffice: (path: string) => void; onSearchFolder: () => void }) {
   const [recents, setRecents] = useState<RecentFile[] | null>(null);
   const [error, setError] = useState<string | null>(null);

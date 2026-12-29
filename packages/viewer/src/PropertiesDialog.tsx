@@ -1,4 +1,4 @@
-/** S15 : propriétés du document — description (titre, auteur, sujet et mots-clés modifiables), avancé,
+/** Propriétés du document — description (titre, auteur, sujet et mots-clés modifiables), avancé,
  *  sécurité, polices. */
 import { Button, Dialog, locale, Spinner, t, TextField } from "@pdfreader/ui";
 import { useEffect, useState } from "react";

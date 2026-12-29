@@ -15,7 +15,7 @@
  },
  {
   "name": "QuickJS (quickjs-ng, dans rquickjs-sys)",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "license": "MIT",
   "kind": "natif",
   "url": "https://github.com/quickjs-ng/quickjs"
@@ -400,7 +400,7 @@
  },
  {
   "name": "cookie",
-  "version": "0.18.2",
+  "version": "0.18.4",
   "license": "MIT OR Apache-2.0",
   "kind": "Rust",
   "url": "https://github.com/SergioBenitez/cookie-rs"
@@ -715,7 +715,7 @@
  },
  {
   "name": "form_urlencoded",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "license": "MIT OR Apache-2.0",
   "kind": "Rust",
   "url": "https://github.com/servo/rust-url"
@@ -1183,13 +1183,6 @@
   "url": "https://github.com/BurntSushi/memchr"
  },
  {
-  "name": "memory-stats",
-  "version": "1.2.0",
-  "license": "MIT OR Apache-2.0",
-  "kind": "Rust",
-  "url": "https://github.com/Arc-blroth/memory-stats"
- },
- {
   "name": "mime",
   "version": "0.3.18",
   "license": "MIT OR Apache-2.0",
@@ -1345,7 +1338,7 @@
  },
  {
   "name": "pin-project-lite",
-  "version": "0.2.17",
+  "version": "0.2.19",
   "license": "Apache-2.0 OR MIT",
   "kind": "Rust",
   "url": "https://github.com/taiki-e/pin-project-lite"
@@ -1520,21 +1513,21 @@
  },
  {
   "name": "rquickjs",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "license": "MIT",
   "kind": "Rust",
   "url": "https://github.com/DelSkayn/rquickjs.git"
  },
  {
   "name": "rquickjs-core",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "license": "MIT",
   "kind": "Rust",
   "url": "https://github.com/DelSkayn/rquickjs.git"
  },
  {
   "name": "rquickjs-sys",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "license": "MIT",
   "kind": "Rust",
   "url": "https://github.com/DelSkayn/rquickjs.git"
@@ -1639,7 +1632,7 @@
  },
  {
   "name": "serde",
-  "version": "1.0.229",
+  "version": "1.0.230",
   "license": "MIT OR Apache-2.0",
   "kind": "Rust",
   "url": "https://github.com/serde-rs/serde"
@@ -1653,14 +1646,14 @@
  },
  {
   "name": "serde_core",
-  "version": "1.0.229",
+  "version": "1.0.230",
   "license": "MIT OR Apache-2.0",
   "kind": "Rust",
   "url": "https://github.com/serde-rs/serde"
  },
  {
   "name": "serde_derive",
-  "version": "1.0.229",
+  "version": "1.0.230",
   "license": "MIT OR Apache-2.0",
   "kind": "Rust",
   "url": "https://github.com/serde-rs/serde"
@@ -1674,7 +1667,7 @@
  },
  {
   "name": "serde_json",
-  "version": "1.0.154",
+  "version": "1.0.157",
   "license": "MIT OR Apache-2.0",
   "kind": "Rust",
   "url": "https://github.com/serde-rs/json"
@@ -2178,7 +2171,7 @@
  },
  {
   "name": "url",
-  "version": "2.5.8",
+  "version": "2.5.9",
   "license": "MIT OR Apache-2.0",
   "kind": "Rust",
   "url": "https://github.com/servo/rust-url"
@@ -2381,21 +2374,7 @@
  },
  {
   "name": "windows-sys",
-  "version": "0.52.0",
-  "license": "MIT OR Apache-2.0",
-  "kind": "Rust",
-  "url": "https://github.com/microsoft/windows-rs"
- },
- {
-  "name": "windows-sys",
   "version": "0.61.2",
-  "license": "MIT OR Apache-2.0",
-  "kind": "Rust",
-  "url": "https://github.com/microsoft/windows-rs"
- },
- {
-  "name": "windows-targets",
-  "version": "0.52.6",
   "license": "MIT OR Apache-2.0",
   "kind": "Rust",
   "url": "https://github.com/microsoft/windows-rs"
@@ -2410,13 +2389,6 @@
  {
   "name": "windows-version",
   "version": "0.1.7",
-  "license": "MIT OR Apache-2.0",
-  "kind": "Rust",
-  "url": "https://github.com/microsoft/windows-rs"
- },
- {
-  "name": "windows_x86_64_msvc",
-  "version": "0.52.6",
   "license": "MIT OR Apache-2.0",
   "kind": "Rust",
   "url": "https://github.com/microsoft/windows-rs"

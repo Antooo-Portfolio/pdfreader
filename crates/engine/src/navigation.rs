@@ -1,4 +1,4 @@
-//! M3, lot « navigation » : pièces jointes, recherche avec extraits (liste des résultats),
+//! Lot « navigation » : pièces jointes, recherche avec extraits (liste des résultats),
 //! provenance Internet d'un fichier (vue protégée).
 //! Coordonnées renvoyées à l'interface : points PDF depuis le HAUT à gauche de la page.
 

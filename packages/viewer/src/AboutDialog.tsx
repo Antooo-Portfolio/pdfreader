@@ -1,4 +1,4 @@
-/** S35 : À propos (version, contrat de licence, composants tiers, confidentialité, mises à jour),
+/** À propos (version, contrat de licence, composants tiers, confidentialité, mises à jour),
  *  demande d'accord pour les mises à jour et boîte « mise à jour disponible ». */
 import { Banner, Button, Dialog, ProgressBar, SearchField, t } from "@pdfreader/ui";
 import { useEffect, useMemo, useState } from "react";

@@ -162,8 +162,3 @@ export function hitTest(annots: Annot[], x: number, y: number, tolerance: number
   }
   return null;
 }
-
-/** Texte court qui résume un commentaire (liste, lecteurs d'écran). */
-export function annotSummary(a: Annot): string {
-  return a.contents.trim() || t(KIND_LABELS[a.kind]);
-}

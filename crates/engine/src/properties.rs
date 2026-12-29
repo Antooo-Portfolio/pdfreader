@@ -1,4 +1,4 @@
-//! M3 : propriétés du document — métadonnées, version, sécurité, structure, polices.
+//! Propriétés du document — métadonnées, version, sécurité, structure, polices.
 
 use std::ffi::c_char;
 use std::io::Read;
@@ -91,10 +91,11 @@ fn collect(obj: FPDF_PAGEOBJECT, depth: usize, out: &mut Vec<FontInfo>) {
             if font.is_null() {
                 return;
             }
-            if let Some(f) = font_info(font) {
-                if !out.iter().any(|x| x.name == f.name && x.embedded == f.embedded) && out.len() < MAX_FONTS {
-                    out.push(f);
-                }
+            if let Some(f) = font_info(font)
+                && !out.iter().any(|x| x.name == f.name && x.embedded == f.embedded)
+                && out.len() < MAX_FONTS
+            {
+                out.push(f);
             }
         }
         OBJ_FORM if depth < MAX_FORM_DEPTH => {
@@ -126,7 +127,7 @@ pub fn fonts(doc: &PdfDocument, max_pages: i32) -> (Vec<FontInfo>, i32) {
             }
         }
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|a| a.name.to_lowercase());
     (out, pages)
 }
 

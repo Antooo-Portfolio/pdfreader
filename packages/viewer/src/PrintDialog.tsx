@@ -1,4 +1,4 @@
-/** S13 : imprimer. Imprimante, pages (toutes, courante, plage, paires ou impaires), copies,
+/** Imprimer. Imprimante, pages (toutes, courante, plage, paires ou impaires), copies,
  *  échelle, plusieurs pages par feuille, livret, affiche, orientation, recto verso, commentaires, aperçu de la feuille ; impression page par page
  *  avec progression et annulation. */
 import { t, Banner, Button, Checkbox, Dialog, IconButton, NumberField, RadioGroup, ProgressBar, Select, TextField } from "@pdfreader/ui";

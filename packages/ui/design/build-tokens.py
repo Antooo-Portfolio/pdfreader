@@ -4,7 +4,7 @@ et tailwind-theme.css (mappage Tailwind v4 via @theme inline) depuis tokens.json
 
     python build-tokens.py [dossier_de_sortie ...]
 
-Sans argument : écrit dans ce dossier ET dans packages/ui/src/styles/ s'il existe.
+Sans argument : écrit dans packages/ui/src/styles/.
 Ne jamais modifier les CSS générés à la main : modifier tokens.json puis relancer.
 """
 import json
@@ -12,7 +12,7 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 HEADER = "/* GÉNÉRÉ par packages/ui/design/build-tokens.py depuis tokens.json. Ne pas modifier à la main. */\n"
 
 
@@ -155,10 +155,7 @@ def build_tailwind_css(t):
 def main():
     with open(os.path.join(HERE, "tokens.json"), encoding="utf-8") as fh:
         t = json.load(fh)
-    outs = sys.argv[1:] or [HERE]
-    ui = os.path.join(ROOT, "packages", "ui", "src", "styles")
-    if not sys.argv[1:] and os.path.isdir(ui):
-        outs.append(ui)
+    outs = sys.argv[1:] or [os.path.join(ROOT, "packages", "ui", "src", "styles")]
     css, tw = build_tokens_css(t), build_tailwind_css(t)
     for d in outs:
         os.makedirs(d, exist_ok=True)

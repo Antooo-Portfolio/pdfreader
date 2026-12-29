@@ -1,4 +1,4 @@
-//! Polices de remplacement pour le japonais, le chinois et le coréen (spike M0, constat 5).
+//! Polices de remplacement pour le japonais, le chinois et le coréen.
 //!
 //! Un PDF qui demande une police CJK non embarquée (« HeiseiMin-W3 », « STSong-Light »…) et
 //! absente de l'ordinateur s'affichait sans texte : le correspondant de polices de Windows rend
@@ -122,10 +122,8 @@ unsafe extern "C" fn map_font(
             // Une police du bon nom est installée : on la garde.
             let direct = map(i, weight, italic, charset, pitch_family, face, exact);
             if !direct.is_null() {
-                if let Some(got) = face_name(i, direct) {
-                    if got.eq_ignore_ascii_case(&requested) {
-                        return direct;
-                    }
+                if face_name(i, direct).is_some_and(|got| got.eq_ignore_ascii_case(&requested)) {
+                    return direct;
                 }
                 if let Some(del) = (*i).DeleteFont {
                     del(i, direct);

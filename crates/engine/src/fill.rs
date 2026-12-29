@@ -1,6 +1,6 @@
-//! M2, lot « formulaires et signature » :
+//! Lot « formulaires et signature » :
 //! - champs AcroForm : lecture et saisie par le moteur interactif de PDFium (`FORM_*`), qui
-//!   régénère l'apparence de chaque champ (décision du spike M0 : jamais `set_value` seul) ;
+//!   régénère l'apparence de chaque champ (jamais `set_value` seul) ;
 //! - « Remplir et signer » sur un document sans champs : texte, coche, date et signature posés
 //!   comme annotations Tampon (/Stamp) dont l'apparence contient nos objets (texte, tracé,
 //!   image). PDFium ne génère pas l'apparence des zones de texte (/FreeText) ; un tampon s'affiche

@@ -24,7 +24,7 @@ L'inscription, le nom, l'acceptation des conditions et l'envoi doivent venir de 
 | --- | --- |
 | Prix | Gratuit, sans achat intégré |
 | Catégorie | Productivité |
-| Politique de confidentialité | https://pdfreader.invalid/site/confidentialite.html |
+| Politique de confidentialité | Adresse de la page `confidentialite.html` du site |
 | Collecte de données personnelles | Non |
 | Classification par âge | Aucun contenu sensible : répondre « non » partout (l'application ouvre des fichiers de l'utilisateur, sans échange entre personnes) |
 | Fonctionnalité limitée `runFullTrust` | Texte dans `store/fiche/note-examen.md` |
@@ -32,6 +32,7 @@ L'inscription, le nom, l'acceptation des conditions et l'envoi doivent venir de 
 
 ## Bon à savoir
 
+- Le Store refuse les versions qui commencent par 0 : la 0.26.0 y porte le numéro 1.26.0.0. PDFReader, lui, affiche toujours 0.26.0.
 - Le Store signe le paquet lui-même : plus d'avertissement SmartScreen à l'installation.
 - Dans cette version, les mises à jour viennent du Store ; PDFReader ne cherche plus les siennes et ne le propose plus.
 - Les réglages et les fichiers récents de la version du site ne sont pas repris : les deux versions sont deux applications séparées.

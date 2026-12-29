@@ -1,4 +1,4 @@
-//! Tests du lot « formulaires et signature » (M2) : saisie AcroForm par le moteur interactif,
+//! Tests du lot « formulaires et signature » : saisie AcroForm par le moteur interactif,
 //! tampons texte / coche / signature, enregistrement et relecture.
 
 use std::path::Path;
@@ -253,7 +253,7 @@ fn corrected_text_stays_in_place() {
     }
 }
 
-/// M3 : calculs (fonctions standard, notation simplifiée, script personnalisé), validations,
+/// Calculs (fonctions standard, notation simplifiée, script personnalisé), validations,
 /// contrôle de saisie, scripts piégés, bac à sable ; valeurs et lecture seule conservées à
 /// l'enregistrement.
 #[test]

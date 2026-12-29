@@ -41,11 +41,6 @@ export function msg(fr: string): string {
   return fr;
 }
 
-/** Nombre au format de la langue (séparateurs). */
-export function formatNumber(n: number): string {
-  return n.toLocaleString(current === "fr" ? "fr-FR" : "en-GB");
-}
-
 export function locale(): string {
   return current === "fr" ? "fr-FR" : "en-GB";
 }

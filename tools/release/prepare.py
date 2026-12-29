@@ -9,8 +9,7 @@
   site/  licence.html, THIRD-PARTY-NOTICES.txt à jour
 
 À lancer après `python tools/release/build.py` puis `build.py --offline` (clé privée gardée hors du
-dépôt, %USERPROFILE%\\.tauri\\pdfreader-updater.key). La publication (Release GitHub du dépôt
-pdfreader) se fait ensuite avec gh ; le site est déployé par la CI (pages.yml).
+dépôt, %USERPROFILE%\\.tauri\\pdfreader-updater.key). La publication (Release GitHub) se fait ensuite avec gh ; le site est déployé par la CI (pages.yml).
 
     python tools/release/prepare.py [--notes "texte"] [--base-url URL]
 """
@@ -65,11 +64,12 @@ def announce_offline(size):
 
 
 def main():
+    conf = json.load(open(CONF, encoding="utf-8"))
     ap = argparse.ArgumentParser()
     ap.add_argument("--notes", default="")
-    ap.add_argument("--base-url", default="https://pdfreader.invalid/releases/download")
+    ap.add_argument("--base-url", default=conf["plugins"]["updater"]["endpoints"][0].replace("latest/download/latest.json", "download"))
     a = ap.parse_args()
-    version = json.load(open(CONF, encoding="utf-8"))["version"]
+    version = conf["version"]
     setup = os.path.join(NSIS, f"PDFReader_{version}_x64-setup.exe")
     sig = setup + ".sig"
     for f in (setup, sig):

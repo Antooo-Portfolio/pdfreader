@@ -1,4 +1,4 @@
-//! M2, lot « annotations » : lire, créer, modifier et supprimer les commentaires d'une page.
+//! Lot « annotations » : lire, créer, modifier et supprimer les commentaires d'une page.
 //!
 //! Tout passe par l'API brute de PDFium (`FPDFAnnot_*`) : elle couvre l'opacité (/CA), les
 //! tracés d'encre et le retrait d'une apparence, que pdfium-render n'expose pas tous.
@@ -8,7 +8,7 @@
 //! ondulés, notes, rectangles, ellipses et tracés d'encre au rendu suivant. Après une
 //! modification, on retire l'ancienne apparence pour qu'il la régénère (voir `regenerate`).
 //!
-//! M3 : formes, réponses et statuts. PDFium ne sait ni générer l'apparence d'une ligne ou d'un
+//! Formes, réponses et statuts. PDFium ne sait ni générer l'apparence d'une ligne ou d'un
 //! polygone, ni écrire leurs coordonnées (/L, /Vertices) : lignes, flèches, polygones et nuages
 //! sont des tracés d'encre marqués de leur nature (clé privée). Il ne sait pas non plus écrire une
 //! référence (/IRT) : nos réponses sont reliées à leur commentaire par une clé privée, remplacée par

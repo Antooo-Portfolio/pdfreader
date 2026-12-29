@@ -1,4 +1,4 @@
-/** S11 (formulaires) et S12 (signature) : champs AcroForm superposés à la page, zone de saisie du
+/** Formulaires et signature : champs AcroForm superposés à la page, zone de saisie du
  *  texte libre, boîte de création de la signature. */
 import { t, Button, Checkbox, Dialog } from "@pdfreader/ui";
 import { clsx } from "clsx";

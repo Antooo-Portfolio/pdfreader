@@ -1,4 +1,4 @@
-//! M3 : modifier les signets (table des matières, /Outlines).
+//! Modifier les signets (table des matières, /Outlines).
 //!
 //! PDFium sait lire les signets mais pas les écrire. Après l'enregistrement par PDFium, une
 //! seconde mise à jour incrémentale est ajoutée au fichier avec lopdf : un nouvel arbre /Outlines

@@ -1,4 +1,4 @@
-//! Tests du lot « lecture » (M2) : liens, signets, recherche, droits, sur un PDF fabriqué ici.
+//! Tests du lot « lecture » : liens, signets, recherche, droits, sur un PDF fabriqué ici.
 //! Nécessite pdfium.dll dans vendor/pdfium-win-x64/bin (comme le reste du moteur).
 
 use std::path::Path;
@@ -107,7 +107,7 @@ fn encrypted_permissions_are_read() {
 }
 
 /// Texte japonais (HeiseiMin-W3) et chinois (STSong-Light) non embarqués : une police installée
-/// de la bonne écriture prend le relais (constat 5 du spike M0 : le japonais était invisible).
+/// de la bonne écriture prend le relais (sinon le japonais est invisible).
 #[test]
 fn cjk_fonts_not_embedded_are_drawn() {
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/generated/05-cjk-non-embarque.pdf");

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --port 5175 --strictPort",
     "build": "vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
     "tauri": "tauri"
   },
   "dependencies": {

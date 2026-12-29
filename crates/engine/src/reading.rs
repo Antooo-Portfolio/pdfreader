@@ -1,4 +1,4 @@
-//! M2, lot « lecture » : droits du document, liens, signets, recherche.
+//! Lot « lecture » : droits du document, liens, signets, recherche.
 //! Coordonnées renvoyées à l'interface : points PDF depuis le HAUT à gauche de la page.
 
 use anyhow::Result;

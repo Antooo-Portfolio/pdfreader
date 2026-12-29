@@ -1,4 +1,4 @@
-/** S14 : préférences, par catégorie. Chaque réglage s'applique tout de suite et est mémorisé dans
+/** Préférences, par catégorie. Chaque réglage s'applique tout de suite et est mémorisé dans
  *  la base locale. */
 import { t, Button, Dialog, Select, Switch, TextField, msg } from "@pdfreader/ui";
 import { Download, ExternalLink, Upload } from "lucide-react";

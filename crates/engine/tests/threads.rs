@@ -143,7 +143,7 @@ fn statuses_are_written_as_the_standard_says() {
     // Un seul statut par auteur, changé sur place.
     assert_eq!(states(&std::fs::read(&one).unwrap()), [row("Review", "Accepted", "Paul"), row("Marked", "Marked", "Paul")]);
 
-    // Un autre logiciel ajoute deux statuts, le second en réponse au premier comme le font certains ; le plus récent
+    // Un autre logiciel ajoute deux statuts, le second en réponse au premier, comme le font certains ; le plus récent
     // l'emporte, décalage horaire compris (minuit trente à Paris vient avant minuit en heure universelle).
     let mut other = Document::load(&one).unwrap();
     let page_id = other.get_pages()[&1];

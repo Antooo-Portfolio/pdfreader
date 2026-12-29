@@ -1,5 +1,5 @@
 //! Base locale SQLite (%APPDATA%\app.pdfreader.desktop\pdfreader.db) : fichiers récents.
-//! Schéma : migrations/0001_init.sql .
+//! Schéma : migrations/0001_init.sql.
 
 use std::path::Path;
 use std::sync::Mutex;

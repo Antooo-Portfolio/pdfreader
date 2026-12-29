@@ -76,6 +76,12 @@ def kit(tool):
     return max(found, key=lambda p: [int(n) for n in re.findall(r"\d+", p.split(os.sep)[-3])])
 
 
+def store_version(version):
+    """Le Store refuse une version qui commence par 0 et réserve le quatrième nombre : 0.26.0 devient 1.26.0.0, 1.0.0 devient 2.0.0.0."""
+    major, minor, patch = (int(n) for n in version.split("."))
+    return f"{major + 1}.{minor}.{patch}.0"
+
+
 def run(*cmd, cwd=None):
     p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace")
     if p.returncode:
@@ -103,8 +109,7 @@ def main():
     shutil.copytree(os.path.join(ROOT, "store", "images"), os.path.join(layout, "images"))
     title = identity["titre"]
     with open(os.path.join(layout, "AppxManifest.xml"), "w", encoding="utf-8") as f:
-        # Le Store réserve le quatrième nombre de la version.
-        f.write(MANIFEST.format(name=quoteattr(name), publisher=quoteattr(publisher), version=quoteattr(conf["version"] + ".0"), title=escape(title), title_attr=quoteattr(title), shown=escape(shown)))
+        f.write(MANIFEST.format(name=quoteattr(name), publisher=quoteattr(publisher), version=quoteattr(store_version(conf["version"])), title=escape(title), title_attr=quoteattr(title), shown=escape(shown)))
 
     # Index des images, pour que Windows choisisse la bonne taille.
     pri = os.path.join(OUT, "priconfig.xml")

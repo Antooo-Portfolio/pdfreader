@@ -35,7 +35,7 @@ const STATUS_FILTERS: { id: string; label: string }[] = [
 const time = (a: Annot) => parsePdfDate(a.modified ?? a.created)?.getTime() ?? 0;
 const unknownAuthor = () => t("Auteur inconnu");
 
-/** S08 : tous les commentaires du document, filtrés et triés ; modifier le texte, répondre,
+/** Tous les commentaires du document, filtrés et triés ; modifier le texte, répondre,
  *  donner un statut, cocher, supprimer, aller au commentaire. C'est aussi la voie au clavier
  *  pour tout ce qui se fait à la souris sur la page. */
 export function CommentsPanel({
