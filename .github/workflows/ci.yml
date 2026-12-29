@@ -15,6 +15,9 @@ permissions:
 
 env:
   PDFIUM_BUILD: "8138"
+  # Contrôle seulement : la version livrée est construite, tout optimisée, avec tools/release/build.py.
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
 
 jobs:
   windows:
